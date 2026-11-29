@@ -280,8 +280,16 @@ public actor SessionResolver {
             }
             // Two Codex in one cwd that keep no rollout open (clients of a shared `codex app-server`, which holds them):
             // the cwd + start match splits the rollouts between them by start, as for pi.
-            let codexStarts: [(pane: String, cwd: String, start: Date)] = needs.filter { $0.kind == "codex" }.compactMap { n in
-                agentOf(n).map { (n.paneId, (n.cwd as NSString).standardizingPath, $0.start) }
+            // A Codex that keeps its own rollout open resolves by it and is no rival.
+            var codexStarts: [(pane: String, cwd: String, start: Date, pid: Int32)] = needs.filter { $0.kind == "codex" }.compactMap { n in
+                agentOf(n).map { (n.paneId, (n.cwd as NSString).standardizingPath, $0.start, $0.pid) }
+            }
+            let shared = Set(codexStarts.filter { a in codexStarts.contains { $0.pane != a.pane && $0.cwd == a.cwd } }.map(\.pane))
+            codexStarts = codexStarts.filter { s in
+                guard shared.contains(s.pane) else { return false }
+                var open = lsof(Self.subtree(s.pid, procs: procs))
+                open.removeAll { ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && Self.codexSubagentRollout($0) }
+                return Self.logPath(openFiles: open, kind: "codex", grokHome: nil, home: home) == nil
             }
             // Earliest agent first: it takes its file before a later one looks.
             let ordered = due.map { ($0, agentOf($0)) }
@@ -628,9 +636,10 @@ public actor SessionResolver {
     }
 
     /// The rollouts among `paths` that are not a later rival's: `rivals` are the start times of the other Codex in this
-    /// cwd; a rollout that started at or after a later one's start is that one's.
+    /// cwd; a rollout that started at or after a later one's start is that one's. A rival started in the same second
+    /// (`lstart` has whole seconds) counts as later for both, so neither takes the other's.
     public static func codexBeforeRivals(_ paths: [String], after: Date, rivals: [Date]) -> [String] {
-        let later = rivals.filter { $0 > after }
+        let later = rivals.filter { $0 >= after }
         if later.isEmpty { return paths }
         return paths.filter { p in codexMeta(p).map { m in !later.contains { m.start >= $0 } } ?? false }
     }

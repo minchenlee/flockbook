@@ -1172,10 +1172,10 @@ fn codex_open_subagent_rollout_is_not_the_pane() {
 fn codex_siblings_in_one_cwd_split_rollouts_by_start() {
     let (_t, root) = tmp();
     let s = Utc::now() - Duration::seconds(600);
-    let day = day_folder(&root, local_naive(s).date());
-    fs::create_dir_all(&day).unwrap();
     let write = |dt: i64, id: &str| {
         let t = s + Duration::seconds(dt);
+        let day = day_folder(&root, local_naive(t).date()); // its own day: s + 130 s can be past midnight
+        fs::create_dir_all(&day).unwrap();
         let p = format!("{day}/{}", rollout_name(t, id));
         let meta = format!(
             r#"{{"timestamp":"x","type":"session_meta","payload":{{"id":"{id}","timestamp":"{}","cwd":"/w/kids","source":"vscode"}}}}"#,
@@ -1212,6 +1212,28 @@ fn codex_siblings_in_one_cwd_split_rollouts_by_start() {
     let mut r = resolver(|r| r.codex_dir = root.clone());
     let got = r.resolve_with(&other, &set(&[]), &HashMap::new(), Some(&procs));
     assert_eq!(got.get("hc:t2"), None, "a Codex in another cwd does not split this cwd's rollouts");
+
+    // Started in the same second (lstart has whole seconds): neither can tell whose rollout it is, so neither takes it.
+    let same = vec![proc_(910_001, 1, s + Duration::seconds(60), "node /opt/bin/codex HC_TERMINAL_ID=t1"), procs[1].clone()];
+    let mut r = resolver(|r| r.codex_dir = root.clone());
+    let got = r.resolve_with(&needs[..2], &set(&[]), &HashMap::new(), Some(&same));
+    assert_eq!(got.get("hc:t1"), None, "a Codex started in the same second does not take the other's rollout");
+
+    // A Codex that keeps its own (older) rollout open resolves by it and is no rival.
+    let (_h, home) = tmp();
+    let old_day = day_folder(&format!("{home}/.codex/sessions"), local_naive(s).date());
+    fs::create_dir_all(&old_day).unwrap();
+    let old = format!("{old_day}/{}", rollout_name(s - Duration::seconds(3600), "resumed"));
+    fs::write(&old, r#"{"timestamp":"x","type":"session_meta","payload":{"id":"resumed","timestamp":"2026-01-01T00:00:00Z","cwd":"/w/kids"}}"#.to_string() + "\n").unwrap();
+    let open = old.clone();
+    let mut r = resolver(|r| {
+        r.codex_dir = root.clone();
+        r.home = home.clone();
+        r.open_files = Box::new(move |pids| if pids.contains(&910_003) { vec![open.clone()] } else { vec![] });
+    });
+    let got = r.resolve_with(&needs[1..], &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t3"), Some(&old), "the later Codex resolves by its open rollout");
+    assert_eq!(got.get("hc:t2"), Some(&a), "it does not split the rollouts: the earlier one still finds its own");
 }
 
 #[test]
