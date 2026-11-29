@@ -9,6 +9,6 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 
-- Two Codex agents in one folder (a parent and its children, #17): each one shows its own conversation. Codex agents that share one `codex app-server` keep no log open, and the earlier agent showed none. When Flockbook finds no log, the chat now says so, not "No conversation yet".
+- Two Codex agents in one folder (a parent and its children, #17): the earlier one shows its own conversation again. Codex agents that share one `codex app-server` keep no log open, and the earlier agent showed none. Agents started a few seconds apart can still show no log. When Flockbook finds no log, the chat now says so, not "No conversation yet".
 
 ### ⚙️ Changes

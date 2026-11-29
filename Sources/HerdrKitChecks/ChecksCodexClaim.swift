@@ -114,7 +114,17 @@ import Foundation
 
     // Started in the same second (lstart has whole seconds): neither can tell whose rollout it is, so neither takes it.
     let same = [R.Proc(pid: 910_001, ppid: 1, start: s.addingTimeInterval(60), line: "node /opt/bin/codex HC_TERMINAL_ID=t1"), procs[1]]
-    let tie = await R(socketPath: "/nonexistent", codexDir: root, openFiles: { _ in [] }).resolve(Array(needs[..<2]), claimed: [], procs: same)
+    let one = NSTemporaryDirectory() + "hkco-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: one) }
+    func rollIn(_ dir: String, _ dt: TimeInterval, _ id: String) throws -> String {
+        let t = s.addingTimeInterval(dt)
+        let p = "\(try dayOf(dir, t))/rollout-\(f.string(from: t))-\(id).jsonl"
+        let meta = #"{"timestamp":"x","type":"session_meta","payload":{"id":"\#(id)","timestamp":"\#(iso.string(from: t))","cwd":"/w/kids"}}"# + "\n"
+        FileManager.default.createFile(atPath: p, contents: Data(meta.utf8))
+        return p
+    }
+    _ = try rollIn(one, 65, "child-only")   // only the child has a rollout
+    let tie = await R(socketPath: "/nonexistent", codexDir: one, openFiles: { _ in [] }).resolve(Array(needs[..<2]), claimed: [], procs: same)
     check(tie["hc:t1"] == nil, "codex siblings: a Codex started in the same second does not take the other's rollout")
 
     // A Codex that keeps its own (older) rollout open resolves by it and is no rival.
@@ -123,8 +133,11 @@ import Foundation
     let oldDay = try dayOf(home + "/.codex/sessions", s)
     let old = "\(oldDay)/rollout-\(f.string(from: s.addingTimeInterval(-3600)))-resumed.jsonl"
     FileManager.default.createFile(atPath: old, contents: Data((#"{"timestamp":"x","type":"session_meta","payload":{"id":"resumed","timestamp":"2026-01-01T00:00:00Z","cwd":"/w/kids"}}"# + "\n").utf8))
-    let byOpen = await R(socketPath: "/nonexistent", codexDir: root, home: home, openFiles: { $0.contains(910_003) ? [old] : [] })
+    let late = NSTemporaryDirectory() + "hkcl-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: late) }
+    let mine = try rollIn(late, 130, "child-late")   // written after t3 started; the only one in the folder
+    let byOpen = await R(socketPath: "/nonexistent", codexDir: late, home: home, openFiles: { $0.contains(910_003) ? [old] : [] })
         .resolve(Array(needs[1...]), claimed: [], procs: procs)
     check(byOpen["hc:t3"] == old, "codex siblings: the later Codex resolves by its open rollout")
-    check(byOpen["hc:t2"] == a, "codex siblings: an open-file Codex does not split the rollouts (\(byOpen["hc:t2"] ?? "none"))")
+    check(byOpen["hc:t2"] == mine, "codex siblings: an open-file Codex does not split the rollouts (\(byOpen["hc:t2"] ?? "none"))")
 }
