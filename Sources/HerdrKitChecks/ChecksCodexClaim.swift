@@ -66,3 +66,45 @@ import Foundation
                           openFiles: { $0.contains(900_004) ? open : [] }).resolve([need], claimed: [], procs: procs)["hc:t6"]
     check(viaOpen == lead, "codex subagent: the lead's open rollout, not its guardian's (\(viaOpen ?? "none"))")
 }
+
+/// Issue #17: Codex TUIs that connect to a shared `codex app-server` keep no rollout open (the daemon does), so panes
+/// fall back to cwd + start time. A parent and two children in one cwd: each one's start splits the rollouts between
+/// them, as for pi (herdr-core resolver.rs, the same rule).
+@MainActor func checksCodexSiblings() async throws {
+    let root = NSTemporaryDirectory() + "hkck-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let s = Date().addingTimeInterval(-600)
+    let c = Calendar.current.dateComponents([.year, .month, .day], from: s)
+    let day = String(format: "%@/%04d/%02d/%02d", root, c.year!, c.month!, c.day!)
+    try FileManager.default.createDirectory(atPath: day, withIntermediateDirectories: true)
+    let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
+    let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    func roll(_ dt: TimeInterval, _ id: String) -> String {
+        let t = s.addingTimeInterval(dt)
+        let p = "\(day)/rollout-\(f.string(from: t))-\(id).jsonl"
+        let meta = #"{"timestamp":"x","type":"session_meta","payload":{"id":"\#(id)","timestamp":"\#(iso.string(from: t))","cwd":"/w/kids","source":"vscode"}}"# + "\n"
+        FileManager.default.createFile(atPath: p, contents: Data(meta.utf8))
+        return p
+    }
+    let a = roll(65, "child-a"), b = roll(130, "child-b")
+    typealias R = SessionResolver
+    let procs = [
+        R.Proc(pid: 910_001, ppid: 1, start: s, line: "node /opt/bin/codex HC_TERMINAL_ID=t1"),
+        R.Proc(pid: 910_002, ppid: 1, start: s.addingTimeInterval(60), line: "node /opt/bin/codex HC_TERMINAL_ID=t2"),
+        R.Proc(pid: 910_003, ppid: 1, start: s.addingTimeInterval(120), line: "node /opt/bin/codex HC_TERMINAL_ID=t3"),
+    ]
+    let needs = [
+        R.Need(paneId: "hc:t1", kind: "codex", cwd: "/w/kids", pids: [910_001]),
+        R.Need(paneId: "hc:t2", kind: "codex", cwd: "/w/kids", pids: [910_002]),
+        R.Need(paneId: "hc:t3", kind: "codex", cwd: "/w/kids/", pids: [910_003]),
+    ]
+    let got = await R(socketPath: "/nonexistent", codexDir: root, openFiles: { _ in [] }).resolve(needs, claimed: [], procs: procs)
+    check(got["hc:t2"] == a, "codex siblings: the earlier child gets its own rollout, not none (\(got["hc:t2"] ?? "none"))")
+    check(got["hc:t3"] == b, "codex siblings: the later child gets its own rollout")
+    check(got["hc:t1"] == nil, "codex siblings: the parent with no rollout of its own gets none, not a child's")
+    let alone = await R(socketPath: "/nonexistent", codexDir: root, openFiles: { _ in [] }).resolve([needs[1]], claimed: [], procs: procs)
+    check(alone["hc:t2"] == nil, "codex siblings: without the rival in the pass, two candidates stay ambiguous")
+    let other = [needs[1], R.Need(paneId: "hc:t3", kind: "codex", cwd: "/w/elsewhere", pids: [910_003])]
+    let apart = await R(socketPath: "/nonexistent", codexDir: root, openFiles: { _ in [] }).resolve(other, claimed: [], procs: procs)
+    check(apart["hc:t2"] == nil, "codex siblings: a Codex in another cwd does not split this cwd's rollouts")
+}

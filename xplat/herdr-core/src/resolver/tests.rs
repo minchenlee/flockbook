@@ -1164,6 +1164,56 @@ fn codex_open_subagent_rollout_is_not_the_pane() {
     assert_eq!(got, Some(lead), "the lead's open rollout, not its guardian's");
 }
 
+
+/// Issue #17: Codex 0.172 TUIs that connect to a shared `codex app-server` keep no rollout open (the daemon does), so
+/// panes fall back to cwd + start time. Two Codex in one cwd (a parent and its children): the earlier one saw the later
+/// one's rollout too and got none. Each one's start splits the rollouts between them, as for pi.
+#[test]
+fn codex_siblings_in_one_cwd_split_rollouts_by_start() {
+    let (_t, root) = tmp();
+    let s = Utc::now() - Duration::seconds(600);
+    let day = day_folder(&root, local_naive(s).date());
+    fs::create_dir_all(&day).unwrap();
+    let write = |dt: i64, id: &str| {
+        let t = s + Duration::seconds(dt);
+        let p = format!("{day}/{}", rollout_name(t, id));
+        let meta = format!(
+            r#"{{"timestamp":"x","type":"session_meta","payload":{{"id":"{id}","timestamp":"{}","cwd":"/w/kids","source":"vscode"}}}}"#,
+            iso(t)
+        ) + "\n";
+        fs::write(&p, meta).unwrap();
+        p
+    };
+    let a = write(65, "child-a");
+    let b = write(130, "child-b");
+    let procs = vec![
+        proc_(910_001, 1, s, "node /opt/bin/codex HC_TERMINAL_ID=t1"),
+        proc_(910_002, 1, s + Duration::seconds(60), "node /opt/bin/codex HC_TERMINAL_ID=t2"),
+        proc_(910_003, 1, s + Duration::seconds(120), "node /opt/bin/codex HC_TERMINAL_ID=t3"),
+    ];
+    let needs = vec![
+        Need::new("hc:t1", "codex", "/w/kids", vec![910_001]),
+        Need::new("hc:t2", "codex", "/w/kids", vec![910_002]),
+        Need::new("hc:t3", "codex", "/w/kids/", vec![910_003]),
+    ];
+    let mut r = resolver(|r| r.codex_dir = root.clone());
+    let got = r.resolve_with(&needs, &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t2"), Some(&a), "the earlier child gets its own rollout, not none");
+    assert_eq!(got.get("hc:t3"), Some(&b), "the later child gets its own rollout");
+    assert_eq!(got.get("hc:t1"), None, "the parent with no rollout of its own gets none, not a child's");
+
+    // Alone in the cwd, the earlier child still sees both rollouts and takes neither.
+    let mut r = resolver(|r| r.codex_dir = root.clone());
+    let got = r.resolve_with(&needs[1..2], &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t2"), None, "without the rival in the pass, two candidates stay ambiguous");
+
+    // A Codex in another cwd is no rival.
+    let other = vec![needs[1].clone(), Need::new("hc:t3", "codex", "/w/elsewhere", vec![910_003])];
+    let mut r = resolver(|r| r.codex_dir = root.clone());
+    let got = r.resolve_with(&other, &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t2"), None, "a Codex in another cwd does not split this cwd's rollouts");
+}
+
 #[test]
 fn hc_wrapper_feed_and_stale_shell() {
     let (_t, dir) = tmp();
