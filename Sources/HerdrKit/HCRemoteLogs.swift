@@ -29,7 +29,7 @@ extension HCClient {
             var taken = claimed
             for (p, e) in remoteLogs where !due.contains(where: { $0.0.paneId == p }) { if let path = e.path { taken.insert(path) } }
             for machine in Set(due.map(\.1)).sorted() {
-                guard let (home, procs) = try? await remoteProcesses(on: machine) else { continue }
+                guard let (home, procs, clock) = try? await remoteProcesses(on: machine) else { continue }
                 func agentOf(_ a: String, _ kind: String) -> (SessionResolver.Proc, [Int32])? {
                     let rec = byAddr[a] ?? [:]
                     let fg = (rec["foreground"] as? [String: Any])?["pid"] as? Int
@@ -55,7 +55,7 @@ extension HCClient {
                     let cwd = (n.cwd as NSString).standardizingPath
                     let rivals = piStarts.filter { $0.pane != n.paneId && $0.kind == n.kind && $0.cwd == cwd }.map(\.start)
                     let previous = old?.pid == agent.pid && old?.machine == machine ? old?.path : nil
-                    var path = await remoteLog(n, agent: agent, pids: pids, procs: procs, home: home, on: machine, claimed: taken,
+                    var path = await remoteLog(n, agent: agent, pids: pids, procs: procs, home: home, clock: clock, on: machine, claimed: taken,
                                                rivals: rivals, previous: previous)
                     // The same agent and nothing found: a failed exec or listing. Keep the last path until the pane goes
                     // or another agent runs in it; dropping it would delete the mirror and copy it again.
@@ -102,18 +102,25 @@ extension HCClient {
         return String(decoding: Data(base64Encoded: r["stdout"] as? String ?? "") ?? Data(), as: UTF8.self)
     }
 
-    /// The machine's home and processes (one exec).
-    func remoteProcesses(on machine: String) async throws -> (home: String, procs: [SessionResolver.Proc]) {
-        let out = try await exec(on: machine, #"printf '%s\n' "$HOME"; ps -A -ww -o pid=,ppid=,lstart=,args="#)
-        let lines = out.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+    /// The machine's home, process clock and processes (one exec). The clock line (`procclock <btime> <CLK_TCK>`) has
+    /// a btime only on Linux; output without that line (older replies) still parses, with no clock.
+    func remoteProcesses(on machine: String) async throws -> (home: String, procs: [SessionResolver.Proc], clock: SessionResolver.ProcClock?) {
+        let out = try await exec(on: machine, #"printf '%s\n' "$HOME"; printf 'procclock %s %s\n' "$(awk '/^btime /{print $2}' /proc/stat 2>/dev/null)" "$(getconf CLK_TCK 2>/dev/null)"; ps -A -ww -o pid=,ppid=,lstart=,args="#)
+        var lines = out.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         guard let home = lines.first.map(String.init), home.hasPrefix("/") else { throw HerdrError.protocolError("no home on \(machine)") }
-        return (home, SessionResolver.parsePS(lines.count > 1 ? String(lines[1]) : "", timeZone: TimeZone(identifier: "UTC")!))
+        var clock: SessionResolver.ProcClock?
+        if lines.count > 1, lines[1].hasPrefix("procclock") {
+            let rest = lines[1].split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            clock = SessionResolver.ProcClock(line: rest[0])
+            lines = [lines[0]] + rest.dropFirst()
+        }
+        return (home, SessionResolver.parsePS(lines.count > 1 ? String(lines[1]) : "", timeZone: TimeZone(identifier: "UTC")!), clock)
     }
 
     /// `SessionResolver.find` on another machine: Claude's pid file, else the one log its tree holds open, else (Codex)
     /// the one unclaimed rollout of its cwd that started after it, (pi, omp) the newest file of its cwd's session folder.
     private func remoteLog(_ n: SessionResolver.Need, agent: SessionResolver.Proc, pids: [Int32], procs: [SessionResolver.Proc],
-                           home: String, on machine: String, claimed: Set<String>,
+                           home: String, clock: SessionResolver.ProcClock? = nil, on machine: String, claimed: Set<String>,
                            rivals: [Date] = [], previous: String? = nil) async -> String? {
         // Claims are session ids, remote paths, or (another remote pane's) mirror paths.
         func taken(_ p: String) -> Bool { SessionResolver.isClaimed(p, claimed) || claimed.contains(mirrorPath(machine, p)) }
@@ -128,7 +135,7 @@ extension HCClient {
                 let parts = l.split(separator: "\t", maxSplits: 1)
                 if parts.count == 2, let pid = Int32(parts[0]) { files[pid] = Data(parts[1].utf8) }
             }
-            guard let hit = SessionResolver.claudeSessionSource(pids: [agent.pid] + pids, procs: procs, read: { files[$0] }),
+            guard let hit = SessionResolver.claudeSessionSource(pids: [agent.pid] + pids, procs: procs, clock: clock, read: { files[$0] }),
                   hit.sid.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." }), !hit.sid.hasPrefix("."),
                   let ls = try? await exec(on: machine, #"ls -1 "$HOME"/.claude/projects/*/"# + "'\(hit.sid).jsonl' 2>/dev/null") else { return nil }
             let paths = ls.split(separator: "\n").map(String.init).filter { $0.hasPrefix(home + "/.claude/projects/") }

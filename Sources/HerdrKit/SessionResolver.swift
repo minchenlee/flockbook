@@ -460,9 +460,51 @@ public actor SessionResolver {
         return nil
     }
 
-    /// Claude Code writes `~/.claude/sessions/<pid>.json` with `pid`, `sessionId` and `procStart` (UTC, `ps lstart`
-    /// format). Looks at the given pids and their process trees; a file counts only when its `procStart` matches the
-    /// live process start within 2 s (pids get reused). Exactly one session id, or nil.
+    /// A machine's process clock (Linux): its boot time (`btime` in `/proc/stat`, seconds after 1970 UTC) and clock
+    /// ticks per second (`getconf CLK_TCK`). Turns `/proc/<pid>/stat` start ticks into a time.
+    public struct ProcClock: Equatable, Sendable {
+        public let btime: Int64, hz: Int64
+        public init?(btime: Int64, hz: Int64) {
+            guard btime > 0, hz > 0 else { return nil }
+            self.btime = btime; self.hz = hz
+        }
+        /// `procclock <btime> <hz>`, both positive whole numbers; anything else (a Mac prints no btime) is nil.
+        public init?(line: some StringProtocol) {
+            let w = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard w.count == 3, w[0] == "procclock", w[1...].allSatisfy({ $0.utf8.allSatisfy { (0x30...0x39).contains($0) } }),
+                  let b = Int64(w[1]), let h = Int64(w[2]) else { return nil }
+            self.init(btime: b, hz: h)
+        }
+        /// Start ticks as a whole-second time, as `ps` (and herdr-core) date a process.
+        func date(ticks: UInt64) -> Date? {
+            let (s, over) = Int64(clamping: ticks / UInt64(hz)).addingReportingOverflow(btime)
+            return over ? nil : Date(timeIntervalSince1970: TimeInterval(s))
+        }
+    }
+
+    /// A pid file's `procStart`: `ps lstart` text in UTC (macOS); on Linux Claude Code writes `/proc/<pid>/stat`
+    /// starttime (clock ticks after boot), turned into a time with that machine's `clock`; on Windows a FILETIME (100 ns
+    /// after 1601-01-01 UTC). The two numbers are told apart by size: a FILETIME after 1632 is at least 10^16; ticks
+    /// reach that only after some 3 million years at 100 Hz. Ticks with no clock: nil (the file does not count).
+    public static func claudeProcStart(_ s: String, clock: ProcClock?) -> Date? {
+        if !s.isEmpty, s.utf8.allSatisfy({ (0x30...0x39).contains($0) }) {
+            guard let n = UInt64(s) else { return nil }
+            if n >= 10_000_000_000_000_000 { return Date(timeIntervalSince1970: TimeInterval(n / 10_000_000) - 11_644_473_600 + TimeInterval(n % 10_000_000) / 10_000_000) }
+            return clock?.date(ticks: n)
+        }
+        return lstartUTC.date(from: s.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " "))
+    }
+
+    /// `ps lstart` in UTC. `DateFormatter` parsing is thread-safe.
+    nonisolated(unsafe) private static let lstartUTC: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+        return f
+    }()
+
+    /// Claude Code writes `~/.claude/sessions/<pid>.json` with `pid`, `sessionId` and `procStart` (see
+    /// `claudeProcStart`). Looks at the given pids and their process trees; a file counts only when its `procStart`
+    /// matches the live process start within 2 s (pids get reused). Exactly one session id, or nil.
     public static func claudeSession(pids: [Int32], procs: [Proc], dir: String) -> String? {
         claudeSessionSource(pids: pids, procs: procs, dir: dir)?.sid
     }
@@ -479,12 +521,12 @@ public actor SessionResolver {
         return order
     }
 
-    /// `read`: the contents of `<pid>.json` (here, or fetched from another machine).
-    public static func claudeSessionSource(pids: [Int32], procs: [Proc], read: (Int32) -> Data?) -> (sid: String, pid: Int32)? {
+    /// `read`: the contents of `<pid>.json` (here, or fetched from another machine). `clock`: that machine's process
+    /// clock, for Linux start ticks (nil here on the Mac).
+    public static func claudeSessionSource(pids: [Int32], procs: [Proc], clock: ProcClock? = nil,
+                                           read: (Int32) -> Data?) -> (sid: String, pid: Int32)? {
         let byPid = Dictionary(procs.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         let order = claudeSearchOrder(pids: pids, procs: procs)
-        let utc = DateFormatter()
-        utc.locale = Locale(identifier: "en_US_POSIX"); utc.timeZone = TimeZone(identifier: "UTC"); utc.dateFormat = "EEE MMM d HH:mm:ss yyyy"
         var found = Set<String>()
         var source: Int32?
         for pid in order {
@@ -493,7 +535,7 @@ public actor SessionResolver {
                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   (o["pid"] as? NSNumber)?.int32Value == pid,
                   let sid = o["sessionId"] as? String, !sid.isEmpty, !sid.contains("/"),
-                  let ps = (o["procStart"] as? String).flatMap({ utc.date(from: $0.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")) }),
+                  let ps = (o["procStart"] as? String).flatMap({ claudeProcStart($0, clock: clock) }),
                   abs(ps.timeIntervalSince(proc.start)) <= 2 else { continue }
             found.insert(sid)
             if source == nil { source = pid }

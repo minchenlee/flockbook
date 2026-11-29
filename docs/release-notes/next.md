@@ -9,4 +9,6 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 
+- Mac app: Claude Code agents on a Linux machine (through herdr-core) show their conversation again instead of "No conversation log". (#32)
+
 ### ⚙️ Changes
