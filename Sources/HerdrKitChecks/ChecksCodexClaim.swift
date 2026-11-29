@@ -141,3 +141,37 @@ import Foundation
     check(byOpen["hc:t3"] == old, "codex siblings: the later Codex resolves by its open rollout")
     check(byOpen["hc:t2"] == mine, "codex siblings: an open-file Codex does not split the rollouts (\(byOpen["hc:t2"] ?? "none"))")
 }
+
+/// Review: a Codex that resolves by its own open rollout is no rival, but its rollout is taken: an earlier Codex in the
+/// cwd must not take it through the cwd + start match (herdr-core resolver.rs, the same rule).
+@MainActor func checksCodexOpenRivalKeepsRollout() async throws {
+    let home = NSTemporaryDirectory() + "hkcr-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let root = home + "/.codex/sessions"
+    let s = Date().addingTimeInterval(-600)
+    let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
+    let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    func roll(_ dt: TimeInterval, _ id: String) throws -> String {
+        let t = s.addingTimeInterval(dt)
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: t)
+        let day = String(format: "%@/%04d/%02d/%02d", root, c.year!, c.month!, c.day!)
+        try FileManager.default.createDirectory(atPath: day, withIntermediateDirectories: true)
+        let p = "\(day)/rollout-\(f.string(from: t))-\(id).jsonl"
+        let meta = #"{"timestamp":"x","type":"session_meta","payload":{"id":"\#(id)","timestamp":"\#(iso.string(from: t))","cwd":"/w/kids"}}"# + "\n"
+        FileManager.default.createFile(atPath: p, contents: Data(meta.utf8))
+        return p
+    }
+    let b = try roll(65, "b-open"), c = try roll(130, "c-daemon")
+    typealias R = SessionResolver
+    let procs = [
+        R.Proc(pid: 920_001, ppid: 1, start: s, line: "node /opt/bin/codex HC_TERMINAL_ID=t1"),
+        R.Proc(pid: 920_002, ppid: 1, start: s.addingTimeInterval(60), line: "node /opt/bin/codex HC_TERMINAL_ID=t2"),
+        R.Proc(pid: 920_003, ppid: 1, start: s.addingTimeInterval(120), line: "node /opt/bin/codex HC_TERMINAL_ID=t3"),
+    ]
+    let needs = ["t1", "t2", "t3"].enumerated().map { i, t in R.Need(paneId: "hc:\(t)", kind: "codex", cwd: "/w/kids", pids: [920_001 + Int32(i)]) }
+    let got = await R(socketPath: "/nonexistent", codexDir: root, home: home, openFiles: { $0.contains(920_002) ? [b] : [] })
+        .resolve(needs, claimed: [], procs: procs)
+    check(got["hc:t2"] == b, "codex open rival: the open-file Codex keeps its own rollout")
+    check(got["hc:t1"] == nil, "codex open rival: the earlier Codex does not take it (\(got["hc:t1"] ?? "none"))")
+    check(got["hc:t3"] == c, "codex open rival: the later Codex gets its own rollout")
+}

@@ -455,7 +455,8 @@ impl SessionResolver {
                 .collect();
             // Two Codex in one cwd that keep no rollout open (clients of a shared `codex app-server`, which holds them):
             // the cwd + start match splits the rollouts between them by start, as for pi.
-            // A Codex that keeps its own rollout open resolves by it and is no rival.
+            // A Codex that keeps its own rollout open resolves by it and is no rival; its rollout is taken for the others.
+            let mut codex_open: Vec<(String, String)> = vec![];
             let mut codex_starts: Vec<(String, String, Date, i32)> = needs
                 .iter()
                 .filter(|n| n.kind == "codex")
@@ -472,7 +473,13 @@ impl SessionResolver {
                 }
                 let mut open = (self.open_files)(&subtree(*pid, procs));
                 open.retain(|f| !(last_path_component(f).starts_with("rollout-") && codex_subagent_rollout(f)));
-                log_path(&open, "codex", None, &self.home).is_none()
+                match log_path(&open, "codex", None, &self.home) {
+                    Some(own) => {
+                        codex_open.push((p.clone(), own));
+                        false
+                    }
+                    None => true,
+                }
             });
             // Earliest agent first: it takes its file before a later one looks.
             let mut ordered: Vec<(&Need, Option<Proc>)> = due.iter().map(|n| (*n, agent_of(n))).collect();
@@ -506,6 +513,11 @@ impl SessionResolver {
                         if let Some(path) = &e.path {
                             taken.insert(path.clone());
                         }
+                    }
+                }
+                for (p, own) in &codex_open {
+                    if p != &n.pane_id {
+                        taken.insert(own.clone());
                     }
                 }
                 let mine = pi_starts.iter().find(|(pane, _, _)| pane == &n.pane_id).map(|(_, d, _)| d);

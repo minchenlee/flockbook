@@ -280,7 +280,8 @@ public actor SessionResolver {
             }
             // Two Codex in one cwd that keep no rollout open (clients of a shared `codex app-server`, which holds them):
             // the cwd + start match splits the rollouts between them by start, as for pi.
-            // A Codex that keeps its own rollout open resolves by it and is no rival.
+            // A Codex that keeps its own rollout open resolves by it and is no rival; its rollout is taken for the others.
+            var codexOpen: [(pane: String, path: String)] = []
             var codexStarts: [(pane: String, cwd: String, start: Date, pid: Int32)] = needs.filter { $0.kind == "codex" }.compactMap { n in
                 agentOf(n).map { (n.paneId, (n.cwd as NSString).standardizingPath, $0.start, $0.pid) }
             }
@@ -289,7 +290,9 @@ public actor SessionResolver {
                 guard shared.contains(s.pane) else { return false }
                 var open = lsof(Self.subtree(s.pid, procs: procs))
                 open.removeAll { ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && Self.codexSubagentRollout($0) }
-                return Self.logPath(openFiles: open, kind: "codex", grokHome: nil, home: home) == nil
+                guard let own = Self.logPath(openFiles: open, kind: "codex", grokHome: nil, home: home) else { return true }
+                codexOpen.append((s.pane, own))
+                return false
             }
             // Earliest agent first: it takes its file before a later one looks.
             let ordered = due.map { ($0, agentOf($0)) }
@@ -306,6 +309,7 @@ public actor SessionResolver {
                 }
                 var taken = claimed
                 for (p, e) in cache where p != n.paneId { if let path = e.path { taken.insert(path) } }
+                for o in codexOpen where o.pane != n.paneId { taken.insert(o.path) }
                 let mine = piStarts.first { $0.pane == n.paneId }
                 let cwd = (n.cwd as NSString).standardizingPath
                 let rivals = n.kind == "codex"

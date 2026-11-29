@@ -1249,6 +1249,46 @@ fn codex_siblings_in_one_cwd_split_rollouts_by_start() {
     assert_eq!(got.get("hc:t2"), Some(&mine), "it does not split the rollouts: the earlier one still finds its own");
 }
 
+
+/// Review: a Codex that resolves by its own open rollout is no rival, but its rollout is taken: an earlier Codex in
+/// the cwd must not take it through the cwd + start match.
+#[test]
+fn codex_open_rival_keeps_its_rollout() {
+    let (_t, home) = tmp();
+    let root = format!("{home}/.codex/sessions");
+    let s = Utc::now() - Duration::seconds(600);
+    let write = |dt: i64, id: &str| {
+        let t = s + Duration::seconds(dt);
+        let day = day_folder(&root, local_naive(t).date());
+        fs::create_dir_all(&day).unwrap();
+        let p = format!("{day}/{}", rollout_name(t, id));
+        fs::write(&p, format!(r#"{{"timestamp":"x","type":"session_meta","payload":{{"id":"{id}","timestamp":"{}","cwd":"/w/kids"}}}}"#, iso(t)) + "\n").unwrap();
+        p
+    };
+    let b = write(65, "b-open");
+    let c = write(130, "c-daemon");
+    let procs = vec![
+        proc_(920_001, 1, s, "node /opt/bin/codex HC_TERMINAL_ID=t1"),
+        proc_(920_002, 1, s + Duration::seconds(60), "node /opt/bin/codex HC_TERMINAL_ID=t2"),
+        proc_(920_003, 1, s + Duration::seconds(120), "node /opt/bin/codex HC_TERMINAL_ID=t3"),
+    ];
+    let needs = vec![
+        Need::new("hc:t1", "codex", "/w/kids", vec![920_001]),
+        Need::new("hc:t2", "codex", "/w/kids", vec![920_002]),
+        Need::new("hc:t3", "codex", "/w/kids", vec![920_003]),
+    ];
+    let open = b.clone();
+    let mut r = resolver(|r| {
+        r.codex_dir = root.clone();
+        r.home = home.clone();
+        r.open_files = Box::new(move |pids| if pids.contains(&920_002) { vec![open.clone()] } else { vec![] });
+    });
+    let got = r.resolve_with(&needs, &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t2"), Some(&b), "the open-file Codex keeps its own rollout");
+    assert_eq!(got.get("hc:t1"), None, "the earlier Codex does not take the open-file one's rollout");
+    assert_eq!(got.get("hc:t3"), Some(&c), "the later Codex gets its own rollout");
+}
+
 #[test]
 fn hc_wrapper_feed_and_stale_shell() {
     let (_t, dir) = tmp();
