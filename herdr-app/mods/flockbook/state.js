@@ -1,10 +1,10 @@
 // What every view agrees on: the agent shown in the chat, and the screen in the stack.
 // Kept in shared() so the copies of this mod (one per layout block) see the same value.
-import { agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile } from "herdr";
+import { agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile, layout, window } from "herdr";
 import { loadConfig, updateSeen } from "./config.js";
 
 export const KEY_AGENT = "flockbook.agent";
-// The screen in the stack, as this mod last selected it (layout() is the file, not the live tree).
+// The screen in the stack, as this mod last selected it.
 export const KEY_SCREEN = "flockbook.screen";
 // The machine whose Flockbook helper the tab menu asked to remove (the chat asks first).
 export const KEY_REMOVE = "flockbook.helper.remove";
@@ -19,6 +19,28 @@ export function showScreen(child) {
   setShared(KEY_SCREEN, child);
   run("layout.select", { stack: "screen", child });
 }
+
+// Whether a view ("chat", "needs", "top") is on screen in the shown layout: its block on the shown
+// path (each stack's shown child, nothing hidden on the way), in whatever layout holds it, as another
+// layout can hold these views in a stack of its own. layout() is the live tree: a stack's `active`
+// and a node's `hidden` change as soon as layout.select or layout.hide runs. Null when the layout has
+// no block for the view (a window of its own). A view that is not on screen asks the helper nothing;
+// shown again, it catches up at once.
+const isView = (node, view) => node?.content?.mod === "flockbook" && node.content.props?.view === view;
+const holds = (node, view) => Boolean(node && typeof node === "object" && (isView(node, view) || (node.children ?? []).some((c) => holds(c, view))));
+function onPath(node, view) {
+  if (!node || typeof node !== "object" || node.hidden) return false;
+  if (isView(node, view)) return true;
+  const kids = Array.isArray(node.children) ? node.children : [];
+  if (node.type !== "stack") return kids.some((c) => onPath(c, view));
+  return onPath(kids.find((c) => c?.id === node.active) ?? (node.active ? null : kids[0]), view);
+}
+export function viewOnScreen(view) {
+  const root = layout();
+  return holds(root, view) ? onPath(root, view) : null;
+}
+// The window is up (not minimized or hidden): see window().visible.
+export const windowUp = () => window()?.visible !== false;
 const MOD = "mods/flockbook";
 export const icon = (name) => `${MOD}/icons/${name}.svg`;
 

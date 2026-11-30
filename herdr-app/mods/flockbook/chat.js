@@ -4,7 +4,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { theme, run, shared, setShared, settings } from "herdr";
-import { currentAgent, machineOf, icon, SPIN_MS, FADE, shownScreen, watchEdge, noteWindowHeight, KEY_WIN_H } from "./state.js";
+import { currentAgent, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H } from "./state.js";
 import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
 import * as sidecar from "./sidecar.js";
@@ -91,7 +91,7 @@ export class ChatView {
     this.lastPoll = 0;
     this.composer = new Composer(cx);
     this.composer.seen = (address) => { const f = this.feeds.get(address); return f ? { agent: f.agent ?? null, path: f.path ?? null } : null; };
-    this.top = {}; startTop(cx, this.top);
+    this.top = {}; startTop(cx, this.top, "chat");
     this.appear = new Appear();
     this.cards = new Cards(cx);
     this.helper = new HelperUI();
@@ -102,7 +102,7 @@ export class ChatView {
     // A jump from before this copy started is done, unless it is recent: Show in chat from another screen makes the chat after the click.
     const j = shared(KEY_JUMP);
     this.jumped = j?.at && Date.now() - j.at < JUMP_WAIT_MS ? null : j?.at ?? null;
-    cx.spawn((cx) => this.poll(cx));
+    if (viewOnScreen("chat") !== false && windowUp()) cx.spawn((cx) => this.poll(cx));
     cx.timer.every(CHECK_MS, (cx) => this.tick(cx));
     cx.spawn(async () => { if (await loadTiming()) cx.timer.every(1000, () => flush()); });
   }
@@ -144,21 +144,36 @@ export class ChatView {
   tick(cx) {
     const a = currentAgent()?.address ?? null;
     if (a !== this.address) { this.switchTo(a); this.lastPoll = 0; cx.notify(); }
-    // Coming back to the chat screen (from Overview, Needs you, a shell tab) also opens at the end.
-    const screen = shownScreen();
-    if (screen === "chat" && this.screen !== "chat") { this.follow = true; this.arriving = Date.now(); this.toNewest(); cx.notify(); }
-    this.screen = screen;
+    // Where the chat is: in a layout that holds it, its block says (state.js viewOnScreen); else the screen
+    // this mod picked. Not on screen, or the window down: the helper is asked nothing.
+    const placed = viewOnScreen("chat"), up = windowUp();
+    const screen = placed === null ? shownScreen() : placed ? "chat" : "away";
+    const awake = placed !== false && up;
+    // Coming back to the chat screen (from Overview, Needs you, a shell tab) also opens at the end. Coming back
+    // to it or to the window, the chat reads at once, and "Since you left" counts from when it was last seen.
+    if (screen === "chat" && up && (this.screen !== "chat" || !this.up)) {
+      if (this.screen !== "chat") { this.follow = true; this.toNewest(); }
+      this.arriving = Date.now();
+      // Back from away (not the first look, which the constructor's read covers): read, status and card now,
+      // and a jump waits for that read (wayIn, showJump).
+      if (this.screen !== undefined) { this.wayIn = (this.wayIn ?? 0) + 1; this.lastPoll = 0; this.composer.statusAt = 0; this.cardsDue = true; }
+      if (this.pendingJump) this.pendingJump.since = this.arriving;   // its wait starts again with the chat on screen
+      cx.notify();
+    }
+    this.screen = screen; this.up = up;
+    if (this.helper.changed()) cx.notify();
+    if (!awake) return;
     // "Show in chat" in the Resources window: once, for this agent, when its row is loaded (after the
-    // way-in above, which opens at the newest).
+    // way-in above, which opens at the newest). Taken only with the chat on screen.
     const j = shared(KEY_JUMP);
     if (j?.at && j.at !== this.jumped) { this.jumped = j.at; if (term(j.terminal) === term(this.address)) this.pendingJump = { row: j.row, pages: 0, path: null, since: Date.now() }; }
     this.showJump(cx);
     // On the way in, the glance is asked now, not after the usual wait.
     if (screen === "chat") { const force = Boolean(this.arriving) && this.forced !== this.arriving; if (force) this.forced = this.arriving; cx.spawn((cx) => pollGlance(cx, force)); this.see(cx); }
-    if (this.helper.changed()) cx.notify();
     cx.spawn((cx) => this.composer.pollStatus(cx));
     const agent = currentAgent();
-    cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed()?.rows)));
+    const due = this.cardsDue; this.cardsDue = false;
+    cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed()?.rows), due));
     if (this.wantOlder) { this.wantOlder = false; cx.spawn((cx) => this.loadOlder(cx)); }
     if (Date.now() - this.lastPoll >= POLL_MS) return this.poll(cx);
   }
@@ -167,7 +182,8 @@ export class ChatView {
   // it, then show it. Waits for the chat's first read; another agent or log drops it. Not found: a hint, not nothing.
   showJump(cx) {
     const p = this.pendingJump, f = this.feed();
-    if (!p || !f) return;
+    // Only with the chat on screen (also when a page read back ends after it was hidden).
+    if (!p || !f || viewOnScreen("chat") === false || !windowUp()) return;
     // Not read yet (or only an error so far, or no log): wait, JUMP_WAIT_MS at most.
     if (!f.loaded || f.path === null) {
       if (Date.now() - p.since < JUMP_WAIT_MS) return;
@@ -176,9 +192,12 @@ export class ChatView {
       return;
     }
     if (this.olderBusy) return;
-    if (p.path === null) p.path = f.path;
-    else if (p.path !== f.path) { this.pendingJump = null; return; }
+    if (p.path !== null && p.path !== f.path) { this.pendingJump = null; return; }
     if (f.rows.some((r) => r.id === p.row)) { this.pendingJump = null; this.jumpTo(p.row, cx); return; }
+    // Not in the rows yet: after the chat was away, wait for its first good read since (newer rows, maybe a
+    // new log), then read back in that log.
+    if (f.readFor !== this.wayIn && Date.now() - p.since < JUMP_WAIT_MS) return;
+    if (p.path === null) p.path = f.path;
     const back = olderFrom(f);
     if (back !== null && p.pages < JUMP_PAGES && !p.failed) {
       p.pages++;
@@ -221,11 +240,13 @@ export class ChatView {
     const f = this.feed();
     if (!f || this.busy) return;
     this.busy = true; this.lastPoll = Date.now();
+    const way = this.wayIn;
     try {
       const t0 = now();
       const answer = await sidecar.feed(f.address, f.cursor);
       const t1 = now();
       const at = applyFeed(f, answer);
+      if (!answer.error) f.readFor = way;   // read since the chat last came on screen (tick)
       record("feed.exec", t1 - t0);
       record("feed.apply", now() - t1, at >= 0 ? 1 : 0);
       if (at >= 0 && f === this.feed()) {

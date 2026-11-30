@@ -17,7 +17,7 @@ const SUMMARY_BUSY_MS = 90000;
 const SUMMARY_V = 5;                                // what a summary holds (5: the state and what it needs only): an older one is asked again
 export const SUMMARY_BATCH = 3;                     // the agents asked about at a time
 const KEY_AT = "flockbook.glance.at";              // when a copy of this mod last asked (ms): the copies take turns
-const KEY_DONE = "flockbook.glance.done";          // when the newest answer came (ms)
+const KEY_DONE = "flockbook.glance.done";          // when the newest answer was asked for (ms)
 export const GLANCE_MS = 5000;
 export const marksPath = () => `${appHome()}/flockbook/glance-marks.json`;
 
@@ -60,13 +60,14 @@ async function saveMarks(m) {
 export async function pollGlance(cx, force = false) {
   if (busy || (!force && Date.now() - Math.max(last, shared(KEY_AT) ?? 0) < GLANCE_MS)) return;
   busy = true; last = Date.now(); setShared(KEY_AT, last);
+  const asked = last;
   try {
     await loadMarks();
     if (!(await sidecar.hasCommand("glance"))) { if (shared(KEY_GLANCE)?.on) { setShared(KEY_GLANCE, { on: false, by: {} }); cx?.notify?.(); } return; }
     const r = await sidecar.glance();
     if (r.error) return;
     const by = Object.fromEntries(r.lines.filter((l) => l.type === "glance" && l.terminal).map((l) => [l.terminal, l]));
-    setShared(KEY_DONE, Date.now());
+    setShared(KEY_DONE, asked);   // an answer to an ask from before the chat came back is not a newer one (chat.js see)
     const was = shared(KEY_GLANCE);
     if (!was?.on || JSON.stringify(was.by) !== JSON.stringify(by)) { setShared(KEY_GLANCE, { on: true, by }); cx?.notify?.(); }
   } finally { busy = false; }

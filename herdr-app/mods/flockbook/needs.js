@@ -3,7 +3,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme } from "herdr";
-import { needing, agentName, showAgent, icon, watchEdge, noteWindowHeight } from "./state.js";
+import { needing, agentName, showAgent, icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp } from "./state.js";
 import { Cards } from "./cards.js";
 import { startTop, BAR_H } from "./top.js";
 
@@ -11,7 +11,7 @@ export class NeedsView {
   constructor(cx) {
     this.picked = null;
     this.cards = new Cards(cx);
-    this.top = {}; startTop(cx, this.top);
+    this.top = {}; startTop(cx, this.top, "needs");
     this.shown = null;   // the agent on the right, from the last render
     cx.timer.every(500, (cx) => this.tick(cx));
   }
@@ -20,7 +20,10 @@ export class NeedsView {
     const list = needing();
     const cur = list.find((a) => a.address === this.picked) ?? list[0] ?? null;
     this.shown = cur?.address ?? null;
-    if (cur) cx.spawn((cx) => this.cards.poll(cx, cur.address, true));
+    // Asked only while Needs you is on screen (state.js viewOnScreen); shown again, at once.
+    const on = viewOnScreen("needs") !== false && windowUp(), back = on && this.on === false;
+    this.on = on;
+    if (cur && on) cx.spawn((cx) => this.cards.poll(cx, cur.address, true, back));
   }
 
   // The top bar sits above the screens (layout block "top"), so presses here never move the window.

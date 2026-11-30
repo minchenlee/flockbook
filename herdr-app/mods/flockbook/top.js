@@ -5,10 +5,11 @@ import { h_flex } from "gpui-base";
 import { theme, layout, window, settings, openOverlay, run, setAgentOrder, nextCommand, shared, setShared } from "herdr";
 import { openMenu, tabItems } from "./menu.js";
 import { spaceAgents, spaceTabs, activeTab, currentTerminal, tabLabel, screenFor, showTab, closeTab, openTerminal, showNeeds, icon, tabAgents, shownScreen,
-  SPIN_MS, FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, watchEdge } from "./state.js";
+  SPIN_MS, FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, watchEdge, viewOnScreen, windowUp } from "./state.js";
 import { loadConfig, pollUpdate, updateDot, stepTextSize } from "./config.js";
 import { dragger, dropPlace } from "./drag.js";
 import { toggleResources, pollResources, panelOpen, badgeFor, KEY_ON, KEY_WIN_W, KEY_SIDE_W } from "./resources.js";
+import { hasCommand } from "./sidecar.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -50,7 +51,11 @@ export function command(c) {
   if (c === "sidebar") return toggleSidebar();
   if (c === "overview") return showOverview();
   if (c === "settings") return showSettings();
-  if (c === "resources") return shared(KEY_ON) === true ? toggleResources() : null;
+  if (c === "resources") {
+    if (shared(KEY_ON) === true) return toggleResources();
+    // No bar has asked the helper (a layout without one), or it could not say: ask it now.
+    return hasCommand("resources").then((on) => { if (on) { setShared(KEY_ON, true); toggleResources(); } });
+  }
   if (c === "text-smaller" || c === "text-larger" || c === "text-default") return stepTextSize(c);
   if ((c === "move-left" || c === "move-right") && i >= 0) {
     const to = i + (c === "move-left" ? -1 : 1);
@@ -61,7 +66,7 @@ export function command(c) {
 // Each screen (chat, Needs you, Overview, the tab's terminals) draws the bar, so each runs its
 // work: the key commands, the screen sync, the saved sidebar state. Should the app hand one key
 // to every copy, the first acts and the others see it in KEY_CMD and skip it.
-export function startTop(cx, owner) {
+export function startTop(cx, owner, view) {
   owner.seen = undefined;
   cx?.timer?.every(SYNC_MS, () => syncScreen(owner));
   cx?.spawn?.(async (cx) => {
@@ -79,9 +84,13 @@ export function startTop(cx, owner) {
   const settings = async (cx) => { await loadConfig(); await pollUpdate(); cx.notify(); };
   cx?.spawn?.(settings);
   cx?.timer?.every(60_000, (cx) => cx.spawn(settings));
-  // The Resources badge: asked at most every few seconds over all copies (resources.js).
-  cx?.spawn?.((cx) => pollResources(cx));
-  cx?.timer?.every(SYNC_MS * 10, (cx) => cx.spawn((cx) => pollResources(cx)));
+  // The Resources badge: asked at most every few seconds over all copies (resources.js), by the bar (the
+  // "top" view) alone and while it is on screen (state.js viewOnScreen). The screens under it draw no badge,
+  // and another layout can hold them without the bar.
+  if (view !== "top") return;
+  const badge = (cx) => { if (viewOnScreen("top") !== false && windowUp()) cx?.spawn?.((cx) => pollResources(cx)); };
+  badge(cx);
+  cx?.timer?.every(SYNC_MS * 10, badge);
 }
 
 // Keeps the screen right for the shown tab: the chat for an agent, the tab's terminals for a
@@ -194,7 +203,7 @@ function resourcesButton(t, cur, button) {
 export const overBar = (t) => div().id("over-bar").absolute().top(0).left(0).right(0).h(BAR_H).child(topBar(t, true));
 
 export class TopView {
-  constructor(cx) { startTop(cx, this); }
+  constructor(cx) { startTop(cx, this, "top"); }
   sync() { syncScreen(this); }
   command(c) { command(c); }
   render(_cx) { return topBar(theme()); }
