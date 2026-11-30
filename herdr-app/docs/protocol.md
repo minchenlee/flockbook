@@ -44,6 +44,7 @@ does not download; `install-isolated.sh` copies the sidecar in.
 |---|---|---|
 | `version` | — | `version` |
 | `feed` | `--terminal <addr>` `[--cursor <c>]` `[--cache <file>]` `[--pictures]` | `log`, then `unchanged`, or `splice` and `row`s |
+| `search` | `--terminal <addr> --q <text>` `[--before <offset> --path <log>]` `[--bytes <n>]` `[--limit <n>]` `[--cache <file>]` (Rust sidecar only) | `hit`s, newest first; `end` has `path`, `before`, `size`, `hits`, `more`, `capped` |
 | `status` | `--terminal <addr>` `[--cache <file>]` | `status` |
 | `card` | `--terminal <addr>` `[--answers <json>]` `[--cache <file>]` | `card` |
 | `approve` | `--terminal <addr> --request <id> --allow\|--deny` `[--cache <file>]` | `done` |
@@ -167,7 +168,7 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `universal-a
 ### `version`
 
 ```json
-{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","picture"],"release":"0.9.0","type":"version"}
+{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search", "picture"],"release":"0.9.0","type":"version"}
 ```
 
 `commands`: the commands this sidecar has. The mod hides actions whose command is missing.
@@ -276,6 +277,46 @@ from the first changed row. When the range grows past 8 MB, the sidecar starts a
 The rows of the 2 MB of the log that end at `start` (the tail's start, or the last `older` start),
 whole lines only. The `row` lines follow. `start` 0: the log's first row is in it. The cache and
 the cursor are not touched. A `moved` error: the agent now writes another log than `--path`.
+
+### `newer` (`feed --after <start> [--until <offset>] --path <log>`)
+
+```json
+{"count":61,"end":2097410,"more":true,"path":"…","start":1048211,"type":"newer"}
+```
+
+The rows of the 2 MB of the log from `start` (a line start, such as a `hit`'s `line` or the last `newer` `end`) on,
+whole lines only, and not past `until` (the tail's start, so the two meet). A line still being written (no
+newline at the end of the log) is left out. The `row` lines follow. `end`: where the next `--after` goes on.
+`more`: lines are left before `until` (or the log's end). A range with no rows reads on, up to 8 MB. The cache and
+the cursor are not touched. A `moved` error: the agent now writes another log than `--path`.
+
+The chat's jump window: `feed --before <hit upto>` (the hit's message is the last row but the turn footer), then
+`feed --after` from the page's last `end` to show newer rows, until `more` is `false` and the window joins the tail.
+
+### `hit` (`search`)
+
+```json
+{"at":[[4,9],[31,36]],"k":"user","line":1048211,"row":"7f3c-0","ts":1764478872000,"type":"hit","upto":1049630}
+```
+
+One per message whose text has `--q`: a `user` row (also a note from another agent) or an `assistant` row. Tool
+calls, results and status rows are not searched. Matching folds case for each character (Unicode lowercase; CJK
+and other scripts match as typed); there is no case toggle. The text searched is the row's `text` as `feed` sends
+it (cut at 20000 characters, a note without its `<hc>` tag).
+
+| Field | Meaning |
+|---|---|
+| `row` | The row's `id`, as `feed` gives it. |
+| `k` | `user` or `assistant`. |
+| `at` | The matches in `text`, as UTF-16 `[start, end)` (JavaScript string offsets); they do not overlap. |
+| `line` | The file offset of the log line that made the row. |
+| `upto` | The offset of the next line: `feed --before <upto>` gives a page that ends with this message. |
+
+The hits come newest first. Without `--before` the search reads the last 64 MB (`--bytes`) of the log; Claude and
+Codex logs are read in parts this way, other agents' logs whole. `end.before` > 0 with `more` true: run
+`search --before <end.before> --path <end.path>` for the older part. `end.size`: the log's size when it was read
+(the mod shows progress as `1 - before/size`). After `--limit` hits (500 by default) the search stops:
+`capped` true, `more` false. No log: `path` null, `hits` 0.
 
 ### `row` (`feed`)
 

@@ -48,6 +48,9 @@ export const PANEL_W = 320;
 export const READ_GAP = 24;           // at least this between the window and the chat's column and input
 export const NARROW_W = 720;          // below it: a drawer down the right side
 const GAP = 12, TOP = 60;             // under the 56 px bar
+export const RES_TOP = TOP;
+export const KEY_FIND_ON = "flockbook.find.on"; // the chat's find bar is open (findbar.js): the window starts under it
+export const FIND_PILL_H = 32;        // the find bar's height (findbar.js)
 export const INPUT_GUESS = 160;       // the chat input's height before chat.js has measured it (one line, status row: about 150)
 const MIN_PANEL = 260;                // less room right of the column: PANEL_W wide over the chat
 export const KEY_INPUT_H = "flockbook.input.height"; // the chat input's height (chat.js), for the window's bottom
@@ -355,7 +358,7 @@ export async function pollResources(cx, force = false, full = false) {
 // GAP, MIN_PANEL to PANEL_W wide; with less room it is PANEL_W wide over the chat. `paneW`: the chat's width (the
 // window less the sidebar). `inputH`: the chat input's height (0: not measured yet, INPUT_GUESS); the window, a drawer
 // too, ends GAP above it.
-export function placement(winW, winH, _count = 0, _groups = 0, paneW = winW, inputH = 0) {
+export function placement(winW, winH, _count = 0, _groups = 0, paneW = winW, inputH = 0, findOn = false) {
   const h = winH > 0 ? winH : 800;
   const w = winW > 0 ? winW : 1200;
   const pane = paneW > 0 ? Math.min(paneW, w) : w;
@@ -364,9 +367,23 @@ export function placement(winW, winH, _count = 0, _groups = 0, paneW = winW, inp
   const r = readingLayout(pane, null);
   const room = w - (w - pane + r.left + r.width) - READ_GAP - GAP;
   const width = room >= MIN_PANEL ? Math.min(PANEL_W, room) : PANEL_W;
+  // The find bar on top of the same column (findColumn): the window starts under it.
+  const top = TOP + (findOn && room >= MIN_PANEL ? FIND_PILL_H + GAP : 0);
   // One height for any list (owner 11-25): from under the bar to GAP above the input. `_count`, `_groups`: not used.
-  const height = Math.max(80, bottom - TOP);
-  return { at: { x: Math.max(0, w - GAP - width), y: TOP }, width, height, drawer: false, right: width + GAP };
+  const height = Math.max(80, bottom - top);
+  return { at: { x: Math.max(0, w - GAP - width), y: top }, width, height, drawer: false, right: width + GAP };
+}
+
+// Where the chat's find bar goes (owner 11-30): at the top of the column the Resources window takes, right of the
+// reading column, as wide as the window; `right` from the pane's right edge, `y` in window px. null: no such column
+// (a narrow window, or too little room right of the reading column), so the bar stays at the column's right edge.
+export function findColumn(paneW) {
+  const pane = paneW > 0 ? paneW : 0;
+  if (!pane || pane < NARROW_W) return null;
+  const r = readingLayout(pane, null);
+  const room = pane - r.left - r.width - READ_GAP - GAP;
+  if (room < MIN_PANEL) return null;
+  return { y: TOP, right: GAP, width: Math.min(PANEL_W, room) };
 }
 
 // The open window's frame, else null.
@@ -401,7 +418,7 @@ export function placeNow(expanded = []) {
   const rows = gs.reduce((n, g) => n + g.shown.length, 0), titles = gs.length + gs.filter((g) => g.rest).length;
   const paneW = shared(KEY_WIN_W) ?? 0;
   const winW = paneW + (sidebarShown() ? shared(KEY_SIDE_W) ?? 0 : 0);
-  return placement(winW, shared("flockbook.window.height") ?? 0, rows, titles, paneW, shared(KEY_INPUT_H) ?? 0);
+  return placement(winW, shared("flockbook.window.height") ?? 0, rows, titles, paneW, shared(KEY_INPUT_H) ?? 0, Boolean(shared(KEY_FIND_ON)));
 }
 
 // Opens the window at `p`, then closes `old` (a refit): the new one is open before the old one goes, and the old

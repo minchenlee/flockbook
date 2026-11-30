@@ -57,7 +57,15 @@ export const forgetCommands = () => { known = null; };
 // The commands, with the cache file the sidecar keeps.
 // `pictures`: rows with pictures say where they are (`pics`); only for a terminal on this machine, when the helper has `picture`.
 export const feed = (terminal, cursor, pictures = false) => call("feed", ["--terminal", terminal, "--cache", cachePath(), ...(cursor ? ["--cursor", cursor] : []), ...(pictures ? ["--pictures"] : [])]);
-export const older = (terminal, before, path, pictures = false) => call("feed", ["--terminal", terminal, "--before", String(before), "--path", path, ...(pictures ? ["--pictures"] : [])]);
+// --cache: the log is found as `feed` found it (the cache's entry), so the same log answers; these reads do not change the cache.
+export const older = (terminal, before, path, pictures = false) => call("feed", ["--terminal", terminal, "--before", String(before), "--path", path, "--cache", cachePath(), ...(pictures ? ["--pictures"] : [])]);
+// The jump window's rows after a place (docs/protocol.md `newer`), up to `until` (the tail's start).
+export const newer = (terminal, after, until, path, pictures = false) => call("feed", ["--terminal", terminal, "--after", String(after),
+  ...(until != null ? ["--until", String(until)] : []), "--path", path, "--cache", cachePath(), ...(pictures ? ["--pictures"] : [])]);
+// One part of a search in the conversation, newest first (docs/protocol.md `hit`). `before`/`path`: the part
+// before that place (the last `end`), null for the first one.
+export const search = (terminal, q, before = null, path = null) => call("search", ["--terminal", terminal, "--q", String(q),
+  ...(before != null ? ["--before", String(before)] : []), ...(path ? ["--path", path] : []), "--cache", cachePath()]);
 // One row picture as a file (docs/protocol.md, picture): a thumbnail that fits `box` ({ w, h } px), the viewer's
 // size (`box` "view"), or the picture as it is (`box` null). Resolves the `picture` line, or null when the helper did not answer.
 export const picturesDir = () => `${appHome()}/flockbook/pictures`;

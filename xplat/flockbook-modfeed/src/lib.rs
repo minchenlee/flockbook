@@ -18,6 +18,7 @@ pub mod queue;
 pub mod remote;
 pub mod resources;
 pub mod rows;
+pub mod search;
 pub mod serve;
 pub mod status;
 pub mod summary;
