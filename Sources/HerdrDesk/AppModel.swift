@@ -20,7 +20,7 @@ final class AppModel {
     let find = FindModel()
     /// Remote access; nil in checks and previews (they never listen).
     var remote: RemoteHub?
-    var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false }; updateVisibleSessions() } }
+    var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false; find.drop() }; updateVisibleSessions() } }
     var workspaceID: String? { didSet { updateVisibleSessions() } }
     var tabID: String? { didSet { updateVisibleSessions() } }
     var showTerminal = false

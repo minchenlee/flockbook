@@ -34,6 +34,12 @@ struct ConversationView: View {
     /// The find bar searches this chat: where the chat is now is kept, and each new `findRestore` goes back there.
     var findOn = false
     var findRestore = 0
+    /// The rows are the find bar's jump window (a part of the log away from the newest): a bar on top says so, with
+    /// "Back to newest"; the view does not follow the bottom; "Show later messages" at the end reads on down.
+    var windowed = false
+    var onBackToNewest: () -> Void = {}
+    var onLoadLater: (() async -> Void)? = nil
+    @State private var loadingLater = false
     /// Where the chat was when the find bar opened: following the newest (nil row), or the row on top.
     @State private var findOrigin: (follow: Bool, row: String?)?
     @State private var moreEarlier = true
@@ -262,6 +268,19 @@ struct ConversationView: View {
                             .background { if tracker.anchor?.key == p.entry.key { AnchorProbe(tracker: tracker, key: p.entry.key) } }
                             .padding(.top, p.gap)
                     }
+                    if windowed, !window.detached, let later = onLoadLater {
+                        Button {
+                            guard !loadingLater else { return }
+                            loadingLater = true
+                            Task { @MainActor in await later(); loadingLater = false }
+                        } label: {
+                            Label(loadingLater ? "Loading later messages…" : "Show later messages", systemImage: "arrow.down")
+                        }
+                        .buttonStyle(.bordered).controlSize(.small).disabled(loadingLater)
+                        .frame(maxWidth: .infinity).padding(.top, 24).help("Read the part of the conversation after these messages")
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if FindProbe.on { FindProbe.later = $0 } }
+                        .onDisappear { if FindProbe.on { FindProbe.later = .zero } }
+                    }
                     if window.detached {
                         Button { jumpToLatest() } label: {
                             Label("Jump to latest (\(ids.count - range.upperBound) newer)", systemImage: "arrow.down")
@@ -281,9 +300,15 @@ struct ConversationView: View {
             // Over the rows, not among them: it moves none of them. Its fade is its own: on the scroll view, the fade also
             // animated a scroll to hold the row on top that happened in the same update, and the rows came in mid-way.
             .overlay(alignment: .top) {
-                ZStack {
-                    if notice != nil {
-                        EarlierNotice().padding(.top, 8).transition(.opacity)
+                VStack(spacing: 6) {
+                    if windowed {
+                        // Clear of the find bar on the right (320 wide, 12 from the edge).
+                        WindowBar { backToNewest() }.padding(.top, 8).padding(.trailing, findOn ? 344 : 0)
+                    }
+                    ZStack {
+                        if notice != nil {
+                            EarlierNotice().padding(.top, windowed ? 0 : 8).transition(.opacity)
+                        }
                     }
                 }
                 .animation(.easeOut(duration: 0.15), value: notice != nil)
@@ -299,7 +324,7 @@ struct ConversationView: View {
                 tracker.inset = new.top
                 tracker.viewBottom = new.offset + new.top + new.container - Self.listPadding
                 if abs(new.content - old.content) > 0.5 || abs(new.container - old.container) > 0.5 || abs(new.insets - old.insets) > 0.5 {
-                    if tracker.atBottom {
+                    if tracker.atBottom, !windowed {
                         // Next turn of the run loop: scrolling inside the update pass makes SwiftUI report "multiple times per frame".
                         Task { @MainActor in position.scrollTo(edge: .bottom) }
                     } else {
@@ -521,6 +546,12 @@ struct ConversationView: View {
         let rows = tracker.tops.filter { $0.key.hasPrefix("r-") }
         let above = rows.filter { $0.value <= top + 1 }.max { $0.value < $1.value }
         return (above ?? rows.min { $0.value < $1.value }).map { String($0.key.dropFirst(2)) }
+    }
+
+    /// Back to newest: the jump window closes, the newest page at the bottom.
+    private func backToNewest() {
+        onBackToNewest()
+        jumpToLatest()
     }
 
     /// The newest page, at the bottom, following again.

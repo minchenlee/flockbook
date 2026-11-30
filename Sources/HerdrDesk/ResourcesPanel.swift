@@ -323,7 +323,6 @@ struct ResourcesOverlay: View {
             }
             // Another agent: the bar goes (the chat it searched stays where it is).
             .onChange(of: model.resourcesKey) { _, _ in if f.open, f.pane != model.resourcesPane?.id { f.drop() } }
-            .onChange(of: model.screen) { _, s in if s != .tab { f.drop() } }
             .task(id: model.resourcesKey) {
                 // The shown agent's list: at once from memory, read again when its log changes.
                 model.resources.shows(model.resourcesKey)

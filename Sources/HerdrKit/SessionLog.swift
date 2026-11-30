@@ -30,6 +30,10 @@ public final class SessionLog: Sendable {
         return state.lock.withLock { state.loaded ? state.start : .max }
     }
 
+    /// Where the loaded part of the log starts (its first line); nil before the first read. A jump window that reaches it
+    /// joins the loaded rows.
+    public var loadedStart: UInt64? { state.lock.withLock { state.loaded ? state.start : nil } }
+
     /// Where an agent keeps its logs (the search root for an id).
     /// Grok Build: `$GROK_HOME/sessions`, else `~/.grok/sessions`.
     public static func defaultDir(agent: String, env: [String: String] = ProcessInfo.processInfo.environment) -> String {

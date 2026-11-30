@@ -43,8 +43,8 @@ extension SnapshotRunner {
         let size = NSSize(width: 1020, height: 768)
         FindProbe.on = true; ResourcesProbe.on = true
         defer { FindProbe.on = false; ResourcesProbe.on = false }
-        func shot(_ name: String, dark: Bool, size: NSSize = size) async -> (bar: CGRect, panel: CGRect) {
-            FindProbe.bar = .zero; ResourcesProbe.panel = .zero
+        func shot(_ name: String, dark: Bool, size: NSSize = size) async -> (bar: CGRect, panel: CGRect, window: CGRect, later: CGRect) {
+            FindProbe.bar = .zero; ResourcesProbe.panel = .zero; FindProbe.window = .zero; FindProbe.later = .zero
             let (win, host) = ContentTests.offscreen(ZStack { WindowSurface(glass: .off); TabScreen() }
                 .environment(model).environment(\.flatGlass, true).environment(\.colorScheme, dark ? .dark : .light), size)
             win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -55,8 +55,10 @@ extension SnapshotRunner {
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
             }
             step("\(name): offscreen, picture written", away && FileManager.default.fileExists(atPath: "\(dir)/\(name).png"))
-            let got = (FindProbe.bar, ResourcesProbe.panel)
+            let got = (FindProbe.bar, ResourcesProbe.panel, FindProbe.window, FindProbe.later)
+            // Gone for good: a hidden host left alive would still run its tasks (a jump window reopened) and its probes.
             win.orderOut(nil)
+            win.contentView = nil
             return got
         }
         func settle() async { try? await Task.sleep(for: .milliseconds(450)) }
@@ -94,6 +96,58 @@ extension SnapshotRunner {
         model.findStep(1)
         step("⌘G (older) from the oldest wraps to the newest", f.state?.current == first)
         step("Return: older", key(#selector(NSResponder.insertNewline(_:))) && f.state?.label.count == "\(total - 1) / \(total)")
+        // A match not loaded (findbar.js show): the part of the log that ends with it opens as a jump window, a bar on top
+        // with "Back to newest", "Show later messages" at its end. Synthetic rows; the log reads are injected.
+        func say(_ id: String, _ user: Bool, _ text: String) -> String {
+            let msg: [String: Any] = user ? ["role": "user", "content": text] : ["role": "assistant", "content": [["type": "text", "text": text]]]
+            let o: [String: Any] = ["type": user ? "user" : "assistant", "uuid": id, "timestamp": "2026-01-02T10:00:0\(id.last!)Z", "message": msg]
+            return String(data: (try? JSONSerialization.data(withJSONObject: o)) ?? Data(), encoding: .utf8) ?? ""
+        }
+        let old = SessionLog.parse(lines: (0..<6).map { say("old\($0)", $0 % 2 == 0, "an old message, part \($0)") })
+        let later = SessionLog.parse(lines: (6..<8).map { say("old\($0)", $0 % 2 == 0, "a later message, part \($0)") })
+        let fake = URL(fileURLWithPath: "/nonexistent/synthetic.jsonl")
+        f.logURL = { _ in fake }
+        f.older = { _, before in before == 600 ? ChatPage.Older(items: old, start: 100) : ChatPage.Older(items: [], start: 0) }
+        f.newer = { _, from, _ in ChatPage.Newer(items: from == 600 ? later : [], end: 900, more: false) }
+        let base = memorySearch(chat)
+        f.search = { s, q, b in
+            guard var (hits, done) = base(s, q, b) else { return nil }
+            let at = ChatSearch.find("an old message, part 5", q)
+            if !at.isEmpty { hits.append(.init(row: "old5-0", user: false, ts: nil, line: 500, upto: 600, at: at)); done.hits += at.count }
+            return (hits, done)
+        }
+        model.findTyped("e")
+        await settle()
+        let all = f.state?.matches.count ?? 0
+        model.findStep(-1)
+        step("the oldest match is the one not loaded (\(f.show?.row ?? "nil"), \(all))", f.show?.row == "old5-0" && f.show?.upto == 600 && all >= 2)
+        let jw = await shot("find-window", dark: false)
+        step("a jump window opens on it (\(f.win?.w.items.count ?? 0) rows)", f.win?.pane == pane.id && f.win?.w.items.last?.id == "old5-0" && model.findWindow(pane) != nil)
+        step("the window bar at the chat's top, left of the find bar (\(jw.window))", jw.window.height > 20 && jw.window.maxX <= jw.bar.minX && jw.window.minY < jw.bar.maxY)
+        step("Show later messages at the window's end (\(jw.later))", jw.later.height > 10)
+        _ = await shot("find-window-dark", dark: true)
+        _ = await model.findWindowNewer(pane)
+        step("Show later messages: the next part goes under", f.win?.w.items.last?.id == "old7-0" && f.win?.w.stuck == false)
+        _ = await model.findWindowNewer(pane)
+        let st = await shot("find-window-end", dark: false)
+        step("no more after it: the button goes (\(st.later))", f.win?.w.stuck == true && st.later == .zero && st.window != .zero)
+        model.findStep(1)
+        let back = await shot("find-window-loaded", dark: false)
+        step("a step to a loaded match closes the window", f.win == nil && back.window == .zero && f.show?.row != "old5-0")
+        model.findStep(-1)
+        _ = await shot("find-window-again", dark: false)
+        step("the window opens again", f.win != nil)
+        f.closeWindow()
+        let bn = await shot("find-window-back", dark: false)
+        step("Back to newest: the pane's own rows again", f.win == nil && bn.window == .zero && f.open)
+        model.findStep(1); model.findStep(-1)
+        _ = await shot("find-window-esc", dark: false)
+        let wasWin = f.win != nil
+        tv.string = f.query
+        step("Esc in a window: the bar and the window go", wasWin && key(#selector(NSResponder.cancelOperation(_:))) && !f.open && f.win == nil)
+        let ew = await shot("find-window-closed", dark: false)
+        step("after Esc: no window bar", ew.window == .zero)
+        model.openFind()
         // A text with no match.
         model.findTyped("zzqq")
         await settle()

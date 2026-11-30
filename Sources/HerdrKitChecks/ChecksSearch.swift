@@ -160,3 +160,99 @@ func checksSearch() throws {
     cap.step(-1)
     check(cap.cur == 499 && cap.label.count == "500 / 500+", "find: capped, counted from the newest")
 }
+
+// The jump window (HerdrKit/ChatPage.swift): the helper's feed --before / --after (tests/feed.rs) and the mod's
+// feedstate.js window.
+func checksChatPage() {
+    var many: [String] = []
+    for i in 0..<300 {
+        many.append(sUser("u\(i)", i % 600, "step \(i) needle"))
+        many.append(sTool("t\(i)", i % 600, "c\(i)", "ls"))
+        many.append(sResult("r\(i)", i % 600, "c\(i)", "needle in a result"))
+        many.append(sSay("a\(i)", i % 600, "done \(i)"))
+    }
+    let u = sWrite(many)
+    defer { try? FileManager.default.removeItem(at: u) }
+    var starts: [UInt64] = [], a: UInt64 = 0
+    for l in many { starts.append(a); a += UInt64(l.utf8.count) + 1 }
+    var all = ConversationParser()
+    for (l, o) in zip(many, starts) { all.feed(line: l, offset: o) }
+    let full = all.items()
+    // Every hit: the page that ends with it holds its row, last.
+    let (hits, _) = sAll(u, "needle", bytes: 4096)
+    let found = hits.filter { h in
+        guard let p = ChatPage.older(u, before: h.upto, bytes: 4096) else { return false }
+        return p.items.contains { $0.id == h.row } && p.start <= h.line && starts.contains(p.start)
+    }
+    check(hits.count == 300 && found.count == hits.count, "page: the page before a hit's upto holds its row (\(found.count)/\(hits.count))")
+    // A page reads whole lines only, from a line start, and parses as the full log does (results matched).
+    if let p = ChatPage.older(u, before: starts[400], bytes: 3000) {
+        let want = full.filter { f in p.items.contains { $0.id == f.id } }
+        check(!p.items.isEmpty && starts.contains(p.start) && p.items.map(\.id) == want.map(\.id), "page: whole lines, same rows as the full parse")
+    } else { check(false, "page: read") }
+    check(ChatPage.older(URL(fileURLWithPath: "/nonexistent/x.jsonl"), before: 10) == nil, "page: no file, nil")
+    check(ChatPage.older(u, before: 0)?.items.isEmpty == true, "page: nothing before the start")
+
+    // The window: open on a hit, read on down until it meets the tail; older on top until the start.
+    let tail = starts[1000]
+    guard let h = hits.first(where: { $0.row == "u100-0" }), let first = ChatPage.older(u, before: h.upto, bytes: 3000),
+          var w = ChatWindow(first, upto: h.upto) else { check(false, "window: open"); return }
+    check(w.items.last?.id == "u100-0" && w.end == h.upto && w.olderFrom == w.start && !w.joins(tail: tail), "window: opens on the hit, ends there")
+    var steps = 0
+    while !w.joins(tail: tail), steps < 1000 {
+        guard let n = ChatPage.newer(u, from: w.end, until: tail, bytes: 3000) else { break }
+        let before = w.end
+        w.applyNewer(n, after: before); steps += 1
+        if w.stuck { break }
+    }
+    check(w.joins(tail: tail) && w.end == tail && !w.stuck && steps > 2, "window: newer parts reach the tail (\(steps) reads)")
+    var olderSteps = 0
+    while let from = w.olderFrom, olderSteps < 1000, let p = ChatPage.older(u, before: from, bytes: 3000) { w.applyOlder(p, before: from); olderSteps += 1 }
+    // Messages: all of them, once, in log order (a tool call whose result is in the next part shows as running there, as in the helper).
+    func texts(_ a: [ConversationItem]) -> [String] { a.filter { ChatSearch.text($0) != nil }.map(\.id) }
+    check(w.start == 0 && Set(w.items.map(\.id)).count == w.items.count && texts(w.items) == texts(SessionLog.parse(lines: Array(many[..<1000]))),
+          "window: older parts to the start, messages unique and in log order (\(w.items.count))")
+    // A part for another place changes nothing.
+    var x = ChatWindow(first, upto: h.upto)!
+    check(x.applyOlder(ChatPage.Older(items: full, start: 0), before: 7) == 0 && x.applyNewer(ChatPage.Newer(items: full, end: a, more: false), after: 7) == 0 && x == ChatWindow(first, upto: h.upto)!,
+          "window: a page for another place is dropped")
+    let same = x.end
+    x.applyNewer(ChatPage.Newer(items: [], end: same, more: true), after: same)
+    check(x.stuck, "window: a read that moves nothing is not asked again")
+    check(ChatWindow(ChatPage.Older(items: [], start: 0), upto: 10) == nil, "window: nothing to show, no window")
+
+    // Newer stops at until; a line still being written is not read.
+    let open = sWrite([sUser("p1", 0, "one"), sUser("p2", 1, "two")])
+    defer { try? FileManager.default.removeItem(at: open) }
+    if let fh = try? FileHandle(forWritingTo: open) { fh.seekToEndOfFile(); fh.write(Data(#"{"type":"user","uuid":"p3""#.utf8)); try? fh.close() }
+    let n = ChatPage.newer(open, from: 0, until: nil)
+    check(n?.items.map(\.id) == ["p1-0", "p2-0"] && n?.more == true, "page: newer reads whole lines only: \(n.map { "\($0.items.map(\.id)) \($0.end)" } ?? "nil")")
+    let l1 = UInt64(sUser("p1", 0, "one").utf8.count + 1)
+    check(ChatPage.newer(open, from: 0, until: l1)?.items.map(\.id) == ["p1-0"], "page: newer stops at until")
+
+    // Codex: rows named by their line's offset are the same in a page as in the tail.
+    var cx: [String] = []
+    for i in 0..<60 {
+        cx.append(line(["timestamp": "2026-11-03T01:40:00.000Z", "type": "response_item", "payload": ["type": "message", "role": "user", "content": [["type": "input_text", "text": "bug \(i)"]]]]))
+        cx.append(line(["timestamp": "2026-11-03T01:40:05.000Z", "type": "response_item", "payload": ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": "fixed \(i)"]]]]))
+    }
+    let cu = sWrite(cx)
+    defer { try? FileManager.default.removeItem(at: cu) }
+    let (ch, _) = sAll(cu, "bug 7", bytes: 1 << 20)
+    let cOK = ch.allSatisfy { h in ChatPage.older(cu, before: h.upto, bytes: 500)?.items.contains { $0.id == h.row } == true }
+    check(ch.count == 1 && cOK, "page: codex rows keep their ids in a page (\(ch.map(\.row)))")
+
+    // pi (a whole-read kind): entry ids, the same from a page that starts mid-log.
+    var pi = [#"{"type":"session","version":3,"id":"s1","timestamp":"2026-11-10T07:00:00.000Z","cwd":"/w"}"#]
+    var parent = "null"
+    for i in 0..<80 {
+        let role = i % 2 == 0 ? "user" : "assistant"
+        pi.append(#"{"type":"message","id":"e\#(i)","parentId":\#(parent),"timestamp":"2026-11-10T07:00:00.000Z","message":{"role":"\#(role)","content":[{"type":"text","text":"pi needle \#(i)"}],"timestamp":1}}"#)
+        parent = "\"e\(i)\""
+    }
+    let pu = sWrite(pi)
+    defer { try? FileManager.default.removeItem(at: pu) }
+    let (ph, _) = sAll(pu, "needle 1", bytes: 1 << 20, whole: true)
+    let pOK = ph.allSatisfy { h in ChatPage.older(pu, before: h.upto, bytes: 800)?.items.contains { $0.id == h.row } == true }
+    check(ph.count >= 5 && pOK, "page: pi rows keep their ids in a page that starts mid-log (\(ph.count))")
+}
