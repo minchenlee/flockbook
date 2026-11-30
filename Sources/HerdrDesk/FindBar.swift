@@ -208,10 +208,10 @@ extension AppModel {
         // This Mac's logs only: a remote log is searched in its loaded part, so its matches are loaded.
         guard store.mirrorStart(for: sid) == nil, ResourcesModel.machine(pane, remote: store.session.remote) == nil,
               find.closedOn != s, let url = findLogURL(sid), s.upto > 0 else { return nil }
-        let older = find.older, upto = s.upto
+        let older = find.older, upto = s.upto, gen = find.state?.gen
         let page = await Task.detached(priority: .userInitiated) { older(url, upto) }.value
-        // The query may have changed while the part was read: its old match is not shown then.
-        guard find.open, find.show == s, find.state != nil, !find.dirty, let page, let w = ChatWindow(page, upto: s.upto), w.items.contains(where: { $0.id == s.row }) else { return nil }
+        // The query may have changed while the part was read (a new search, or typing): its old match is not shown then.
+        guard find.open, find.show == s, gen != nil, find.state?.gen == gen, !find.dirty, let page, let w = ChatWindow(page, upto: s.upto), w.items.contains(where: { $0.id == s.row }) else { return nil }
         find.openWindow(pane: pane.id, url: url, w)
         return s.row
     }
