@@ -267,6 +267,29 @@ export function rowHeight(row, width, open = false, k = 1, zoom = 1) {
   }
 }
 
+// Where the line with offset `at` (UTF-16, in the row's text) starts, from the top of the row, as rowHeight counts
+// it: the text before that line, measured. A line in a table counts the table's rows above it.
+export function textY(row, width, at, k = 1, zoom = 1) {
+  const text = row.text || "";
+  const from = at > 0 ? text.lastIndexOf("\n", at - 1) + 1 : 0;
+  const pre = text.slice(0, from);
+  // A long paragraph or list item is one source line that wraps to many: measure up to the match itself, less
+  // one line (the match's own). A table row does not wrap that way: its start is the place.
+  const inLine = at > from && !text.slice(from, at).trimStart().startsWith("|");
+  const lh = lineHeight(FS * k, zoom);
+  const above = (w) => {
+    const y = pre ? markdownHeight(pre, w, null, k, zoom) : 0;
+    return inLine ? Math.max(y, markdownHeight(text.slice(0, at), w, null, k, zoom) - lh) : y;
+  };
+  switch (row.k) {
+    case "user":
+      if (row.from != null) return CHIP_ROW + CHIP_GAP + above(width - OPEN_INDENT);
+      return ROW_PAD_Y + BUBBLE_PAD_Y + above(bubbleTextWidth(width));
+    case "assistant": return ROW_PAD_Y + above(width);
+    default: return 0;
+  }
+}
+
 export function sizes(rows, width, open = new Set(), k = 1, zoom = 1) {
   return rows.map((r) => rowHeight(r, width, open.has(r.id), k, zoom));
 }

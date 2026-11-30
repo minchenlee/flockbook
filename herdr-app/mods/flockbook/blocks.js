@@ -22,25 +22,34 @@ const alignOf = (cell) => {
   return c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "left";
 };
 
-// "| a | b |" → ["a", "b"]. An escaped pipe and pipes inside `code` stay in the cell.
-export function tableCells(line) {
-  let s = line.trim();
-  if (s.startsWith("|")) s = s.slice(1);
+// "| a | b |" → ["a", "b"]. An escaped pipe and pipes inside `code` stay in the cell. `src` (find marks): gets one
+// array per cell, where each of the cell's characters is in `line` (UTF-16).
+export function tableCells(line, src = null) {
+  const lead = line.length - line.trimStart().length;
+  let s = line.trim(), from = lead;
+  if (s.startsWith("|")) { s = s.slice(1); from++; }
   if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
-  const out = []; let cur = "", code = false;
+  const out = []; let cur = "", at = [], code = false;
+  const push = () => {
+    const t = cur.trim(), a = cur.length - cur.trimStart().length;
+    out.push(t); if (src) src.push(at.slice(a, a + t.length));
+    cur = ""; at = [];
+  };
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (c === "\\" && s[i + 1] === "|") { cur += "|"; i++; continue; }
+    if (c === "\\" && s[i + 1] === "|") { cur += "|"; at.push(from + i + 1); i++; continue; }
     if (c === "`") code = !code;
-    if (c === "|" && !code) { out.push(cur.trim()); cur = ""; continue; }
-    cur += c;
+    if (c === "|" && !code) { push(); continue; }
+    cur += c; at.push(from + i);
   }
-  out.push(cur.trim());
+  push();
   return out;
 }
 
-// [{k:"md", text, start}, {k:"code", lang, text, lines}, {k:"table", head, align, rows}] in order. A markdown
-// block's `start` is where its text begins in `text` (UTF-16), for the helper's link offsets. A code block's
+// [{k:"md", text, start}, {k:"code", lang, text, lines, start}, {k:"table", head, align, rows, at}] in order. A
+// markdown block's `start` is where its text begins in `text` (UTF-16), for the helper's link offsets; a code
+// block's, where its first line begins (null for an empty box). A table's `at`: where its lines begin, the head's
+// first, then each row's (the separator's is left out). A code block's
 // `lines` are its source lines (none for an empty box; `text` cannot tell that from one empty line). An
 // unclosed fence runs to the end. A markdown block of blank lines only is left out.
 export function splitBlocks(text) {
@@ -54,18 +63,19 @@ export function splitBlocks(text) {
     if (f) {
       flush();
       const body = []; i++;
+      const start = i < lines.length ? starts[i] : null;
       while (i < lines.length && !closes(lines[i], f[1])) body.push(lines[i++]);
-      out.push({ k: "code", lang: f[2] || "", text: body.join("\n"), lines: body });
+      out.push({ k: "code", lang: f[2] || "", text: body.join("\n"), lines: body, start: body.length ? start : null });
       continue;
     }
     if (tableStarts(lines, i)) {
       flush();
-      const head = tableCells(lines[i]);
+      const head = tableCells(lines[i]), at = [starts[i]];
       const align = tableCells(lines[i + 1]).map(alignOf);
       const rows = []; i += 2;
-      while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(tableCells(lines[i++]));
+      while (i < lines.length && /^\s*\|/.test(lines[i])) { at.push(starts[i]); rows.push(tableCells(lines[i++])); }
       i--;
-      out.push({ k: "table", head, align, rows });
+      out.push({ k: "table", head, align, rows, at });
       continue;
     }
     if (!md.length) mdStart = starts[i];

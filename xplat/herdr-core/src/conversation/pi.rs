@@ -111,6 +111,13 @@ impl ConversationParser {
         self.render_pi(o, id);
     }
 
+    /// The offset of the pi line an item came from (its id, or the entry id before `-<n>`): where the message is in
+    /// the file, also when a later line switched to its branch. None for other logs.
+    pub fn pi_offset(&self, item_id: &str) -> Option<u64> {
+        let e = self.pi.offsets.get(item_id).or_else(|| item_id.rsplit_once('-').and_then(|(e, _)| self.pi.offsets.get(e)));
+        e.copied().flatten()
+    }
+
     /// omp cleared the leaf: nothing is shown, the tree stays for a later branch.
     fn clear_pi(&mut self) {
         let mut fresh = ConversationParser::new();

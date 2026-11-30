@@ -6,6 +6,7 @@ import { loadConfig, updateSeen } from "./config.js";
 export const KEY_AGENT = "flockbook.agent";
 // The screen in the stack, as this mod last selected it (layout() is the file, not the live tree).
 export const KEY_SCREEN = "flockbook.screen";
+export const KEY_FIND = "flockbook.find";   // the last find key ({ c, at }): top.js sets it, the chat's find bar acts on it
 // The machine whose Flockbook helper the tab menu asked to remove (the chat asks first).
 export const KEY_REMOVE = "flockbook.helper.remove";
 // "box/t7" (or "hc:box/t7") → "box"; a local terminal → null. Only one level.

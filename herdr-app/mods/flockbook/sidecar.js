@@ -56,7 +56,15 @@ export const forgetCommands = () => { known = null; };
 
 // The commands, with the cache file the sidecar keeps.
 export const feed = (terminal, cursor) => call("feed", ["--terminal", terminal, "--cache", cachePath(), ...(cursor ? ["--cursor", cursor] : [])]);
-export const older = (terminal, before, path) => call("feed", ["--terminal", terminal, "--before", String(before), "--path", path]);
+// --cache: the log is found as `feed` found it (the cache's entry), so the same log answers; these reads do not change the cache.
+export const older = (terminal, before, path) => call("feed", ["--terminal", terminal, "--before", String(before), "--path", path, "--cache", cachePath()]);
+// The jump window's rows after a place (docs/protocol.md `newer`), up to `until` (the tail's start).
+export const newer = (terminal, after, until, path) => call("feed", ["--terminal", terminal, "--after", String(after),
+  ...(until != null ? ["--until", String(until)] : []), "--path", path, "--cache", cachePath()]);
+// One part of a search in the conversation, newest first (docs/protocol.md `hit`). `before`/`path`: the part
+// before that place (the last `end`), null for the first one.
+export const search = (terminal, q, before = null, path = null) => call("search", ["--terminal", terminal, "--q", String(q),
+  ...(before != null ? ["--before", String(before)] : []), ...(path ? ["--path", path] : []), "--cache", cachePath()]);
 export const status = (terminal) => call("status", ["--terminal", terminal, "--cache", cachePath()]);
 // `answers` (the `answer` format, the answers so far): the card's `blocked` also checks the own answers.
 // `question` (full question kept from an earlier `--all`): lets `card` re-check `blocked` without sending keys.

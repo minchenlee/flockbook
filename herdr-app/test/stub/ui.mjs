@@ -17,6 +17,7 @@ const mk = (tag) => {
         }
         else if (k === "when") return a[0] ? a[1](p) : p;
         else if (k === "track_scroll") t.track = a[0];
+        else if (k === "highlight_range") (t._a.marks ??= []).push(a);
         else t._a[k] = a.length <= 1 ? a[0] : a;
         return p;
       };
