@@ -7,7 +7,7 @@ import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import { ChatView } from "../mods/flockbook/chat.js";
 import { forgetCommands } from "../mods/flockbook/sidecar.js";
-import { KEY_FIND } from "../mods/flockbook/state.js";
+import { KEY_FIND, KEY_SCREEN } from "../mods/flockbook/state.js";
 
 const jlEnd = (cmd, end, ...lines) => ({ code: 0, stdout: [{ type: "header", protocol: 1, sidecar: "0.1.0", command: cmd }, ...lines, { type: "end", ok: true, ...end }]
   .map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
@@ -93,6 +93,16 @@ test("a helper without search: the bar says to update it and asks nothing", asyn
   v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
   assert.ok(!asked.some((a) => a[0] === "search"));
   assert.match(textOf(v.render(cx)), /Update the Flockbook helper to search/);
+});
+
+test("⌘F on another screen does nothing: a hidden box must not take the keyboard", async () => {
+  const asked = []; helper(asked);
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  fake.shared[KEY_SCREEN] = "overview";
+  fake.shared[KEY_FIND] = { c: "find", at: 4 };
+  keyTimer(cx).f(cx); await cx.settle();
+  assert.equal(v.findBar.on, false);
 });
 
 test("another agent closes the bar; ⌘G with the bar closed opens it", async () => {

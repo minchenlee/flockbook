@@ -8,7 +8,7 @@ import { shared, notify } from "herdr";
 import * as sidecar from "./sidecar.js";
 import { newFind, searchFrom, applySearch, label, step, current, marksFor } from "./find.js";
 import { openWindow, closeWindow, liveRows } from "./feedstate.js";
-import { icon, KEY_FIND } from "./state.js";
+import { icon, shownScreen, KEY_FIND } from "./state.js";
 
 export const FIND_CONTEXT = "FlockbookFind";
 export const FIND_CLOSE = "flockbook_find_close";
@@ -47,7 +47,9 @@ export class FindBar {
     if (this.on && this.dirty && Date.now() - this.typedAt >= TYPE_MS) { this.dirty = false; this.start(cx); }
   }
 
+  // Only for the chat on screen: a hidden box must not take the keyboard from a terminal.
   command(c, cx) {
+    if (shownScreen() !== "chat" || !this.chat.feed()) return;
     if (c === "find") return this.open(cx);
     if (!this.on) return this.open(cx);
     this.go(c === "find-prev" ? -1 : 1, cx);
@@ -106,9 +108,9 @@ export class FindBar {
   }
 
   go(dir, cx) {
+    if (this.dirty) { this.dirty = false; this.start(cx); return; }
     const s = this.s;
     if (!s) return;
-    if (this.dirty) { this.dirty = false; this.start(cx); return; }
     if (step(s, dir)) this.show(cx);
     cx.notify();
   }

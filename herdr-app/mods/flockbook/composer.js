@@ -223,6 +223,7 @@ export class Composer {
     this.seen = null;
     // (address, cx): the send found a new conversation of the same agent; the chat reads its feed again (set by the chat).
     this.onNewConversation = null;
+    this.onSend = null;          // (address, cx): a message goes out (the chat leaves a jump window)
     this.files = [];
     this.sending = false;
     this.note = null;          // { text, bad } under the box, after a send
@@ -379,6 +380,7 @@ export class Composer {
     if (s && !s.items.some((c) => c.name === s.query)) return this.complete(s, s.items[s.pick], cx);
     const files = b.files;
     this.sending = true; this.note = null;
+    this.onSend?.(a, cx);
     b.setText(""); b.files = [];
     cx.notify();
     try {

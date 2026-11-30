@@ -99,6 +99,7 @@ export class ChatView {
     this.helper = new HelperUI();
     this.refresh = (cx) => { this.lastPoll = 0; return this.poll(cx); };
     this.composer.onNewConversation = (_address, cx) => this.refresh(cx);
+    this.composer.onSend = (address, cx) => { if (address === this.address) this.backToNewest(cx); };
     this.cards.canFocus = () => this.composer?.empty !== false;
     this.findBar = new FindBar(cx, this);
     this.switchTo(currentAgent()?.address ?? null);
