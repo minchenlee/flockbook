@@ -5,6 +5,7 @@ import { textOf, byId, calls, lastList } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import { ChatView, chipIcon, oneLine } from "../mods/flockbook/chat.js";
+import { MenuView } from "../mods/flockbook/menu.js";
 import { parseAnswer, forgetCommands } from "../mods/flockbook/sidecar.js";
 import { pictureBox, GUTTER } from "../mods/flockbook/estimate.js";
 import { emptyFeed, applyFeed, applyOlder, olderFrom } from "../mods/flockbook/feedstate.js";
@@ -540,6 +541,41 @@ test("pictures: a right-click on one puts Open picture first", async () => {
   const menu = log.overlays.at(-1);
   assert.equal(menu.props.items[0].label, "Open picture");
   assert.equal(menu.props.items[0].args.pic.digest, "d1");
+});
+
+test("pictures: Open picture in the menu is opened by the chat view, once; the popup only asks (owner check 4)", async () => {
+  forgetCommands();
+  const opened = []; fake.exec = picHelper(opened);
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); await cx.settle(); v.width = 900; v.render(cx);
+  const row = v.feed().rows[0], w = v.colWidth();
+  const b = pictureBox(row, w), pad = Math.max(GUTTER, Math.floor((900 - w) / 2));
+  lastList._h.on_item_secondary_click("u1", { local_position: { x: pad + b.x + 5, y: b.y + 5 } });
+  const menu = log.overlays.at(-1);
+  // The popup: a click closes it and runs nothing that must outlive it.
+  fake.props = { view: "menu", items: menu.props.items, overlay: "o9" };
+  const before = log.exec.length;
+  byId(new MenuView(fakeCx()).render(fakeCx()), "menu-0")._h.on_click({}, fakeCx());
+  await cx.settle();
+  assert.equal(log.closed.at(-1), "o9");
+  assert.equal(log.exec.length, before, "the popup calls no helper and no open");
+  assert.deepEqual(opened, []);
+  // The chat view takes the ask and opens the full picture.
+  v.lastPoll = Date.now(); await v.tick(cx); await cx.settle(); await cx.settle();
+  const full = log.exec.filter(([, a]) => a[0] === "picture" && a.includes("--full"));
+  assert.equal(full.length, 1);
+  assert.deepEqual(opened, [[`${fake.appHome}/flockbook/pictures/full-d1.png`]]);
+  // Once: the next tick does not open it again.
+  await v.tick(cx); await cx.settle();
+  assert.equal(opened.length, 1);
+});
+
+test("Open picture: an old ask (kept over a restart) opens nothing", async () => {
+  const { KEY_OPEN_PIC, takeOpenPicture } = await import("../mods/flockbook/menu.js");
+  const calls = [];
+  fake.shared[KEY_OPEN_PIC] = { log: "/l", pic: PIC, at: Date.now() - 60000 };
+  assert.ok(takeOpenPicture(null, (...a) => { calls.push(a); return { path: "/x" }; }));
+  assert.deepEqual(calls, []);
+  assert.equal(fake.shared[KEY_OPEN_PIC] ?? null, null);
 });
 
 test("pictures: none for a terminal on another machine (no helper call either)", async () => {

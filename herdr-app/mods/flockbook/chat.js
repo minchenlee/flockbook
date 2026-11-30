@@ -21,7 +21,7 @@ import { textScale } from "./config.js";
 
 // Herdr's zoom: line heights round in zoomed px (estimate.js lineHeight).
 const appZoom = () => { const z = Number(settings?.()?.zoom); return z > 0 ? z : 1; };
-import { openMenu } from "./menu.js";
+import { openMenu, takeOpenPicture } from "./menu.js";
 import { Cards, wanted } from "./cards.js";
 import { startTop, BAR_H } from "./top.js";
 import { HelperUI, isRemoteProblem } from "./helpercard.js";
@@ -212,6 +212,8 @@ export class ChatView {
     const j = shared(KEY_JUMP);
     if (j?.at && j.at !== this.jumped) { this.jumped = j.at; if (term(j.terminal) === term(this.address)) this.pendingJump = { row: j.row, pages: 0, path: null, since: Date.now() }; }
     this.showJump(cx);
+    // "Open picture" in a chat menu (menu.js): opened here, where the work can finish.
+    const op = takeOpenPicture(this.openedPic); if (op) this.openedPic = op;
     // On the way in, the glance is asked now, not after the usual wait.
     if (screen === "chat") { const force = Boolean(this.arriving) && this.forced !== this.arriving; if (force) this.forced = this.arriving; cx.spawn((cx) => pollGlance(cx, force)); this.see(cx); }
     if (this.helper.changed()) cx.notify();
