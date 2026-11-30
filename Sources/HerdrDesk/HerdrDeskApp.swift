@@ -99,6 +99,10 @@ struct HerdrDeskApp: App {
             let dir = args[i + 1]
             DispatchQueue.main.async { SnapshotRunner.runResources(dir: dir) }
         }
+        if let i = args.firstIndex(of: "--snapshot-find"), args.indices.contains(i + 1) {
+            let dir = args[i + 1]
+            DispatchQueue.main.async { SnapshotRunner.runFind(dir: dir) }
+        }
         if let i = args.firstIndex(of: "--snapshot-queued"), args.indices.contains(i + 1) {
             let dir = args[i + 1]
             DispatchQueue.main.async { SnapshotRunner.runQueued(dir: dir) }
@@ -308,6 +312,11 @@ struct DeskCommands: Commands {
             Button("Search…") { model.screen = .search }.keyboardShortcut("k")
             Button("Needs You") { model.screen = .inbox }.keyboardShortcut("i", modifiers: [.command, .shift])
             Button("Resources") { model.toggleResources() }.keyboardShortcut("r", modifiers: [.command, .shift])
+            Divider()
+            // The chat's find bar: Next is the older match (up the chat), as the mod.
+            Button("Find in Chat…") { model.openFind() }.keyboardShortcut("f")
+            Button("Find Next") { model.findStep(1) }.keyboardShortcut("g").disabled(!model.find.open)
+            Button("Find Previous") { model.findStep(-1) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(!model.find.open)
         }
         // The app has no Help book: the Help menu's item opens the shortcuts panel instead (the menu keeps its search field).
         CommandGroup(replacing: .help) {

@@ -112,7 +112,9 @@ struct PaneView: View {
                                  scrollToken: model.sendTokens[pane.id] ?? 0,
                                  jump: jump,
                                  session: agent.sessionId,
-                                 onLoadEarlier: { await model.store.loadEarlier(paneId: pane.id) })
+                                 onLoadEarlier: { await model.store.loadEarlier(paneId: pane.id) },
+                                 findOn: model.find.open && model.find.pane == pane.id,
+                                 findRestore: model.find.restore?.pane == pane.id ? model.find.restore?.token ?? 0 : 0)
                     .environment(\.logURL, model.store.logURL(for: agent.sessionId))
                     .paneMenu(pane, tab: tab)
                     .id(pane.id)   // a different pane is a different conversation: fresh scroll state, rests at the bottom
@@ -169,6 +171,12 @@ struct PaneView: View {
                 guard case .more = await model.store.loadEarlier(paneId: pane.id) else { break }
             }
             jump = SinceJump(id: j.row, token: (jump?.token ?? 0) + 1)
+        }
+        // The find bar's match: a loaded row scrolls into view.
+        .task(id: model.find.show) {
+            guard let s = model.find.show, s.pane == pane.id, let sid = pane.agent?.sessionId,
+                  model.store.conversation(for: sid).contains(where: { $0.id == s.row }) else { return }
+            jump = SinceJump(id: s.row, token: (jump?.token ?? 0) + 1)
         }
         // Since you left: on the way in, the time away; then a mark of what this conversation shows, while it shows.
         .task(id: "\(pane.id)|\(pane.agent?.sessionId ?? "")|\(sinceOnScreen)") { await model.since.watch(pane, onScreen: sinceOnScreen, model: model) }

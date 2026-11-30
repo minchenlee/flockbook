@@ -23,6 +23,12 @@ public final class SessionLog: Sendable {
 
     /// The log file the tailer reads; nil until `snapshots` found it. For a remote log: the local mirror file.
     public var url: URL? { state.lock.withLock { state.url } }
+    /// For a remote log: the first byte the mirror holds (a search reads nothing before it; `.max` before the mirror is
+    /// filled). nil for a log on this Mac.
+    public var mirrorStart: UInt64? {
+        guard remote != nil else { return nil }
+        return state.lock.withLock { state.loaded ? state.start : .max }
+    }
 
     /// Where an agent keeps its logs (the search root for an id).
     /// Grok Build: `$GROK_HOME/sessions`, else `~/.grok/sessions`.

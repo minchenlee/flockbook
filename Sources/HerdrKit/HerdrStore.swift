@@ -434,6 +434,12 @@ public final class HerdrStore {
         return logs[sessionId]?.url
     }
 
+    /// A remote log's first mirrored byte (`SessionLog.mirrorStart`): a search reads only from there. nil: a log on this Mac.
+    public func mirrorStart(for sessionId: String?) -> UInt64? {
+        guard !isPreview, let sessionId else { return nil }
+        return logs[sessionId]?.mirrorStart
+    }
+
     /// Whether `conversation(for:)` is still loading, ready (possibly empty), has no log file, or failed.
     /// Starts tailing on first call, like `conversation(for:)`. A nil session id is `.missing`.
     public func conversationState(for sessionId: String?) -> ConversationLoadState {

@@ -16,6 +16,8 @@ final class AppModel {
     let summaryModels = SummaryModels()
     /// The Resources panel (`ResourcesPanel.swift`).
     let resources = ResourcesModel()
+    /// The chat's find bar (`FindBar.swift`).
+    let find = FindModel()
     /// Remote access; nil in checks and previews (they never listen).
     var remote: RemoteHub?
     var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false }; updateVisibleSessions() } }

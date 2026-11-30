@@ -79,6 +79,9 @@ public enum ChatSearch {
         /// the log up to `upto` shows the message as its last rows.
         public var line: UInt64, upto: UInt64
         public var at: [Span]
+        public init(row: String, user: Bool, ts: Date?, line: UInt64, upto: UInt64, at: [Span]) {
+            self.row = row; self.user = user; self.ts = ts; self.line = line; self.upto = upto; self.at = at
+        }
     }
 
     /// What one part read.
@@ -90,6 +93,9 @@ public enum ChatSearch {
         public var hits: Int
         /// `limit` was reached: older hits were not looked for.
         public var capped: Bool
+        public init(before: UInt64, size: UInt64, hits: Int, capped: Bool) {
+            self.before = before; self.size = size; self.hits = hits; self.capped = capped
+        }
     }
 
     /// The hits of `q` in the lines before `before` (nil: the log's end), newest first, at most `limit` matches (the

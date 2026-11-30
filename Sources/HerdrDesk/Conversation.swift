@@ -31,6 +31,11 @@ struct ConversationView: View {
     var session: String? = nil
     /// Reads an older part of the log, distinguishing the start from a failed read. nil hides the button.
     var onLoadEarlier: (() async -> EarlierLoadResult)? = nil
+    /// The find bar searches this chat: where the chat is now is kept, and each new `findRestore` goes back there.
+    var findOn = false
+    var findRestore = 0
+    /// Where the chat was when the find bar opened: following the newest (nil row), or the row on top.
+    @State private var findOrigin: (follow: Bool, row: String?)?
     @State private var moreEarlier = true
     @State private var loadingEarlier = false
     @State private var earlierFailed = false
@@ -322,6 +327,12 @@ struct ConversationView: View {
             .onScrollPhaseChange { _, phase in tracker.scrolling = phase != .idle }
             .onChange(of: scrollToken) { _, _ in jumpToLatest() }
             .onChange(of: jump) { _, j in if let j { reveal(j.id) } }
+            .onChange(of: findOn) { _, on in if on { findOrigin = (tracker.atBottom, topRow()) } }
+            .onChange(of: findRestore) { _, _ in
+                guard let o = findOrigin else { return }
+                findOrigin = nil
+                if !o.follow, let row = o.row, items.contains(where: { $0.id == row }) { reveal(row) } else { jumpToLatest() }
+            }
             .onChange(of: items.first?.id) { _, _ in
                 // Older rows arrived in front after "Show earlier" read the log: the window takes a page of them.
                 // A few at a time, like rows at hand (all at once is one long layout pass).
@@ -502,6 +513,14 @@ struct ConversationView: View {
                 if let top = tracker.tops[key] { position.scrollTo(y: max(0, top + Self.listPadding - 12)); return }
             }
         }
+    }
+
+    /// The row at the top of the view (the last one whose top is above the view's top), as last reported.
+    private func topRow() -> String? {
+        let top = tracker.offset + tracker.inset - Self.listPadding
+        let rows = tracker.tops.filter { $0.key.hasPrefix("r-") }
+        let above = rows.filter { $0.value <= top + 1 }.max { $0.value < $1.value }
+        return (above ?? rows.min { $0.value < $1.value }).map { String($0.key.dropFirst(2)) }
     }
 
     /// The newest page, at the bottom, following again.

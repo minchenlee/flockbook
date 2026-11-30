@@ -278,11 +278,20 @@ extension AppModel {
 struct ResourcesPlacement: Equatable {
     var width: CGFloat, height: CGFloat, top: CGFloat, trailing: CGFloat, drawer: Bool
 
-    static func of(size: CGSize, inputTop: CGFloat) -> ResourcesPlacement {
+    /// `find`: the find bar's height when it is open (the panel starts under it).
+    static func of(size: CGSize, inputTop: CGFloat, find: CGFloat = 0) -> ResourcesPlacement {
         let g = ResourcesModel.gap, w = ResourcesModel.width
         let bottom = inputTop > 0 && inputTop <= size.height ? inputTop : size.height - ResourcesModel.inputGuess
-        if size.width < ResourcesModel.narrow { return .init(width: min(w, size.width), height: max(80, bottom - g), top: 0, trailing: 0, drawer: true) }
-        return .init(width: w, height: max(80, bottom - 2 * g), top: g, trailing: g, drawer: false)
+        let down = find > 0 ? find + g : 0
+        if size.width < ResourcesModel.narrow { return .init(width: min(w, size.width), height: max(80, bottom - g - down), top: down, trailing: 0, drawer: true) }
+        return .init(width: w, height: max(80, bottom - 2 * g - down), top: g + down, trailing: g, drawer: false)
+    }
+
+    /// The find bar's place: the top of the Resources column (as wide as the panel; the drawer's width less a margin).
+    static func bar(size: CGSize) -> (width: CGFloat, top: CGFloat, trailing: CGFloat) {
+        let g = ResourcesModel.gap
+        if size.width < ResourcesModel.narrow { return (max(160, min(ResourcesModel.width, size.width) - 2 * g), g, g) }
+        return (ResourcesModel.width, g, g)
     }
 }
 
@@ -292,12 +301,13 @@ struct ResourcesOverlay: View {
     @State private var frame = CGRect.zero
 
     var body: some View {
-        let r = model.resources
+        let r = model.resources, f = model.find
         Color.clear
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
             .overlay(alignment: .topTrailing) {
                 if r.open {
-                    let p = ResourcesPlacement.of(size: frame.size, inputTop: r.inputTop > 0 ? r.inputTop - frame.minY : 0)
+                    let p = ResourcesPlacement.of(size: frame.size, inputTop: r.inputTop > 0 ? r.inputTop - frame.minY : 0,
+                                                  find: f.open ? FindBar.height(remote: f.remote) : 0)
                     ResourcesPanel(pane: model.resourcesPane, drawer: p.drawer)
                         .frame(width: p.width, height: p.height)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if ResourcesProbe.on { ResourcesProbe.panel = $0 } }
@@ -305,6 +315,15 @@ struct ResourcesOverlay: View {
                         .transition(.opacity)
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                if f.open {
+                    let b = ResourcesPlacement.bar(size: frame.size)
+                    FindBar().frame(width: b.width).padding(.top, b.top).padding(.trailing, b.trailing)
+                }
+            }
+            // Another agent: the bar goes (the chat it searched stays where it is).
+            .onChange(of: model.resourcesKey) { _, _ in if f.open, f.pane != model.resourcesPane?.id { f.drop() } }
+            .onChange(of: model.screen) { _, s in if s != .tab { f.drop() } }
             .task(id: model.resourcesKey) {
                 // The shown agent's list: at once from memory, read again when its log changes.
                 model.resources.shows(model.resourcesKey)
