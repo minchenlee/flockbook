@@ -13,7 +13,7 @@ import { notify } from "herdr";
 import { GUTTER, columnWidth, rowHeight, pictureBox } from "./estimate.js";
 import { PictureLoader, showsPictures, stripLayout, stripHit, drawable } from "./pictures.js";
 import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWidth, bubbleTextWidth, CHIP_H, CHIP_PAD_Y, CHIP_GAP, OPEN_INDENT,
-  CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H, PIC_W } from "./metrics.js";
+  CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H, PIC_W, PIC_MAX } from "./metrics.js";
 import { Composer } from "./composer.js";
 import { markdownView, codeBlockAt } from "./mdblocks.js";
 import { textScale } from "./config.js";
@@ -27,7 +27,7 @@ import { HelperUI, isRemoteProblem } from "./helpercard.js";
 import { pollGlance, glanceOn, glanceFor, glancedAt, seenFor, markSeen, summaryFor } from "./glance.js";
 import { arrive, sinceLeft, sinceCard } from "./since.js";
 import { KEY_JUMP, KEY_INPUT_H, term, readingLayout } from "./resources.js";
-
+import { openViewer } from "./viewer.js";
 export const POLL_MS = 2000;
 const CHECK_MS = 400;
 // Older rows load by themselves while all rows fit on screen (with FILL_PX to spare), at most AUTO_OLDER
@@ -382,13 +382,6 @@ export class ChatView {
     return { x: p.x, y: p.y + (this.scroll.offset?.()?.y ?? 0) - top };
   }
 
-  // C1: the picture at full size in the default app.
-  openPicture(row, i) {
-    const log = this.feed()?.path, pic = drawable(row.pics)[i];
-    if (!log || !pic) return;
-    return sidecar.openPicture(log, pic).then((r) => { if (r.why) notify({ title: "Could not open the picture", body: r.why, level: "info", timeout: 4000 }); });
-  }
-
   // One list row: the guessed height and the reading column.
   item(row, t) {
     const r = readingLayout(this.width);
@@ -424,11 +417,12 @@ export class ChatView {
   click(key, cx) {
     const row = this.feed()?.rows.find((r) => r.id === key);
     if (!row) return;
-    // On a picture: open it (C1). The "+N" tile, and the rest of a tools row, open or close the row.
+    // On a picture: the viewer on it (C2); on the "+N" tile: the viewer on the first one not shown. The rest of a
+    // tools row opens or closes the row. Right-click "Open picture" opens the original in the default app (C1).
     const i = this.feed().rows.indexOf(row), at = showsPictures(row) ? this.pressIn(i) : null;
     const hit = at ? this.pictureAt(row, at.x, at.y) : null;
     this.press = null;
-    if (hit?.i != null) { cx.spawn(() => this.openPicture(row, hit.i)); return; }
+    if (hit?.i != null || hit?.more) { openViewer(this.feed()?.path, row.pics, hit.more ? PIC_MAX : hit.i); return; }
     if (row.k === "tools" || (row.k === "user" && row.from != null)) {
       if (this.open.has(row.id)) this.open.delete(row.id); else this.open.add(row.id);
       cx.notify();

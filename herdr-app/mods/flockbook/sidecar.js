@@ -58,11 +58,11 @@ export const forgetCommands = () => { known = null; };
 // `pictures`: rows with pictures say where they are (`pics`); only for a terminal on this machine, when the helper has `picture`.
 export const feed = (terminal, cursor, pictures = false) => call("feed", ["--terminal", terminal, "--cache", cachePath(), ...(cursor ? ["--cursor", cursor] : []), ...(pictures ? ["--pictures"] : [])]);
 export const older = (terminal, before, path, pictures = false) => call("feed", ["--terminal", terminal, "--before", String(before), "--path", path, ...(pictures ? ["--pictures"] : [])]);
-// One row picture as a file (docs/protocol.md, picture): a thumbnail that fits `box` ({ w, h } px), or the
-// picture as it is (`box` null). Resolves the `picture` line, or null when the helper did not answer.
+// One row picture as a file (docs/protocol.md, picture): a thumbnail that fits `box` ({ w, h } px), the viewer's
+// size (`box` "view"), or the picture as it is (`box` null). Resolves the `picture` line, or null when the helper did not answer.
 export const picturesDir = () => `${appHome()}/flockbook/pictures`;
 export async function picture(log, pic, box = null) {
-  const a = await call("picture", ["--log", log, "--pic", JSON.stringify(pic), "--dir", picturesDir(), ...(box ? ["--box", `${box.w}x${box.h}`] : ["--full"])]);
+  const a = await call("picture", ["--log", log, "--pic", JSON.stringify(pic), "--dir", picturesDir(), ...(box === "view" ? ["--view"] : box ? ["--box", `${box.w}x${box.h}`] : ["--full"])]);
   return a.error ? null : a.lines.find((l) => l.type === "picture") ?? null;
 }
 // Opens a row picture at full size in the default app. Resolves { path } or { why }.

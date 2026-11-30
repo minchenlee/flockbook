@@ -12,8 +12,9 @@
 //!   flockbook-modfeed glance [--cache <file>]   (every agent on this machine: one `glance` line each; read only)
 //!   flockbook-modfeed summary --terminal <addr> [--cache <file>]   (two lines by the agent's small model; only with summaries on)
 //!   flockbook-modfeed paste-image --dir <folder>   (copied files, else the clipboard's image as a PNG there; path null when none)
-//!   flockbook-modfeed picture --log <file> --pic <json> --dir <folder> (--box <w>x<h> | --full)   (one row picture as a
-//!                            file: a PNG thumbnail that fits the box, or the picture as it is; one `picture` line)
+//!   flockbook-modfeed picture --log <file> --pic <json> --dir <folder> (--box <w>x<h> | --view | --full)   (one row
+//!                            picture as a file: a PNG thumbnail that fits the box, the viewer's size (2048), or the
+//!                            picture as it is; one `picture` line)
 //!   flockbook-modfeed resources --terminal <addr> [--since <cursor>]   (what the agent pointed to: one `res` line each; read only)
 //!   flockbook-modfeed open-check --path <file>   (the real file a doc opens, links followed; one `openable` line; read only)
 //!   flockbook-modfeed send   --terminal <addr> --text <s> [--file <path>]... [--expect-kind <k>] [--expect-path <log>]
@@ -99,12 +100,18 @@ pub fn run(argv: &[String]) -> String {
                 return r.fail("usage", "picture: --pic is not a row picture");
             };
             let full = has("--full");
+            let view = has("--view");
             let (bw, bh) = match opt("--box").as_deref().and_then(|b| b.split_once('x')).and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))) {
                 Some(b) => b,
-                None if full => (0, 0),
-                None => return r.fail("usage", "picture needs --box <w>x<h> or --full"),
+                None if full || view => (0, 0),
+                None => return r.fail("usage", "picture needs --box <w>x<h>, --view or --full"),
             };
-            match crate::picture::make(&re, Path::new(&log), bw, bh, full, Path::new(&dir)) {
+            let made = if view && !full {
+                crate::picture::make_view(&re, Path::new(&log), Path::new(&dir))
+            } else {
+                crate::picture::make(&re, Path::new(&log), bw, bh, full, Path::new(&dir))
+            };
+            match made {
                 Ok(m) => r.out.emit_value(json!({"type": "picture", "ok": true, "path": m.path.to_string_lossy(), "width": m.width, "height": m.height})),
                 Err(why) => r.out.emit_value(json!({"type": "picture", "ok": false, "why": why})),
             }

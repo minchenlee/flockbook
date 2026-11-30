@@ -21,6 +21,12 @@ pub const MAX_SIDE: i64 = 12_000;
 pub const MAX_PIXELS: i64 = 50_000_000;
 /// The largest thumbnail box side the mod may ask for.
 pub const MAX_BOX: u32 = 4096;
+/// `--view`: the in-app viewer's size, the longest side at most this (never larger than the picture).
+pub const VIEW_SIDE: u32 = 2048;
+/// A view as PNG larger than this is written as JPEG instead (the app draws large files late or not at all).
+pub const VIEW_PNG_MAX: usize = 6 * 1024 * 1024;
+/// JPEG quality of a view.
+pub const VIEW_JPEG_QUALITY: u8 = 85;
 
 /// What `picture` made: the file's path and its size in pixels.
 #[derive(Debug, PartialEq, Eq)]
@@ -80,13 +86,15 @@ fn ext(f: Format) -> &'static str {
     }
 }
 
-/// A name this module writes (only these are ever removed): `<16 hex>-<w>x<h>.png` or `full-<16 hex>.<ext>`.
+/// A name this module writes (only these are ever removed): `<16 hex>-<w>x<h>.png`, `v-<16 hex>-<w>x<h>.<png|jpg>`
+/// or `full-<16 hex>.<ext>`.
 pub fn is_ours(name: &str) -> bool {
     let hex = |s: &str| s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit());
     if let Some(rest) = name.strip_prefix("full-") {
         return rest.split_once('.').is_some_and(|(d, e)| hex(d) && ["png", "jpg", "webp", "gif"].contains(&e));
     }
-    let Some(stem) = name.strip_suffix(".png") else { return false };
+    let (name, ok_ext): (&str, &[&str]) = match name.strip_prefix("v-") { Some(rest) => (rest, &[".png", ".jpg"]), None => (name, &[".png"]) };
+    let Some(stem) = ok_ext.iter().find_map(|e| name.strip_suffix(e)) else { return false };
     let Some((d, size)) = stem.split_once('-') else { return false };
     let Some((w, h)) = size.split_once('x') else { return false };
     let num = |s: &str| !s.is_empty() && s.len() <= 5 && s.bytes().all(|c| c.is_ascii_digit());
@@ -211,8 +219,69 @@ pub fn make(r: &Ref, log: &Path, bw: u32, bh: u32, full: bool, dir: &Path) -> Re
     Ok(Made { path, width: tw, height: th })
 }
 
+/// The picture `r` for the in-app viewer (`--view`): fitted in `VIEW_SIDE`×`VIEW_SIDE`, never larger than it is, in
+/// `dir` as `v-<digest>-<w>x<h>.<png|jpg>`. A JPEG stays JPEG; another picture is PNG unless that is over
+/// `VIEW_PNG_MAX`, then JPEG. Kept and cleaned up like a thumbnail.
+pub fn make_view(r: &Ref, log: &Path, dir: &Path) -> Result<Made, Why> {
+    if r.width > MAX_SIDE || r.height > MAX_SIDE || r.width.saturating_mul(r.height) > MAX_PIXELS {
+        return Err("The picture is too large to show.");
+    }
+    folder(dir).map_err(|_| "The picture folder cannot be written.")?;
+    let digest = format!("{:016x}", r.digest);
+    let (tw, th) = fit(r.width, r.height, VIEW_SIDE, VIEW_SIDE);
+    let name = |e: &str| dir.join(format!("v-{digest}-{tw}x{th}.{e}"));
+    for e in ["png", "jpg"] {
+        if reuse(&name(e)) {
+            return Ok(Made {
+                path: name(e),
+                width: tw,
+                height: th,
+            });
+        }
+    }
+    let bytes = load(r, log).ok_or("The picture is no longer in the log.")?;
+    let img = scaled(&bytes, r.format, tw, th).ok_or("The picture could not be read.")?;
+    let (out, e) = view_bytes(&img, r.format).ok_or("The picture could not be read.")?;
+    let path = name(e);
+    put(&path, &out).map_err(|_| "The picture cannot be saved.")?;
+    clean(dir, SystemTime::now(), &path);
+    Ok(Made {
+        path,
+        width: tw,
+        height: th,
+    })
+}
+
+/// A view's file bytes and extension (see `make_view`).
+fn view_bytes(img: &image::DynamicImage, f: Format) -> Option<(Vec<u8>, &'static str)> {
+    if !matches!(f, Format::Jpeg) {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+        let png = out.into_inner();
+        if png.len() <= VIEW_PNG_MAX {
+            return Some((png, "png"));
+        }
+    }
+    let mut out = Vec::new();
+    let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
+    rgb.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+        &mut out,
+        VIEW_JPEG_QUALITY,
+    ))
+    .ok()?;
+    Some((out, "jpg"))
+}
+
 /// `bytes` decoded (a GIF: its first frame) and scaled to exactly `tw`×`th`, as PNG.
 pub fn thumbnail(bytes: &[u8], f: Format, tw: u32, th: u32) -> Option<Vec<u8>> {
+    let small = scaled(bytes, f, tw, th)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    small.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// `bytes` decoded (a GIF: its first frame), within the size limits, and scaled to exactly `tw`×`th`.
+fn scaled(bytes: &[u8], f: Format, tw: u32, th: u32) -> Option<image::DynamicImage> {
     use image::ImageFormat as F;
     let fmt = match f {
         Format::Png => F::Png,
@@ -227,10 +296,7 @@ pub fn thumbnail(bytes: &[u8], f: Format, tw: u32, th: u32) -> Option<Vec<u8>> {
     limits.max_alloc = Some(MAX_PIXELS as u64 * 4 + (64 << 20));
     rd.limits(limits);
     let img = rd.decode().ok()?;
-    let small = if (img.width(), img.height()) == (tw, th) { img } else { img.resize_exact(tw, th, image::imageops::FilterType::Triangle) };
-    let mut out = std::io::Cursor::new(Vec::new());
-    small.write_to(&mut out, F::Png).ok()?;
-    Some(out.into_inner())
+    Some(if (img.width(), img.height()) == (tw, th) { img } else { img.resize_exact(tw, th, image::imageops::FilterType::Triangle) })
 }
 
 #[cfg(test)]
@@ -278,6 +344,77 @@ mod tests {
         assert!(!is_ours("notes.png"));
         assert!(!is_ours("full-00ff00ff00ff00ff.txt"));
         assert!(!is_ours("00ff00ff00ff00ff-384x.png"));
+        assert!(
+            is_ours("v-00ff00ff00ff00ff-2048x1280.png")
+                && is_ours("v-00ff00ff00ff00ff-2048x1280.jpg")
+        );
+        assert!(
+            !is_ours("00ff00ff00ff00ff-384x240.jpg"),
+            "a thumbnail is PNG only"
+        );
+        assert!(!is_ours("v-00ff00ff00ff00ff-2048x1280.gif") && !is_ours("v-notes.png"));
+    }
+
+    #[test]
+    fn view_size_fits_2048_never_grows_and_is_cached() {
+        let t = tempfile::tempdir().expect("tmp");
+        let dir = t.path().join("pictures");
+        let (log, r) = log_with(t.path(), &png(4096, 1024));
+        let m = make_view(&r, &log, &dir).expect("view");
+        assert_eq!((m.width, m.height), (2048, 512));
+        assert!(
+            m.path
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .starts_with("v-")
+                && m.path.extension().is_some_and(|e| e == "png")
+        );
+        let got = std::fs::read(&m.path).expect("read");
+        assert_eq!(
+            log_image::header(&got).map(|h| (h.1, h.2)),
+            Some((2048, 512))
+        );
+        assert!(got.len() <= VIEW_PNG_MAX);
+        // Made once: the log is not read again.
+        std::fs::remove_file(&log).expect("rm");
+        assert_eq!(make_view(&r, &log, &dir).expect("cached"), m);
+        // A small picture stays its size.
+        let (log2, r2) = log_with(t.path(), &png(300, 200));
+        assert_eq!(
+            make_view(&r2, &log2, &dir).map(|m| (m.width, m.height)),
+            Ok((300, 200))
+        );
+    }
+
+    #[test]
+    fn a_view_too_large_as_png_is_jpeg() {
+        // Noise does not compress: 2048×2048 RGBA as PNG is far over VIEW_PNG_MAX.
+        let mut s: u32 = 1;
+        let img = image::RgbaImage::from_fn(2048, 2048, |_, _| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            image::Rgba([s as u8, (s >> 8) as u8, (s >> 16) as u8, 255])
+        });
+        let (out, e) =
+            view_bytes(&image::DynamicImage::ImageRgba8(img), Format::Png).expect("bytes");
+        assert_eq!(e, "jpg");
+        assert_eq!(
+            log_image::header(&out).map(|h| (h.1, h.2)),
+            Some((2048, 2048))
+        );
+        let small = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            10,
+            10,
+            image::Rgba([1, 2, 3, 255]),
+        ));
+        assert_eq!(view_bytes(&small, Format::Png).map(|b| b.1), Some("png"));
+        assert_eq!(
+            view_bytes(&small, Format::Jpeg).map(|b| b.1),
+            Some("jpg"),
+            "a JPEG stays JPEG"
+        );
     }
 
     #[test]

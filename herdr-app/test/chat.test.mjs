@@ -512,7 +512,7 @@ test("pictures: a local feed asks for them; a tile waits, then draws the thumbna
   assert.deepEqual(find(row, "image").map((e) => e._a.path), ["flockbook/pictures/t-d1.png"]);
 });
 
-test("pictures: a click on one opens it at full size; elsewhere it does not", async () => {
+test("pictures: a click on one opens the viewer on it; elsewhere it does not", async () => {
   forgetCommands();
   const opened = []; fake.exec = picHelper(opened);
   const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); await cx.settle(); v.width = 900; v.render(cx);
@@ -520,11 +520,14 @@ test("pictures: a click on one opens it at full size; elsewhere it does not", as
   const b = pictureBox(row, w), pad = Math.max(GUTTER, Math.floor((900 - w) / 2));
   v.press = { x: pad + b.x + 5, y: b.y + 5, at: Date.now() };
   lastList._h.on_item_click("u1", cx); await cx.settle();
-  assert.deepEqual(opened, [[`${fake.appHome}/flockbook/pictures/full-d1.png`]]);
-  assert.ok(log.exec.some(([, a]) => a[0] === "picture" && a.includes("--full")));
+  const views = () => log.overlays.filter((o) => o.props?.view === "viewer");
+  assert.equal(views().length, 1);
+  assert.deepEqual([views()[0].kind, views()[0].width, views()[0].height, views()[0].props.i, views()[0].props.log], ["window", 1, 1, 0, v.feed().path]);
+  assert.equal(views()[0].props.pics[0].digest, "d1");
+  assert.deepEqual(opened, [], "the default app does not open");
   v.press = { x: pad + b.x + 5, y: 2, at: Date.now() };
   lastList._h.on_item_click("u1", cx); await cx.settle();
-  assert.equal(opened.length, 1);
+  assert.equal(views().length, 1);
 });
 
 test("pictures: a right-click on one puts Open picture first", async () => {
@@ -559,8 +562,9 @@ test("pictures: a click hits the right one after scrolling, in a tool group fold
   let b = pictureBox(row, w, false);
   pressAt(b, b.layout.tiles[1]);
   lastList._h.on_item_click("t3", cx); await cx.settle();
-  assert.equal(opened.length, 1, "folded: the second picture opens");
-  assert.ok(log.exec.some(([, a]) => a[0] === "picture" && a.includes("--full") && JSON.parse(a[a.indexOf("--pic") + 1]).digest === "d2"));
+  const views = () => log.overlays.filter((o) => o.props?.view === "viewer");
+  assert.equal(views().length, 1, "folded: the viewer opens");
+  assert.equal(views()[0].props.pics[views()[0].props.i].digest, "d2", "on the second picture");
   assert.equal(v.open.has("t3"), false, "a picture click does not open the group");
   v.press = { x: pad + 3, y: top + 3, at: Date.now() };   // the chip
   lastList._h.on_item_click("t3", cx); await cx.settle();
@@ -569,6 +573,7 @@ test("pictures: a click hits the right one after scrolling, in a tool group fold
   assert.ok(b.y > pictureBox(row, w, false).y, "open, the strip is under the calls");
   pressAt(b, b.layout.tiles[0]);
   lastList._h.on_item_click("t3", cx); await cx.settle();
-  assert.equal(opened.length, 2);
+  assert.equal(views().length, 2);
+  assert.equal(views()[1].props.i, 0);
   assert.equal(v.open.has("t3"), true);
 });

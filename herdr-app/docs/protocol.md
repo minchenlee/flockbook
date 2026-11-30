@@ -57,7 +57,7 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `summary-usage` | `--cache <file> [--since <ms>]…` (Rust sidecar only) | one `summary-usage` per `--since` |
 | `resources` | `--terminal <addr>` `[--since <cursor>]` `[--cache <file>]` (Rust sidecar only) | one `res` per resource; `end` has `cursor` and `full` |
 | `open-check` | `--path <file>` (Rust sidecar only; this machine) | `openable` |
-| `picture` | `--log <file> --pic <json> --dir <folder>` and `--box <w>x<h>` or `--full` (Rust sidecar only; this machine) | `picture` |
+| `picture` | `--log <file> --pic <json> --dir <folder>` and `--box <w>x<h>`, `--view` or `--full` (Rust sidecar only; this machine) | `picture` |
 | `helper install` | `--machine <m> --sha256 <hex> [--cache <file>]` | `installed` |
 | `helper remove` | `--machine <m> [--cache <file>]` | `removed` |
 | `update-check` | `--home <herdr-app home>` `[--dismiss <x.y.z>]` (Rust sidecar only) | `update` |
@@ -621,6 +621,8 @@ One row picture as a file the mod can draw or open. `--pic` is a `pics` entry as
 the log that `feed` read. The picture is read back now: from the log line at `offset` (its fingerprint, format and
 size must still match: a rewritten log shows nothing), or from `file`, which must sit in the log's own folder.
 `--box`: a PNG thumbnail scaled to fit the box in pixels (never larger than the picture; a GIF's first frame).
+`--view`: for the chat's picture viewer, fitted in 2048×2048 (never larger than the picture), named
+`v-<digest>-<w>x<h>.png` (a JPEG, or a PNG over 6 MB, as `.jpg`); kept like a thumbnail.
 `--full`: the picture as it is, for the default app; only one such copy is kept. Files go to `--dir` (the mod passes
 `<herdr-app home>/flockbook/pictures`; made mode 700, files 600), named `<digest>-<w>x<h>.png` or
 `full-<digest>.<ext>`, written whole (temp file, then rename). A file made before is used again without reading the
