@@ -238,7 +238,8 @@ export class ChatView {
     try {
       const answer = await sidecar.newer(f.address, from.after, from.until, f.path);
       const added = applyNewer(f, answer, from.after);
-      if (!added && f.win && f.win.end === from.after) f.win.stuck = true;
+      // Only an answer that read and moved nothing: a failed read is asked again on the next scroll.
+      if (!added && !answer.error && f.win && f.win.end === from.after) f.win.stuck = true;
     } finally { this.newerBusy = false; cx.notify(); }
   }
 

@@ -98,6 +98,52 @@ fn parts_give_what_one_read_gives() {
     assert_eq!((whole, calls), (one, 1), "a log not read in parts: one call");
 }
 
+fn starts(lines: &[String]) -> Vec<u64> {
+    lines.iter().scan(0u64, |a, l| { let s = *a; *a += l.len() as u64 + 1; Some(s) }).collect()
+}
+
+/// Grok writes a reply in pieces, one line each: the hit's `upto` is after the last piece, so `feed --before` shows
+/// the whole reply.
+#[test]
+fn a_reply_in_pieces_ends_at_its_last_piece() {
+    let g = |n: u32, u: &str| format!(r#"{{"timestamp":1792000100,"method":"session/update","params":{{"sessionId":"s","update":{u},"_meta":{{"eventId":"s-{n}","agentTimestampMs":{}}}}}}}"#, 1_792_000_100_000u64 + n as u64);
+    let lines = vec![
+        g(1, r#"{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Look for it."}}"#),
+        g(2, r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Found the nee"}}"#),
+        g(3, r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"dle here."}}"#),
+        g(4, r#"{"sessionUpdate":"turn_completed","stop_reason":"end_turn"}"#),
+    ];
+    let (_d, p) = write(&lines);
+    let (h, _) = all(&p, "needle", 1 << 20, true);
+    assert_eq!(h.len(), 1, "{h:?}");
+    let s = starts(&lines);
+    assert_eq!((h[0]["line"].as_u64(), h[0]["upto"].as_u64()), (Some(s[1]), Some(s[3])), "from the first piece to after the last: {h:?}");
+    assert_eq!(h[0]["at"], json!([[10, 16]]));
+}
+
+/// pi: going back to another branch rebuilds the items; a hit keeps the line its message is on.
+#[test]
+fn a_pi_branch_switch_keeps_each_message_line() {
+    let m = |id: &str, parent: &str, role: &str, text: &str| {
+        let parent = if parent.is_empty() { "null".to_string() } else { format!("\"{parent}\"") };
+        format!(r#"{{"type":"message","id":"{id}","parentId":{parent},"timestamp":"2026-11-10T07:00:00.000Z","message":{{"role":"{role}","content":[{{"type":"text","text":"{text}"}}],"timestamp":1}}}}"#)
+    };
+    let lines = vec![
+        r#"{"type":"session","version":3,"id":"s0","timestamp":"2026-11-10T07:00:00.000Z","cwd":"/tmp/app"}"#.to_string(),
+        m("u1", "", "user", "Start."),
+        m("a1", "u1", "assistant", "A needle on the first branch."),
+        m("u2", "u1", "user", "Try again."),
+        m("a2", "u2", "assistant", "Other branch."),
+        m("u3", "a1", "user", "Back to the needle one."),
+    ];
+    let (_d, p) = write(&lines);
+    let (h, _) = all(&p, "needle", 1 << 20, true);
+    let s = starts(&lines);
+    let size = std::fs::metadata(&p).unwrap().len();
+    let got: Vec<(&str, u64, u64)> = h.iter().map(|x| (x["row"].as_str().unwrap(), x["line"].as_u64().unwrap(), x["upto"].as_u64().unwrap())).collect();
+    assert_eq!(got, [("u3-0", s[5], size), ("a1-0", s[2], s[3])], "{h:?}");
+}
+
 #[test]
 fn upto_reads_the_message_with_feed_before() {
     let mut lines = vec![];

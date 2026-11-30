@@ -1,7 +1,7 @@
 // The chat's rows for one agent, kept in step with the sidecar's `feed` answers.
 export function emptyFeed(address) {
   return { address, rows: [], tail: [], older: [], start: null, olderStart: null, first: false,
-    cursor: null, path: null, agent: null, model: null, error: null, loaded: false, win: null };
+    cursor: null, path: null, size: null, agent: null, model: null, error: null, loaded: false, win: null };
 }
 
 // `rows` is what the chat draws: the older rows read on scroll-up, then the tail the feed keeps current. With a
@@ -113,13 +113,17 @@ export function applyFeed(state, answer) {
     if (l.type === "log") {
       const was = cursorV(state.cursor), now = cursorV(l.cursor);
       const renamed = was !== null && now !== null && was !== now;
-      if (l.path !== state.path || (l.start ?? null) !== state.start || renamed) {
-        if (l.path !== state.path) { state.tail = []; changedAt = 0; if (state.win) state.win = null; }
+      // The same log, rewritten shorter: what was read of it before is not this log.
+      const rewritten = l.path === state.path && Number.isInteger(l.size) && Number.isInteger(state.size) && l.size < state.size;
+            if (rewritten && state.win) { state.win = null; changedAt = 0; }
+      if (l.path !== state.path || (l.start ?? null) !== state.start || renamed || rewritten) {
+        if ((l.path !== state.path || renamed) && state.win) { state.win = null; changedAt = 0; }
+        if (l.path !== state.path) { state.tail = []; changedAt = 0; }
         if (state.older.length && !state.win) changedAt = 0;
         dropOlder(state);
       }
       state.start = l.start ?? null;
-      state.path = l.path ?? null; state.agent = l.agent ?? state.agent; state.cursor = l.cursor ?? null;
+      state.path = l.path ?? null; state.size = Number.isInteger(l.size) ? l.size : null; state.agent = l.agent ?? state.agent; state.cursor = l.cursor ?? null;
       if (l.model) state.model = l.model;
     } else if (l.type === "splice") splice = l;
     else if (l.type === "row") rows.push(l);

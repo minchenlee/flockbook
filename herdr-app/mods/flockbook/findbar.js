@@ -32,11 +32,12 @@ export class FindBar {
     this.dirty = false; this.typedAt = 0;
     this.origin = null;      // where the chat was when the bar opened: { follow, row }
     this.can = null;         // the helper has `search` (null: not asked yet)
-    this.reading = false;    // a jump window is being read
+    this.reading = null;     // the search whose jump window is being read
     this.seenKey = shared(KEY_FIND)?.at ?? null;
     this.input = InputState.new({ placeholder: "Find in chat" });
     bindClose(cx);
-    this.input.on("change", (_e, cx) => { this.dirty = true; this.typedAt = Date.now(); cx.notify(); });
+    // A new text stops the search under way: its answers and jumps are for the old text.
+    this.input.on("change", (_e, cx) => { this.dirty = true; this.typedAt = Date.now(); this.s = null; cx.notify(); });
     this.input.on("submit", (e, cx) => this.go(e?.shift ? -1 : 1, cx));
   }
 
@@ -81,7 +82,7 @@ export class FindBar {
   }
 
   // Another agent: the bar goes, the chat does the rest (switchTo).
-  drop() { this.on = false; this.s = null; this.origin = null; this.dirty = false; this.reading = false; }
+  drop() { this.on = false; this.s = null; this.origin = null; this.dirty = false; this.reading = null; }
 
   // A new search for the box's text, newest first, part after part.
   start(cx) {
@@ -130,15 +131,15 @@ export class FindBar {
     };
     if (seek()) return;
     if (f.win && liveRows(f).some((r) => r.id === m.row)) { closeWindow(f); if (seek()) return; }
-    if (this.reading || f.path === null || f.path !== s.path || !Number.isInteger(m.hit?.upto)) return;
-    this.reading = true;
+    if (this.reading === s || f.path === null || f.path !== s.path || !Number.isInteger(m.hit?.upto)) return;
+    this.reading = s;
     cx.spawn(async (cx) => {
       let ok = false;
       try {
         const answer = await sidecar.older(f.address, m.hit.upto, f.path);
         if (this.s !== s || chat.feed() !== f) return;
         ok = openWindow(f, answer, m.hit.upto) && current(s) === m && seek();
-      } finally { this.reading = false; cx.notify(); }
+      } finally { if (this.reading === s) this.reading = null; cx.notify(); }
       if (this.s !== s) return;
       if (current(s) !== m) this.show(cx);
       else if (!ok) notify({ title: "Could not show the match", body: "This part of the conversation could not be read.", level: "info", timeout: 4000 });

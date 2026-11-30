@@ -154,6 +154,11 @@ impl ConversationParser {
         self.done.len()
     }
 
+    /// One finished item, as `done_len` counts them (no chips or pending call: those come from `items`).
+    pub fn done_at(&self, i: usize) -> Option<&ConversationItem> {
+        self.done.get(i)
+    }
+
     fn ts(&self, id: Option<&RunEntry>) -> Option<f64> {
         id.and_then(|r| self.call_ts.get(&r.id).copied().flatten())
     }

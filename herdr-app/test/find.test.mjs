@@ -128,6 +128,18 @@ test("the find bar stops at 500 matches, says so, and reads nothing for an empty
   assert.equal(label(bad).count, "Search failed");
 });
 
+test("the same log rewritten shorter closes the window; a tail that only grows keeps it", () => {
+  const f = emptyFeed("t1");
+  applyFeed(f, feed(8000, ["t1", "t2"]));
+  assert.ok(openWindow(f, older(1000, ["a", "hit"]), 2000));
+  applyFeed(f, { lines: [{ type: "log", path: "/l", start: 8000, size: 9600, cursor: "3.a.8000.9600.y" }, { type: "splice", at: 2, count: 3 }, row("t3")] });
+  assert.ok(f.win, "a longer log keeps the window");
+  assert.equal(applyFeed(f, feed(100, ["n1"], "/l", 400)), 0);
+  assert.equal(f.win, null);
+  assert.deepEqual(ids(f), ["n1"]);
+  assert.equal(olderFrom(f), 100);
+});
+
 // codeMarkdown as it was before marks, to check the new one writes the same.
 const NB = String.fromCharCode(0xa0);
 const oldCode = (text) => codeCopyText({ text }).split("\n").map((l) => {

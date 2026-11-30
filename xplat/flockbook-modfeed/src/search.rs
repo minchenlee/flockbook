@@ -13,6 +13,7 @@ use crate::protocol::JsonLines;
 use crate::{rows, tail};
 use herdr_core::ItemKind;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::Path;
 
 /// What one call reads by default: about 0.2 s of parsing on a fast Mac.
@@ -87,19 +88,49 @@ pub fn find(text: &str, q: &str) -> Vec<[usize; 2]> {
     out
 }
 
-/// The text items of `range`, with the line each is on and the start of the line after it. `end`: where the
-/// range's last line ends.
+/// An item's id and how long its text is: a change means the line just fed changed it.
+fn sig(it: Option<&herdr_core::ConversationItem>) -> Option<(String, usize)> {
+    it.map(|it| {
+        let n = match &it.kind {
+            ItemKind::UserText(t) | ItemKind::AssistantText(t) => t.len(),
+            _ => 0,
+        };
+        (it.id.clone(), n)
+    })
+}
+
+/// The text items of `range`, with the line each is on and the start of the line after the last line that changed
+/// it. `end`: where the range's last line ends. Kept by item id, so a reply streamed over several lines (Grok) ends
+/// at its last piece, and a pi branch switch, which rebuilds the items, keeps where each item was first read.
 fn texts(range: &tail::Range, end: u64) -> Vec<(herdr_core::ConversationItem, (u64, u64))> {
     let mut p = herdr_core::ConversationParser::new();
-    let mut lines: Vec<(u64, u64)> = vec![];
+    let mut pos: HashMap<String, (u64, u64)> = HashMap::new();
+    let (mut n, mut last) = (0usize, None);
     for (i, (l, at)) in range.lines.iter().zip(&range.offsets).enumerate() {
         p.feed_at(l, Some(*at));
-        lines.resize(p.done_len(), (*at, range.offsets.get(i + 1).copied().unwrap_or(end)));
+        let here = (*at, range.offsets.get(i + 1).copied().unwrap_or(end));
+        let m = p.done_len();
+        let rebuilt = m < n || (n > 0 && p.done_at(n - 1).map(|it| &it.id) != last.as_ref().map(|s: &(String, usize)| &s.0));
+        for j in (if rebuilt { 0 } else { n })..m {
+            if let Some(it) = p.done_at(j) {
+                pos.entry(it.id.clone()).or_insert(here);
+            }
+        }
+        let now = sig(p.done_at(m.saturating_sub(1)));
+        if !rebuilt && m == n && m > 0 && now != last {
+            if let Some((id, _)) = &now {
+                pos.entry(id.clone()).and_modify(|p| p.1 = here.1).or_insert(here);
+            }
+        }
+        (n, last) = (m, now);
     }
     tail::without_pictures(p.items())
         .into_iter()
-        .zip(lines)
-        .filter(|(it, _)| matches!(it.kind, ItemKind::UserText(_) | ItemKind::AssistantText(_)))
+        .filter(|it| matches!(it.kind, ItemKind::UserText(_) | ItemKind::AssistantText(_)))
+        .map(|it| {
+            let at = pos.get(&it.id).copied().unwrap_or((range.start, end));
+            (it, at)
+        })
         .collect()
 }
 

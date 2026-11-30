@@ -115,3 +115,42 @@ test("another agent closes the bar; ⌘G with the bar closed opens it", async ()
   v.switchTo("t9");
   assert.equal(v.findBar.on, false);
 });
+
+test("a new text drops the search under way: its late answer marks nothing", async () => {
+  const asked = []; helper(asked);
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  fake.shared[KEY_FIND] = { c: "find", at: 5 };
+  keyTimer(cx).f(cx); await cx.settle();
+  v.findBar.input.set_value("Find"); v.findBar.input._h.change({}, cx);
+  v.findBar.typedAt = 0; keyTimer(cx).f(cx);
+  const old = v.findBar.s;
+  assert.ok(old);
+  v.findBar.input.set_value("Findx"); v.findBar.input._h.change({}, cx);
+  await cx.settle();
+  assert.equal(v.findBar.s, null);
+  assert.equal(old.matches.length, 0, "the old answer was not applied");
+  assert.equal(v.findBar.marks("a1"), null);
+});
+
+test("a failed read under the window is asked again; one that moves nothing is not", async () => {
+  const asked = []; helper(asked);
+  const exec = fake.exec; let fail = true;
+  fake.exec = (c, args) => {
+    if (args[0] === "feed" && arg(args, "--after") && fail) { asked.push(args); fail = false; return { code: 1, stdout: "", stderr: "busy" }; }
+    return exec(c, args);
+  };
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  fake.shared[KEY_FIND] = { c: "find", at: 6 };
+  keyTimer(cx).f(cx); await cx.settle();
+  v.findBar.input.set_value("Find"); v.findBar.input._h.change({}, cx);
+  v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
+  v.findBar.input._h.submit({}, cx); await cx.settle();
+  assert.ok(v.feed().win);
+  await v.loadNewer(cx);
+  assert.ok(v.feed().win && !v.feed().win.stuck, "an error does not stop the paging");
+  await v.loadNewer(cx);
+  assert.equal(asked.filter((a) => a[0] === "feed" && arg(a, "--after")).length, 2);
+  assert.equal(v.feed().win, null, "the second read reached the tail");
+});

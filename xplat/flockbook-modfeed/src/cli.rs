@@ -66,8 +66,10 @@ impl Run {
 pub fn run(argv: &[String]) -> String {
     let cmd = argv.first().cloned().unwrap_or_default();
     let args: Vec<String> = argv.iter().skip(1).cloned().collect();
+    // A search text (the value after --q) is never taken for an option: "find --before" is a text.
+    let q_value = args.iter().position(|a| a == "--q").map(|i| i + 1);
     let opt = |name: &str| -> Option<String> {
-        let i = args.iter().position(|a| a == name)?;
+        let i = args.iter().enumerate().position(|(j, a)| a == name && Some(j) != q_value)?;
         args.get(i + 1).cloned()
     };
     let has = |name: &str| args.iter().any(|a| a == name);

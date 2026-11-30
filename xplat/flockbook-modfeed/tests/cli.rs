@@ -377,6 +377,9 @@ fn search_reads_in_parts_and_checks_the_log() {
         b = e["before"].as_u64().unwrap().to_string();
     }
     assert_eq!(seen, 40, "every message once");
+    // A text that looks like an option is the text.
+    let odd = run(&fake.path, &["search", "--terminal", "t1", "--q", "--before", "--cache", &cache_s]);
+    assert_eq!(odd.last().unwrap()["ok"], true, "{odd:?}");
     let moved = run(&fake.path, &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle", "--before", "100", "--path", "/other.jsonl"]);
     assert_eq!(moved[1]["code"], "moved");
     let capped = run(&fake.path, &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle", "--limit", "3"]);

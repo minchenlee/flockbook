@@ -95,6 +95,9 @@ pub fn read_after(path: &Path, from: u64, bytes: u64, until: Option<u64>) -> std
         let mut at = end;
         while at < stop {
             let chunk = read_span(path, at, (at + 64 * 1024).min(stop))?;
+            if chunk.is_empty() {
+                return empty(from); // the log got shorter while it was read
+            }
             if let Some(nl) = chunk.iter().position(|&b| b == b'\n') {
                 let next = at + nl as u64 + 1;
                 if next - from > MAX_LINE {
