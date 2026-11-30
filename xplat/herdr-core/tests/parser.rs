@@ -1032,21 +1032,25 @@ fn log_image_items() {
         check!(log_image::data(&lines[if order == "after" { 1 } else { 0 }], 0) == Some(png(30, 20)), "grok images: read back from the line");
     }
 
-    // agy: a result step's `media` are files beside the log; a file that cannot be read is left out.
-    let dir = tempfile::tempdir().unwrap();
-    let media = dir.path().join("media");
-    std::fs::create_dir_all(&media).unwrap();
-    std::fs::write(media.join("step_2_media_0.png"), png(64, 32)).unwrap();
-    let uri = format!("file://{}/step_2_media_0.png", media.display()).replace(' ', "%20");
-    let ag = [
-        line(json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "<USER_REQUEST>Shot</USER_REQUEST>"})),
-        line(json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "", "tool_calls": [{"name": "read_file", "args": {"AbsolutePath": "/x/s.png"}}]})),
-        line(json!({"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "ok", "media": [
-            {"mime_type": "image/png", "uri": uri}, {"mime_type": "image/jpeg", "uri": "file:///nonexistent/step_2_media_1.jpg"}]})),
-    ];
-    let calls = chip_calls(&parse(&ag));
-    let got: Vec<(i64, i64, Option<u64>, bool)> = calls.first().map(|c| c.images.iter().map(|r| (r.width, r.height, r.offset, r.file.as_deref().is_some_and(|f| f.ends_with("media/step_2_media_0.png")))).collect()).unwrap_or_default();
-    check!(got == [(64, 32, None, true)], "agy images: step media as file pictures on the call {got:?}");
+    // agy: file:// paths are read as Unix paths only (no file pictures on Windows yet).
+    #[cfg(unix)]
+    {
+        // agy: a result step's `media` are files beside the log; a file that cannot be read is left out.
+        let dir = tempfile::tempdir().unwrap();
+        let media = dir.path().join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("step_2_media_0.png"), png(64, 32)).unwrap();
+        let uri = format!("file://{}/step_2_media_0.png", media.display()).replace(' ', "%20");
+        let ag = [
+            line(json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "<USER_REQUEST>Shot</USER_REQUEST>"})),
+            line(json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "", "tool_calls": [{"name": "read_file", "args": {"AbsolutePath": "/x/s.png"}}]})),
+            line(json!({"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "ok", "media": [
+                {"mime_type": "image/png", "uri": uri}, {"mime_type": "image/jpeg", "uri": "file:///nonexistent/step_2_media_1.jpg"}]})),
+        ];
+        let calls = chip_calls(&parse(&ag));
+        let got: Vec<(i64, i64, Option<u64>, bool)> = calls.first().map(|c| c.images.iter().map(|r| (r.width, r.height, r.offset, r.file.as_deref().is_some_and(|f| f.ends_with("media/step_2_media_0.png")))).collect()).unwrap_or_default();
+        check!(got == [(64, 32, None, true)], "agy images: step media as file pictures on the call {got:?}");
+    }
 }
 
 #[test]
