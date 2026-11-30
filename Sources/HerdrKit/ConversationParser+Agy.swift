@@ -9,10 +9,13 @@ import Foundation
 /// step that comes in an open call's slot pushes that call's result one step on. A call without a result is pending.
 /// `ask_question` is a question card (result `A1: <answer>`). A denied call never gets a result (seen 2026-11-02):
 /// a later step past its slot, or the next `USER_INPUT`, closes it as not run (a late result still fills it).
+/// A result step: its text, whether it failed, and its media (pictures agy keeps as files beside the log).
+struct AgyResult: Sendable { var text: String; var error: Bool; var media: [LogImage.Ref] = [] }
+
 struct AgyState: Sendable {
     var slot: [Int: String] = [:]                    // result step -> call id, until the result arrives
     var slotOf: [String: Int] = [:]                  // call id -> result step, while the call is open
-    var early: [Int: (text: String, error: Bool)] = [:]   // results whose call line has not come yet
+    var early: [Int: AgyResult] = [:]   // results whose call line has not come yet
     var injected: Set<Int> = []                      // steps that are neither prompt, reply nor result
     var callStep: [String: Int] = [:]                // call id -> its PLANNER step, while the call is open
 }
@@ -65,7 +68,7 @@ extension ConversationParser {
                 openAgySlot(id, at: at, from: step)
             }
         case "GENERIC":
-            let r = (text: Self.agyResult(content), error: o["status"] as? String == "ERROR")
+            let r = AgyResult(text: Self.agyResult(content), error: o["status"] as? String == "ERROR", media: Self.agyMedia(o))
             guard let id = agy.slot.removeValue(forKey: step) else { agy.early[step] = r; return }
             fillAgy(id, r)
         case "CHECKPOINT":
@@ -100,7 +103,7 @@ extension ConversationParser {
     }
 
     /// The result of call `id` (also when it was closed as not run before).
-    private mutating func fillAgy(_ id: String, _ r: (text: String, error: Bool)) {
+    private mutating func fillAgy(_ id: String, _ r: AgyResult) {
         agy.slotOf[id] = nil
         agy.callStep[id] = nil
         openOrder.removeAll { $0 == id }
@@ -113,6 +116,15 @@ extension ConversationParser {
         openToolUses[id] = nil
         callById[id]?.output = Self.cut(r.text)
         callById[id]?.isError = r.error
+        callById[id]?.images = r.media
+    }
+
+    /// A step's `media` (`[{mime_type, uri: "file://…"}]`) as picture refs; files that cannot be read are left out.
+    static func agyMedia(_ o: [String: Any]) -> [LogImage.Ref] {
+        (o["media"] as? [[String: Any]] ?? []).enumerated().compactMap { i, m in
+            guard (m["mime_type"] as? String)?.hasPrefix("image/") == true, let uri = m["uri"] as? String else { return nil }
+            return LogImage.fileRef(uri: uri, index: i)
+        }
     }
 
     /// Open calls whose result step is before `before` (all for nil: a new prompt) were denied or interrupted: agy

@@ -16,8 +16,11 @@ public enum LogImage {
         public var offset: UInt64?
         public var index: Int
         public var digest: UInt64
-        public init(format: Format, width: Int, height: Int, offset: UInt64?, index: Int, digest: UInt64) {
+        /// A picture kept as a file beside the log (agy's `media/`): its path; `offset` is nil then.
+        public var file: String?
+        public init(format: Format, width: Int, height: Int, offset: UInt64?, index: Int, digest: UInt64, file: String? = nil) {
             self.format = format; self.width = width; self.height = height; self.offset = offset; self.index = index; self.digest = digest
+            self.file = file
         }
     }
 
@@ -95,7 +98,15 @@ public enum LogImage {
     static func found(in o: [String: Any]) -> [Found] {
         if let p = o["payload"] as? [String: Any] { return found(codex: p) }
         if let m = o["message"] as? [String: Any] { return found(message: m) }
+        if let g = ConversationParser.grokUpdate(o) { return found(grok: g.update) }
         return []
+    }
+
+    /// Grok Build: the owner's picture, a `user_message_chunk` whose content is an image block.
+    static func found(grok u: [String: Any]) -> [Found] {
+        guard u["sessionUpdate"] as? String == "user_message_chunk", let c = u["content"] as? [String: Any],
+              let s = base64(of: c) else { return [] }
+        return [Found(base64: s, call: nil)]
     }
 
     static func found(codex p: [String: Any]) -> [Found] {
@@ -157,9 +168,76 @@ public enum LogImage {
         return f.indices.contains(index) ? f[index].base64 : nil
     }
 
-    /// The picture `ref` points at in the log file. Nil unless `offset` starts a line and the picture there still has the
+    // MARK: pictures kept as files
+
+    /// Bytes `fileRef` reads for the size (a JPEG frame can sit after a long EXIF block).
+    static let fileHead = 64 * 1024
+    /// Largest picture file `readFile` reads.
+    public static let maxFile = 32 * 1024 * 1024
+
+    /// A `file://` URL's local path, percent-decoded; nil for another scheme or host, a relative path, a path with "..",
+    /// or one that is not UTF-8.
+    public static func fileURLPath(_ uri: String) -> String? {
+        guard uri.hasPrefix("file://") else { return nil }
+        var rest = Substring(uri.dropFirst(7))
+        if !rest.hasPrefix("/") {
+            guard rest.hasPrefix("localhost") else { return nil }
+            rest = rest.dropFirst(9)
+        }
+        let b = Array(rest.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(b.count)
+        var i = 0
+        while i < b.count {
+            if b[i] == UInt8(ascii: "%") {
+                guard i + 2 < b.count, let v = UInt8(String(decoding: b[(i + 1)...(i + 2)], as: UTF8.self), radix: 16) else { return nil }
+                out.append(v); i += 3
+            } else { out.append(b[i]); i += 1 }
+        }
+        guard let p = String(bytes: out, encoding: .utf8), p.hasPrefix("/"), !p.split(separator: "/", omittingEmptySubsequences: false).contains("..") else { return nil }
+        return p
+    }
+
+    /// A plain file only: opening a FIFO or a device would block the parse.
+    private static func plainFile(_ path: String) -> [FileAttributeKey: Any]? {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: path), a[.type] as? FileAttributeType == .typeRegular else { return nil }
+        return a
+    }
+
+    /// A picture file the log points at (`file://` URL): its size from the file's start. Nil when it cannot be read.
+    /// The digest is the fingerprint of the path, length and time, so a new picture written over the same path gets a
+    /// new one (and a new thumbnail).
+    public static func fileRef(uri: String, index: Int) -> Ref? {
+        guard let path = fileURLPath(uri), let a = plainFile(path), let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? fh.close() }
+        guard let head = try? fh.read(upToCount: fileHead), let h = header(head) else { return nil }
+        let len = (a[.size] as? NSNumber)?.uint64Value ?? 0
+        var st = stat()
+        let at: UInt64 = lstat(path, &st) == 0
+            ? UInt64(max(0, st.st_mtimespec.tv_sec)) &* 1_000_000_000 &+ UInt64(max(0, st.st_mtimespec.tv_nsec)) : 0
+        return Ref(format: h.format, width: h.width, height: h.height, offset: nil, index: index,
+                   digest: fingerprint(base64: "\(path)\u{0}\(len)\u{0}\(at)"), file: path)
+    }
+
+    /// The picture file `ref` points at, when it is in `folder` (the log's own folder: agy keeps `media/` beside its
+    /// log), is a plain file of at most `maxFile`, and still has the ref's format and size.
+    public static func readFile(_ ref: Ref, in folder: URL) -> Data? {
+        guard let f = ref.file else { return nil }
+        let dir = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        let real = URL(fileURLWithPath: f).resolvingSymlinksInPath().standardizedFileURL.path
+        guard real.hasPrefix(dir.hasSuffix("/") ? dir : dir + "/"), let a = plainFile(real),
+              ((a[.size] as? NSNumber)?.intValue ?? .max) <= maxFile,
+              let fh = FileHandle(forReadingAtPath: real) else { return nil }
+        defer { try? fh.close() }
+        guard let d = try? fh.read(upToCount: maxFile), let h = header(d),
+              h.format == ref.format, h.width == ref.width, h.height == ref.height else { return nil }
+        return d
+    }
+
+    /// The picture `ref` points at in the log file (or, for a file picture, in the log's folder). Nil unless `offset` starts a line and the picture there still has the
     /// ref's fingerprint, format and size (a rewritten log does not show another picture).
     public static func read(_ ref: Ref, from url: URL) -> Data? {
+        if ref.file != nil { return readFile(ref, in: url.deletingLastPathComponent()) }
         guard let offset = ref.offset, let fh = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? fh.close() }
         do {
