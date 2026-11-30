@@ -343,6 +343,8 @@ mod tests {
         assert!(m2.path.exists() && !m.path.exists());
     }
 
+    // file:// paths are read as Unix paths only (agy on Windows shows no file pictures yet).
+    #[cfg(unix)]
     #[test]
     fn file_pictures_only_beside_the_log() {
         let t = tempfile::tempdir().expect("tmp");
