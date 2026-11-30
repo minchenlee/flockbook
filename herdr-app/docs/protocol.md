@@ -294,7 +294,7 @@ Cursor ids from the message's line offset (`cx@1290`). The mod keys row heights 
 | `k` | Fields | Shown as |
 |---|---|---|
 | `user` | `text`, `ts`, `images` (count, when any) | A right-aligned bubble. |
-| | `pics` (with `--pictures` only) | Where the pictures are in the log, for `serve`. |
+| | `pics` (with `--pictures` only) | The pictures as thumbnails under the text (mod: `picture`); also for `serve`. |
 | | `from` (a note from another agent) | One line, "↳ docs-worker: first line", that opens to the whole note. |
 | `assistant` | `text` (markdown), `ts`, `links` (when it has any) | Full-width markdown; the links can be clicked. |
 | `tools` | `chips`, `ts` | A chip: "Ran 3 commands", expands to the calls. |

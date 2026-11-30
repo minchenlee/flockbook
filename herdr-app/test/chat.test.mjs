@@ -5,7 +5,8 @@ import { textOf, byId, calls, lastList } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import { ChatView, chipIcon, oneLine } from "../mods/flockbook/chat.js";
-import { parseAnswer } from "../mods/flockbook/sidecar.js";
+import { parseAnswer, forgetCommands } from "../mods/flockbook/sidecar.js";
+import { pictureBox, GUTTER } from "../mods/flockbook/estimate.js";
 import { emptyFeed, applyFeed, applyOlder, olderFrom } from "../mods/flockbook/feedstate.js";
 import { wrapLines, markdownHeight, rowHeight, LH } from "../mods/flockbook/estimate.js";
 
@@ -475,4 +476,69 @@ test("a feed with a new cursor version drops the rows read with the old ids; Sho
   chat.screen = "chat"; fake.shared["flockbook.screen"] = "chat";
   chat.tick(fakeCx());
   assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item"), [["scroll_to_item", 1, "top"]]);
+});
+
+
+// Pictures (feat/chat-images): a terminal on this machine, a helper with `picture`.
+const PIC = { digest: "d1", offset: 40, index: 0, width: 400, height: 200, mime: "image/png" };
+function picHelper(opened) {
+  return (cmd, args) => {
+    if (cmd === "open" || cmd === "xdg-open") { opened.push(args); return { code: 0, stdout: "", stderr: "" }; }
+    if (args[0] === "version") return jl({ ...header, command: "version" }, { type: "version", commands: ["feed", "picture"] }, end);
+    if (args[0] === "picture") {
+      const full = args.includes("--full");
+      return jl({ ...header, command: "picture" }, { type: "picture", ok: true, path: `${fake.appHome}/flockbook/pictures/${full ? "full" : "t"}-d1.png` }, end);
+    }
+    return jl(header, logLine("c1"), { type: "splice", at: 0, count: 1 }, { ...user("u1", "look"), images: 1, pics: [PIC] }, end);
+  };
+}
+const find = (el, tag) => (el?.tag === tag ? [el] : []).concat(...(el?.kids ?? []).map((k) => find(k, tag)));
+
+test("pictures: a local feed asks for them; a tile waits, then draws the thumbnail", async () => {
+  forgetCommands();
+  const opened = []; fake.exec = picHelper(opened);
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); await cx.settle(); v.width = 900;
+  const feed = log.exec.find(([, a]) => a[0] === "feed");
+  assert.ok(feed[1].includes("--pictures"));
+  v.render(cx);
+  let row = lastList._args.render({ start: 0, end: 1 })[0];
+  assert.equal(find(row, "image").length, 0, "loading: a box, no picture yet");
+  assert.doesNotMatch(textOf(row), /1 image/);
+  v.lastPoll = Date.now(); await v.tick(cx); await cx.settle();
+  const ask = log.exec.find(([, a]) => a[0] === "picture");
+  assert.ok(ask[1].includes("--box"));
+  v.render(cx);
+  row = lastList._args.render({ start: 0, end: 1 })[0];
+  assert.deepEqual(find(row, "image").map((e) => e._a.path), ["flockbook/pictures/t-d1.png"]);
+});
+
+test("pictures: a click on one opens it at full size; elsewhere it does not", async () => {
+  forgetCommands();
+  const opened = []; fake.exec = picHelper(opened);
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); await cx.settle(); v.width = 900; v.render(cx);
+  const row = v.feed().rows[0], w = v.colWidth();
+  const b = pictureBox(row, w), pad = Math.max(GUTTER, Math.floor((900 - w) / 2));
+  v.press = { x: pad + b.x + 5, y: b.y + 5, at: Date.now() };
+  lastList._h.on_item_click("u1", cx); await cx.settle();
+  assert.deepEqual(opened, [[`${fake.appHome}/flockbook/pictures/full-d1.png`]]);
+  assert.ok(log.exec.some(([, a]) => a[0] === "picture" && a.includes("--full")));
+  v.press = { x: pad + b.x + 5, y: 2, at: Date.now() };
+  lastList._h.on_item_click("u1", cx); await cx.settle();
+  assert.equal(opened.length, 1);
+});
+
+test("pictures: a right-click on one puts Open picture first", async () => {
+  forgetCommands();
+  fake.exec = picHelper([]);
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); await cx.settle(); v.width = 900; v.render(cx);
+  const row = v.feed().rows[0], w = v.colWidth();
+  const b = pictureBox(row, w), pad = Math.max(GUTTER, Math.floor((900 - w) / 2));
+  lastList._h.on_item_secondary_click("u1", { local_position: { x: pad + b.x + 5, y: b.y + 5 } });
+  const menu = log.overlays.at(-1);
+  assert.equal(menu.props.items[0].label, "Open picture");
+  assert.equal(menu.props.items[0].args.pic.digest, "d1");
+});
+
+test("pictures: none for a terminal on another machine (no helper call either)", async () => {
+  assert.equal(await ChatView.prototype.picturesOn.call({}, { address: "box2/t1" }), false);
 });

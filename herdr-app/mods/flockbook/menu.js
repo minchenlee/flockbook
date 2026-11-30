@@ -5,6 +5,8 @@ import { v_flex, h_flex } from "gpui-base";
 import { theme, props, run, openOverlay, closeOverlay, agents, shared, setShared } from "herdr";
 import { openTerminal, showScreen, shownScreen, showAgent, openTab, showSettings, KEY_SCREEN, KEY_REMOVE, machineOf } from "./state.js";
 import { setting } from "./config.js";
+import { openPicture } from "./sidecar.js";
+import { notify } from "herdr";
 
 const ROW_H = 28, PAD = 6, WIDTH = 220;
 
@@ -33,6 +35,8 @@ export function act(item) {
     case "remove-helper": setShared(KEY_REMOVE, a.machine); return showScreen("chat");
     case "settings": return showSettings();
     case "copy": return null;   // handled in the view: the clipboard needs cx
+    // A chat picture at full size (chat.js rowMenu). Says so when it cannot.
+    case "open-picture": return openPicture(a.log, a.pic).then((r) => { if (r.why) notify({ title: "Could not open the picture", body: r.why, level: "info", timeout: 4000 }); });
   }
   return null;
 }

@@ -1,5 +1,5 @@
 // Calls the sidecar (docs/protocol.md): one command per exec, JSON Lines back.
-import { exec, appHome } from "herdr";
+import { exec, appHome, window } from "herdr";
 
 export const PROTOCOL = 1;
 export const sidecarPath = () => `${appHome()}/flockbook/bin/flockbook-modfeed`;
@@ -55,8 +55,23 @@ export function hasCommand(name) {
 export const forgetCommands = () => { known = null; };
 
 // The commands, with the cache file the sidecar keeps.
-export const feed = (terminal, cursor) => call("feed", ["--terminal", terminal, "--cache", cachePath(), ...(cursor ? ["--cursor", cursor] : [])]);
-export const older = (terminal, before, path) => call("feed", ["--terminal", terminal, "--before", String(before), "--path", path]);
+// `pictures`: rows with pictures say where they are (`pics`); only for a terminal on this machine, when the helper has `picture`.
+export const feed = (terminal, cursor, pictures = false) => call("feed", ["--terminal", terminal, "--cache", cachePath(), ...(cursor ? ["--cursor", cursor] : []), ...(pictures ? ["--pictures"] : [])]);
+export const older = (terminal, before, path, pictures = false) => call("feed", ["--terminal", terminal, "--before", String(before), "--path", path, ...(pictures ? ["--pictures"] : [])]);
+// One row picture as a file (docs/protocol.md, picture): a thumbnail that fits `box` ({ w, h } px), or the
+// picture as it is (`box` null). Resolves the `picture` line, or null when the helper did not answer.
+export const picturesDir = () => `${appHome()}/flockbook/pictures`;
+export async function picture(log, pic, box = null) {
+  const a = await call("picture", ["--log", log, "--pic", JSON.stringify(pic), "--dir", picturesDir(), ...(box ? ["--box", `${box.w}x${box.h}`] : ["--full"])]);
+  return a.error ? null : a.lines.find((l) => l.type === "picture") ?? null;
+}
+// Opens a row picture at full size in the default app. Resolves { path } or { why }.
+export async function openPicture(log, pic, run = exec, platform = window()?.platform) {
+  const l = await picture(log, pic, null);
+  if (l?.ok !== true || typeof l.path !== "string" || !l.path.startsWith("/")) return { why: l?.why || "The picture could not be opened." };
+  await run(platform === "macos" ? "open" : "xdg-open", [l.path]);
+  return { path: l.path };
+}
 export const status = (terminal) => call("status", ["--terminal", terminal, "--cache", cachePath()]);
 // `answers` (the `answer` format, the answers so far): the card's `blocked` also checks the own answers.
 // `question` (full question kept from an earlier `--all`): lets `card` re-check `blocked` without sending keys.
