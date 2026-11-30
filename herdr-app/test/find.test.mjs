@@ -81,7 +81,7 @@ test("a hit near the end joins the tail at once; another log or Back to newest c
 });
 
 const hit = (row, at, line = 0) => ({ type: "hit", row, k: "assistant", at, line, upto: line + 1 });
-const part = (hits, end) => ({ lines: [...hits, { type: "end", path: "/l", hits: hits.length, capped: false, ...end }] });
+const part = (hits, end) => ({ lines: hits, end: { type: "end", ok: true, path: "/l", hits: hits.length, capped: false, ...end } });
 
 test("the find bar counts matches newest first while the parts come in", () => {
   const s = newFind("  word ", 1);

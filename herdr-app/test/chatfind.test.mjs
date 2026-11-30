@@ -1,0 +1,107 @@
+// The chat's find bar with a fake helper: ⌘F, a search, a jump into a part not loaded, Esc back.
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { fake, reset } from "./stub/herdr.mjs";
+import { textOf, calls } from "./stub/ui.mjs";
+import { fakeCx } from "./fake-cx.mjs";
+import { agent, space } from "./fixtures.mjs";
+import { ChatView } from "../mods/flockbook/chat.js";
+import { forgetCommands } from "../mods/flockbook/sidecar.js";
+import { KEY_FIND } from "../mods/flockbook/state.js";
+
+const jlEnd = (cmd, end, ...lines) => ({ code: 0, stdout: [{ type: "header", protocol: 1, sidecar: "0.1.0", command: cmd }, ...lines, { type: "end", ok: true, ...end }]
+  .map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
+const jl = (cmd, ...lines) => jlEnd(cmd, {}, ...lines);
+const P = "/logs/s.jsonl";
+const row = (id, k, text) => ({ type: "row", id, k, text, ts: 1 });
+const arg = (args, name) => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
+
+beforeEach(() => {
+  reset(); calls.length = 0; forgetCommands();
+  fake.spaces = [space()];
+  fake.agents = [agent("t1", "working")];
+});
+
+function helper(asked) {
+  fake.exec = (_cmd, args) => {
+    asked.push(args);
+    const c = args[0];
+    if (c === "version") return jl("version", { type: "version", commands: ["version", "feed", "search"] });
+    if (c === "search")
+      return jlEnd("search", { path: P, before: 0, size: 9000, hits: 2, more: false, capped: false },
+        { type: "hit", row: "a1", k: "assistant", at: [[4, 8]], line: 6000, upto: 6100 },
+        { type: "hit", row: "o1", k: "user", at: [[0, 4]], line: 2000, upto: 3000 });
+    if (c === "feed" && arg(args, "--before") === "3000")
+      return jl("feed", { type: "older", path: P, start: 0, count: 1 }, row("o1", "user", "find the old one"));
+    if (c === "feed" && arg(args, "--after"))
+      return jl("feed", { type: "newer", path: P, start: 0, end: 5000, more: false, count: 1 }, row("m1", "assistant", "between"));
+    if (c === "feed")
+      return jl("feed", { type: "log", agent: "claude", path: P, start: 5000, size: 9000, cursor: "c1" }, { type: "splice", at: 0, count: 2 },
+        row("u1", "user", "hello"), row("a1", "assistant", "say find me"));
+    return { code: 1, stdout: "", stderr: "?" };
+  };
+}
+
+const keyTimer = (cx) => cx.timers.find((t) => t.ms === 80);
+
+test("⌘F opens the bar; a search counts and marks; Enter jumps into an older part; Esc goes back to the newest", async () => {
+  const asked = []; helper(asked);
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  assert.deepEqual(v.feed().rows.map((r) => r.id), ["u1", "a1"]);
+  fake.shared[KEY_FIND] = { c: "find", at: 1 };
+  keyTimer(cx).f(cx); await cx.settle();
+  assert.equal(v.findBar.on, true);
+  assert.equal(v.findBar.can, true);
+  v.findBar.input.set_value("Find"); v.findBar.input._h.change({}, cx);
+  v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
+  const s = asked.find((a) => a[0] === "search");
+  assert.equal(arg(s, "--q"), "Find"); assert.equal(arg(s, "--before"), null);
+  // The newest match is shown, in its row, and marked.
+  assert.match(textOf(v.render(cx)), /1 \/ 2/);
+  assert.deepEqual(v.findBar.marks("a1"), [{ start: 4, end: 8, current: true }]);
+  assert.deepEqual(calls.at(-1), ["scroll_to_item", 1, "center"]);
+  assert.equal(v.follow, false);
+  // Enter: the older match, in a part not loaded: a jump window.
+  v.findBar.input._h.submit({}, cx); await cx.settle();
+  assert.equal(arg(asked.find((a) => arg(a, "--before") === "3000"), "--path"), P);
+  assert.ok(v.feed().win);
+  assert.deepEqual(v.feed().rows.map((r) => r.id), ["o1"]);
+  assert.deepEqual(calls.at(-1), ["scroll_to_item", 0, "center"]);
+  const shown = textOf(v.render(cx));
+  assert.match(shown, /2 \/ 2/); assert.match(shown, /Showing an older part of the conversation/); assert.match(shown, /Back to newest/);
+  // The cards and the poll still see the live rows.
+  v.lastPoll = 0; await v.poll(cx);
+  assert.deepEqual(v.feed().rows.map((r) => r.id), ["o1"], "the window stays while the tail is read");
+  // Esc: the bar goes, the window closes, the chat is at the newest again.
+  v.findBar.close(cx);
+  assert.equal(v.findBar.on, false); assert.equal(v.feed().win, null); assert.equal(v.follow, true);
+  assert.deepEqual(v.feed().rows.map((r) => r.id), ["u1", "a1"]);
+  assert.equal(v.findBar.marks("a1"), null);
+  assert.doesNotMatch(textOf(v.render(cx)), /Find in chat|1 \/ 2/);
+});
+
+test("a helper without search: the bar says to update it and asks nothing", async () => {
+  const asked = []; helper(asked);
+  const exec = fake.exec;
+  fake.exec = (c, args) => args[0] === "version" ? jl("version", { type: "version", commands: ["version", "feed"] }) : exec(c, args);
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  fake.shared[KEY_FIND] = { c: "find", at: 2 };
+  keyTimer(cx).f(cx); await cx.settle();
+  v.findBar.input.set_value("x"); v.findBar.input._h.change({}, cx);
+  v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
+  assert.ok(!asked.some((a) => a[0] === "search"));
+  assert.match(textOf(v.render(cx)), /Update the Flockbook helper to search/);
+});
+
+test("another agent closes the bar; ⌘G with the bar closed opens it", async () => {
+  const asked = []; helper(asked);
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  fake.shared[KEY_FIND] = { c: "find-next", at: 3 };
+  keyTimer(cx).f(cx); await cx.settle();
+  assert.equal(v.findBar.on, true);
+  v.switchTo("t9");
+  assert.equal(v.findBar.on, false);
+});

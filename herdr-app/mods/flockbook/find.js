@@ -25,7 +25,7 @@ export function applySearch(s, answer, from) {
   const want = searchFrom(s);
   if (!want || !from || want.before !== from.before || want.path !== from.path) return 0;
   if (answer.error) { s.error = answer.error; s.more = false; return 0; }
-  const end = answer.lines.find((l) => l.type === "end") ?? {};
+  const end = answer.end ?? {};   // the answer's last line (sidecar.js parseAnswer)
   if (s.started && end.path !== s.path) { s.more = false; return 0; }
   const hits = answer.lines.filter((l) => l.type === "hit" && Array.isArray(l.at) && l.at.length);
   let n = 0;

@@ -8,7 +8,8 @@ import { currentAgent, machineOf, icon, SPIN_MS, FADE, shownScreen, watchEdge, n
 import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
 import * as sidecar from "./sidecar.js";
-import { emptyFeed, applyFeed, applyOlder, olderFrom } from "./feedstate.js";
+import { emptyFeed, applyFeed, applyOlder, olderFrom, newerFrom, applyNewer, closeWindow, liveRows } from "./feedstate.js";
+import { FindBar } from "./findbar.js";
 import { notify } from "herdr";
 import { GUTTER, columnWidth, rowHeight } from "./estimate.js";
 import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWidth, bubbleTextWidth, CHIP_H, CHIP_PAD_Y, CHIP_GAP, OPEN_INDENT,
@@ -33,6 +34,7 @@ const CHECK_MS = 400;
 // times a chat is opened: a log whose last 2 MB is only tool output can hold no rows for a long way back.
 const AUTO_OLDER = 5, FILL_PX = 400;
 const JUMP_WAIT_MS = 15000;   // Show in chat: a click this recent is for a chat made after it; the chat waits this long for its log
+const FIND_KEY_MS = 80;   // how often the find keys (⌘F, ⌘G) are looked for
 const JUMP_PAGES = 32;   // Show in chat reads back at most this many 2 MB pages (Resources reads 64 MB)
 
 // A chat chip: a tool chip, a note from another agent, a running call. The caller adds what it shows.
@@ -98,12 +100,14 @@ export class ChatView {
     this.refresh = (cx) => { this.lastPoll = 0; return this.poll(cx); };
     this.composer.onNewConversation = (_address, cx) => this.refresh(cx);
     this.cards.canFocus = () => this.composer?.empty !== false;
+    this.findBar = new FindBar(cx, this);
     this.switchTo(currentAgent()?.address ?? null);
     // A jump from before this copy started is done, unless it is recent: Show in chat from another screen makes the chat after the click.
     const j = shared(KEY_JUMP);
     this.jumped = j?.at && Date.now() - j.at < JUMP_WAIT_MS ? null : j?.at ?? null;
     cx.spawn((cx) => this.poll(cx));
     cx.timer.every(CHECK_MS, (cx) => this.tick(cx));
+    cx.timer.every(FIND_KEY_MS, (cx) => this.findBar.keys(cx));
     cx.spawn(async () => { if (await loadTiming()) cx.timer.every(1000, () => flush()); });
   }
 
@@ -113,6 +117,9 @@ export class ChatView {
   switchTo(address) {
     this.address = address; this.cards.shown = address;
     if (address && !this.feeds.has(address)) this.feeds.set(address, emptyFeed(address));
+    const f = address ? this.feeds.get(address) : null;
+    if (f) closeWindow(f);
+    this.findBar?.drop();
     this.follow = true; this.open = new Set(); this.autoOlder = 0; this.pendingJump = null;
     this.arriving = Date.now(); this.away = null;
     this.toNewest();
@@ -136,7 +143,9 @@ export class ChatView {
 
   // The owner's message the card names: bring it to the top of the list.
   jumpTo(id, cx) {
-    const i = this.feed()?.rows.findIndex((r) => r.id === id) ?? -1;
+    const f = this.feed();
+    if (f?.win && !f.rows.some((r) => r.id === id)) closeWindow(f);
+    const i = f?.rows.findIndex((r) => r.id === id) ?? -1;
     if (i < 0) return;
     this.follow = false; this.scroll.scroll_to_item(i, "top"); cx.notify();
   }
@@ -146,7 +155,7 @@ export class ChatView {
     if (a !== this.address) { this.switchTo(a); this.lastPoll = 0; cx.notify(); }
     // Coming back to the chat screen (from Overview, Needs you, a shell tab) also opens at the end.
     const screen = shownScreen();
-    if (screen === "chat" && this.screen !== "chat") { this.follow = true; this.arriving = Date.now(); this.toNewest(); cx.notify(); }
+    if (screen === "chat" && this.screen !== "chat") { const f = this.feed(); if (f) closeWindow(f); this.follow = true; this.arriving = Date.now(); this.toNewest(); cx.notify(); }
     this.screen = screen;
     // "Show in chat" in the Resources window: once, for this agent, when its row is loaded (after the
     // way-in above, which opens at the newest).
@@ -158,8 +167,9 @@ export class ChatView {
     if (this.helper.changed()) cx.notify();
     cx.spawn((cx) => this.composer.pollStatus(cx));
     const agent = currentAgent();
-    cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed()?.rows)));
+    cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed() ? liveRows(this.feed()) : null)));
     if (this.wantOlder) { this.wantOlder = false; cx.spawn((cx) => this.loadOlder(cx)); }
+    if (this.wantNewer) { this.wantNewer = false; cx.spawn((cx) => this.loadNewer(cx)); }
     if (Date.now() - this.lastPoll >= POLL_MS) return this.poll(cx);
   }
 
@@ -176,6 +186,7 @@ export class ChatView {
       return;
     }
     if (this.olderBusy) return;
+    if (f.win) closeWindow(f);
     if (p.path === null) p.path = f.path;
     else if (p.path !== f.path) { this.pendingJump = null; return; }
     if (f.rows.some((r) => r.id === p.row)) { this.pendingJump = null; this.jumpTo(p.row, cx); return; }
@@ -216,6 +227,23 @@ export class ChatView {
     } finally { this.olderBusy = false; cx.notify(); }
   }
 
+  // The end of a jump window is on screen: read the rows after it and put them under (the same rows stay where
+  // they are). The last part joins the tail: one list again. A read that moves nothing is not asked again.
+  async loadNewer(cx) {
+    const f = this.feed();
+    const from = f ? newerFrom(f) : null;
+    if (!from || this.newerBusy || f.win.stuck) return;
+    this.newerBusy = true;
+    try {
+      const answer = await sidecar.newer(f.address, from.after, from.until, f.path);
+      const added = applyNewer(f, answer, from.after);
+      if (!added && f.win && f.win.end === from.after) f.win.stuck = true;
+    } finally { this.newerBusy = false; cx.notify(); }
+  }
+
+  // The row at the top of the list now (its id), or null.
+  firstRow() { return this.feed()?.rows[this.rangeStart ?? 0]?.id ?? null; }
+
   // One `feed` for the shown agent. Notifies only when rows or the error changed.
   async poll(cx) {
     const f = this.feed();
@@ -233,6 +261,14 @@ export class ChatView {
         cx.notify();
       }
     } finally { this.busy = false; }
+  }
+
+  // ↓ or Back to newest: the end of the chat (a jump window closed).
+  backToNewest(cx) {
+    const f = this.feed();
+    if (this.follow && !f?.win) return;
+    if (f) closeWindow(f);
+    this.follow = true; this.toNewest(); cx.notify();
   }
 
   toNewest() {
@@ -255,7 +291,7 @@ export class ChatView {
   // A row's content, without the list's fixed height. No handlers: list rows cannot have any.
   body(row, t) {
     // Links only on the agent's replies (the helper sends them for no other row).
-    const md = (text, w = this.colWidth()) => markdownView(row.id, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null);
+    const md = (text, w = this.colWidth()) => markdownView(row.id, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null, this.findBar.marks(row.id));
     switch (row.k) {
       case "user":
         if (row.from != null) return this.agentNote(row, t, md);
@@ -393,12 +429,13 @@ export class ChatView {
         const up = e?.delta?.y > 0;
         if (this.follow && up) { this.follow = false; cx.notify(); }
         // Older rows load only when you scroll up while the first row is on screen.
-        if (up && this.topSeen && f.start) this.wantOlder = true;
+        if (up && this.topSeen && olderFrom(f) !== null) this.wantOlder = true;
       })
       .child(v_virtual_list("chat", n, sizes, (i) => rows[i].id, (range) => {
         const t0 = now();
-        if (range.end >= n) this.follow = true;
-        this.topSeen = range.start === 0;
+        // The end of a jump window: read on down. The end of the tail: follow it again.
+        if (range.end >= n) { if (f.win) { if (!f.win.stuck && !this.newerBusy) this.wantNewer = true; } else this.follow = true; }
+        this.topSeen = range.start === 0; this.rangeStart = range.start;
         // All rows fit on screen: a list that does not scroll gets no wheel to load older rows, so load them here.
         const fits = range.end >= n || sizes.reduce((a, b) => a + b, 0) < (shared(KEY_WIN_H) ?? 800) + FILL_PX;
         if (this.topSeen && fits && !this.wantOlder && !this.olderBusy && this.autoOlder < AUTO_OLDER && olderFrom(f) !== null) {
@@ -418,11 +455,17 @@ export class ChatView {
           .bg(t.raised).border(1).border_color(t.border).shadow_sm().text_color(t.foreground)
           .opacity(this.follow ? 0 : 1).transition("opacity", FADE)
           .when(!this.follow, (el) => el.hover((s) => s.bg(t.hover)))
-          .on_click((_e, cx) => { if (this.follow) return; this.follow = true; this.toNewest(); cx.notify(); })
+          .on_click((_e, cx) => this.backToNewest(cx))
           .child(svg(icon("arrow-down")).size(15))));
     }
+    // A jump window (find bar): a bar on top says so, with the way back.
+    if (f.win) box.child(h_flex().absolute().top(6).left(0).right(0).justify_center()
+      .child(h_flex().id("window").h(28).px(12).gap(6).items_center().rounded(14).bg(t.raised).border(1).border_color(t.border).shadow_sm()
+        .text_size(12).text_color(t.muted)
+        .child("Showing an older part of the conversation ·")
+        .child(div().id("window-back").text_color(t.accent).hover((s) => s.underline()).on_click((_e, cx) => this.backToNewest(cx)).child("Back to newest"))));
     // While older rows load: a small note under the bar's tabs. Drawn only then: a hidden spinner still costs frames.
-    if (this.olderBusy) box.child(h_flex().absolute().top(6).left(0).right(0).justify_center()
+    if (this.olderBusy) box.child(h_flex().absolute().top(f.win ? 40 : 6).left(0).right(0).justify_center()
       .child(h_flex().id("older").h(26).px(12).gap(6).items_center().rounded(13).bg(t.raised).border(1).border_color(t.border)
         .text_size(12).text_color(t.muted)
         .child(svg(icon("spinner")).size(11).spin(SPIN_MS)).child("Loading earlier messages")));
@@ -453,12 +496,13 @@ export class ChatView {
       // No press stop on the content: an ancestor's stop_propagation on the left press makes TextView text
       // unselectable (Herdr 0.1.13 to 0.1.16 at least). No stop is needed: the block has no window_drag, only
       // the top bar above the screens moves the window.
+      .when(this.findBar.on, (el) => el.child(this.findBar.view(t, stop)))
       .child(v_flex().flex_1().min_h(0)
         .child(this.appear.wrap(main, "chat-body", this.address, cx).flex_1().min_h(0).flex().flex_col()))
       .when(Boolean(this.helper.removeCard(t, this.refresh)), (el) => el.child(h_flex().w_full().px(16).pt(8).justify_center()
         .on_mouse_down("left", stop).child(this.helper.removeCard(t, this.refresh))))
       .when(Boolean(f?.rows.length) && this.away?.address === this.address, (el) => el.child(h_flex().w_full().px(16).pt(8).justify_center()
-        .on_mouse_down("left", stop).child(sinceCard(t, sinceLeft(f.rows, this.away, glanceFor(this.address)), summaryFor(this.address),
+        .on_mouse_down("left", stop).child(sinceCard(t, sinceLeft(liveRows(f), this.away, glanceFor(this.address)), summaryFor(this.address),
           (id, cx) => this.jumpTo(id, cx), (cx) => { this.away = null; cx.notify(); }))))
       .when(Boolean(f) && f.error?.code !== "not-agent" && !isRemoteProblem(f.error), (el) => {
         const card = this.cards.view(this.address, t, "chat-card");
