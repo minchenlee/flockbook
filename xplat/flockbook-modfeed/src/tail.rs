@@ -202,10 +202,12 @@ pub fn without_pictures(mut items: Vec<ConversationItem>) -> Vec<ConversationIte
     for it in &mut items {
         for r in &mut it.images {
             r.offset = None;
+            r.file = None;
         }
         if let herdr_core::ItemKind::ToolChips(chips) = &mut it.kind {
             for r in chips.iter_mut().flat_map(|c| &mut c.calls).flat_map(|x| &mut x.images) {
                 r.offset = None;
+                r.file = None;
             }
         }
     }

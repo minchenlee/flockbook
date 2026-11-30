@@ -12,6 +12,8 @@
 //!   flockbook-modfeed glance [--cache <file>]   (every agent on this machine: one `glance` line each; read only)
 //!   flockbook-modfeed summary --terminal <addr> [--cache <file>]   (two lines by the agent's small model; only with summaries on)
 //!   flockbook-modfeed paste-image --dir <folder>   (copied files, else the clipboard's image as a PNG there; path null when none)
+//!   flockbook-modfeed picture --log <file> --pic <json> --dir <folder> (--box <w>x<h> | --full)   (one row picture as a
+//!                            file: a PNG thumbnail that fits the box, or the picture as it is; one `picture` line)
 //!   flockbook-modfeed resources --terminal <addr> [--since <cursor>]   (what the agent pointed to: one `res` line each; read only)
 //!   flockbook-modfeed open-check --path <file>   (the real file a doc opens, links followed; one `openable` line; read only)
 //!   flockbook-modfeed send   --terminal <addr> --text <s> [--file <path>]... [--expect-kind <k>] [--expect-path <log>]
@@ -74,7 +76,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "picture"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -86,6 +88,25 @@ pub fn run(argv: &[String]) -> String {
                     None => r.out.emit_value(json!({"type": "openable", "ok": false, "why": "The file name is not plain text."})),
                 },
                 Err(why) => r.out.emit_value(json!({"type": "openable", "ok": false, "why": why})),
+            }
+            r.finish(true)
+        }
+        "picture" => {
+            let (Some(log), Some(pic), Some(dir)) = (opt("--log"), opt("--pic"), opt("--dir")) else {
+                return r.fail("usage", "picture needs --log <file>, --pic <json> and --dir <folder>");
+            };
+            let Some(re) = serde_json::from_str::<serde_json::Value>(&pic).ok().as_ref().and_then(crate::picture::pic_ref) else {
+                return r.fail("usage", "picture: --pic is not a row picture");
+            };
+            let full = has("--full");
+            let (bw, bh) = match opt("--box").as_deref().and_then(|b| b.split_once('x')).and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))) {
+                Some(b) => b,
+                None if full => (0, 0),
+                None => return r.fail("usage", "picture needs --box <w>x<h> or --full"),
+            };
+            match crate::picture::make(&re, Path::new(&log), bw, bh, full, Path::new(&dir)) {
+                Ok(m) => r.out.emit_value(json!({"type": "picture", "ok": true, "path": m.path.to_string_lossy(), "width": m.width, "height": m.height})),
+                Err(why) => r.out.emit_value(json!({"type": "picture", "ok": false, "why": why})),
             }
             r.finish(true)
         }

@@ -54,13 +54,17 @@ pub struct FeedPic {
     pub format: &'static str,
     pub width: i64,
     pub height: i64,
-    pub offset: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u64>,
     pub index: usize,
     pub digest: String,
+    /// A picture kept as a file (agy): its path; then there is no `offset`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// The item's pictures, as `Hub.pictures(of:)` counts them: the owner's for a user item, every call's result pictures
-/// in call order for a tool group. None when there are none, or when a ref has no line offset.
+/// in call order for a tool group. None when there are none, or when a ref has neither a line offset nor a file.
 pub fn pics(it: &ConversationItem) -> Option<Vec<FeedPic>> {
     let refs: Vec<&ImageRef> = match &it.kind {
         ItemKind::UserText(_) => it.images.iter().collect(),
@@ -76,10 +80,12 @@ pub fn pics(it: &ConversationItem) -> Option<Vec<FeedPic>> {
                 format: herdr_core::log_image::format_raw(r.format),
                 width: r.width,
                 height: r.height,
-                offset: r.offset?,
+                offset: r.offset,
                 index: r.index,
                 digest: format!("{:016x}", r.digest),
+                file: r.file.clone(),
             })
+            .filter(|p| p.offset.is_some() || p.file.is_some())
         })
         .collect()
 }

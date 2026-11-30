@@ -57,12 +57,13 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `summary-usage` | `--cache <file> [--since <ms>]…` (Rust sidecar only) | one `summary-usage` per `--since` |
 | `resources` | `--terminal <addr>` `[--since <cursor>]` `[--cache <file>]` (Rust sidecar only) | one `res` per resource; `end` has `cursor` and `full` |
 | `open-check` | `--path <file>` (Rust sidecar only; this machine) | `openable` |
+| `picture` | `--log <file> --pic <json> --dir <folder>` and `--box <w>x<h>` or `--full` (Rust sidecar only; this machine) | `picture` |
 | `helper install` | `--machine <m> --sha256 <hex> [--cache <file>]` | `installed` |
 | `helper remove` | `--machine <m> [--cache <file>]` | `removed` |
 | `update-check` | `--home <herdr-app home>` `[--dismiss <x.y.z>]` (Rust sidecar only) | `update` |
 | `phone status` / `on` / `off` | `--home <herdr-app home>` (Rust sidecar only) | `phone` |
 
-`card`, `commands`, `glance`, `resources` and `open-check` only read. `approve` and `answer` send keys to the agent; the mod runs them only when the
+`card`, `commands`, `glance`, `resources` and `open-check` only read; `picture` reads the log and writes only in its `--dir`. `approve` and `answer` send keys to the agent; the mod runs them only when the
 owner presses a button, never on a timer. `send` types a message and presses Enter.
 
 `<addr>` is the herdr-core terminal address (`t7`). The pane id form (`hc:t7`) also works.
@@ -166,7 +167,7 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `universal-a
 ### `version`
 
 ```json
-{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check"],"release":"0.9.0","type":"version"}
+{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","picture"],"release":"0.9.0","type":"version"}
 ```
 
 `commands`: the commands this sidecar has. The mod hides actions whose command is missing.
@@ -282,7 +283,9 @@ With `--pictures` (what `serve` asks for, also with `--before`), the log is pars
 `user` and `tools` rows with pictures get `pics`: one entry per picture, the owner's for a user row, the calls'
 result pictures in call order for a tools row. `{"format":"png","width":3,"height":4,"offset":1290,"index":0,
 "digest":"<16 hex digits>"}`: the line's file offset, the picture's place in that line, and the first 8 bytes of
-the SHA-256 of its base64. The mod never passes it.
+the SHA-256 of its base64. A picture the agent keeps as a file (agy's step media) has `file` (its path) and no
+`offset`; its `digest` is of the path. The mod passes `--pictures` for terminals on this machine, to show the
+pictures (`picture`); a terminal on another machine shows the count only.
 
 One per conversation row, in order. `id` names the same message whatever range was read: the tail, a page
 with `--before`, or Resources (which reads from the file's start). Claude ids come from the log; Codex, Grok and
@@ -611,6 +614,28 @@ real file's extension (lowercase) a doc kind (`md`, `html`, `htm`, `pdf`, `png`,
   (a real path that is not UTF-8, on Linux: it is not sent, so the mod never opens another path than the one checked), for
   the person to read.
 - A helper without `open-check` (its `version` does not list it): the mod opens no file.
+
+### `picture` (`picture`)
+
+One row picture as a file the mod can draw or open. `--pic` is a `pics` entry as `feed --pictures` gave it, `--log`
+the log that `feed` read. The picture is read back now: from the log line at `offset` (its fingerprint, format and
+size must still match: a rewritten log shows nothing), or from `file`, which must sit in the log's own folder.
+`--box`: a PNG thumbnail scaled to fit the box in pixels (never larger than the picture; a GIF's first frame).
+`--full`: the picture as it is, for the default app; only one such copy is kept. Files go to `--dir` (the mod passes
+`<herdr-app home>/flockbook/pictures`; made mode 700, files 600), named `<digest>-<w>x<h>.png` or
+`full-<digest>.<ext>`, written whole (temp file, then rename). A file made before is used again without reading the
+log. Thumbnails not used for 7 days, and the oldest past 200 MB, are removed; the full copy after an hour. Pictures
+over 12000 px a side or 50 M pixels are not decoded. Nothing is sent anywhere.
+
+```json
+{"type":"picture","ok":true,"path":"/home/user/.config/herdr-app/flockbook/pictures/00ff00ff00ff00ff-384x240.png","width":384,"height":240}
+{"type":"picture","ok":false,"why":"The picture is no longer in the log."}
+```
+
+- `width`, `height`: the file's size in pixels.
+- `why`: `The picture is no longer in the log.`, `The picture is too large to show.`, `The picture could not be read.`,
+  `The picture folder cannot be written.` or `The picture cannot be saved.`, for the person to read.
+- A helper without `picture` (its `version` does not list it): the mod shows the count only.
 
 ### `commands` (`commands`)
 

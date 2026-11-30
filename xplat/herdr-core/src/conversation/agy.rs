@@ -12,13 +12,14 @@ use std::collections::{HashMap, HashSet};
 
 use crate::util::json::{self, Obj};
 use super::{cut, label, parse_time, pretty_json, questions, text, ConversationParser};
-use crate::model::{ConversationItem, ItemKind, QuestionState, ToolCall};
+use crate::log_image;
+use crate::model::{ConversationItem, ImageRef, ItemKind, QuestionState, ToolCall};
 
 #[derive(Clone, Debug, Default)]
 pub struct AgyState {
     slot: HashMap<i64, String>,          // result step -> call id, until the result arrives
     slot_of: HashMap<String, i64>,       // call id -> result step, while the call is open
-    early: HashMap<i64, (String, bool)>, // results whose call line has not come yet
+    early: HashMap<i64, AgyResult>,      // results whose call line has not come yet
     injected: HashSet<i64>,              // steps that are neither prompt, reply nor result
     call_step: HashMap<String, i64>,     // call id -> its PLANNER step, while the call is open
 }
@@ -81,6 +82,20 @@ pub fn agy_result(raw: &str) -> String {
     text::trim(&lines.join("\n")).to_string()
 }
 
+/// A result step: its text, whether it failed, and its media (pictures agy keeps as files beside the log).
+type AgyResult = (String, bool, Vec<ImageRef>);
+
+/// A step's `media` (`[{mime_type, uri: "file://…"}]`) as picture refs; files that cannot be read are left out.
+pub fn agy_media(o: &Obj) -> Vec<ImageRef> {
+    json::objs(o.get("media"))
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| json::str_(m.get("mime_type")).is_some_and(|t| t.starts_with("image/")))
+        .filter_map(|(i, m)| log_image::file_ref(json::str_(m.get("uri"))?, i))
+        .collect()
+}
+
 impl ConversationParser {
     pub(super) fn feed_agy(&mut self, o: &Obj) {
         let step = json::int_value(o.get("step_index")).unwrap_or(0);
@@ -141,7 +156,7 @@ impl ConversationParser {
                 }
             }
             Some("GENERIC") => {
-                let r = (agy_result(content), json::str_(o.get("status")) == Some("ERROR"));
+                let r = (agy_result(content), json::str_(o.get("status")) == Some("ERROR"), agy_media(o));
                 let Some(id) = self.agy.slot.remove(&step) else {
                     self.agy.early.insert(step, r);
                     return;
@@ -198,7 +213,7 @@ impl ConversationParser {
     }
 
     /// The result of call `id` (also when it was closed as not run before).
-    fn fill_agy(&mut self, id: &str, r: (String, bool)) {
+    fn fill_agy(&mut self, id: &str, r: AgyResult) {
         self.agy.slot_of.remove(id);
         self.agy.call_step.remove(id);
         self.open_order.retain(|x| x != id);
@@ -214,6 +229,7 @@ impl ConversationParser {
         if let Some(c) = self.call_by_id.get_mut(id) {
             c.output = Some(cut(&r.0));
             c.is_error = r.1;
+            c.images = r.2;
         }
     }
 
