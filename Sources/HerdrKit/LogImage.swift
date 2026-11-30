@@ -205,28 +205,39 @@ public enum LogImage {
         return a
     }
 
-    /// A picture file the log points at (`file://` URL): its size from the file's start. Nil when it cannot be read.
-    /// The digest is the fingerprint of the path, length and time, so a new picture written over the same path gets a
-    /// new one (and a new thumbnail).
-    public static func fileRef(uri: String, index: Int) -> Ref? {
-        guard let path = fileURLPath(uri), let a = plainFile(path), let fh = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? fh.close() }
-        guard let head = try? fh.read(upToCount: fileHead), let h = header(head) else { return nil }
+    /// `path` with links resolved, when that is inside `folder` (links resolved too).
+    private static func inside(_ path: String, _ folder: String) -> String? {
+        let dir = URL(fileURLWithPath: folder).resolvingSymlinksInPath().standardizedFileURL.path
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        return real.hasPrefix(dir.hasSuffix("/") ? dir : dir + "/") ? real : nil
+    }
+
+    /// The fingerprint of a picture file's path, length and time: a new picture written over the same path gets a new
+    /// one (and a new thumbnail).
+    private static func fileDigest(_ path: String, _ a: [FileAttributeKey: Any]) -> UInt64 {
         let len = (a[.size] as? NSNumber)?.uint64Value ?? 0
         var st = stat()
         let at: UInt64 = lstat(path, &st) == 0
             ? UInt64(max(0, st.st_mtimespec.tv_sec)) &* 1_000_000_000 &+ UInt64(max(0, st.st_mtimespec.tv_nsec)) : 0
+        return fingerprint(base64: "\(path)\u{0}\(len)\u{0}\(at)")
+    }
+
+    /// A picture file the log points at (`file://` URL): its size from the file's start. Nil when it cannot be read or
+    /// is not in `root` (the log's folder; nil: none is opened). A log from another machine names paths there: they are
+    /// not opened here.
+    public static func fileRef(uri: String, index: Int, in root: String?) -> Ref? {
+        guard let root, let path = fileURLPath(uri), let real = inside(path, root), let a = plainFile(real),
+              let fh = FileHandle(forReadingAtPath: real) else { return nil }
+        defer { try? fh.close() }
+        guard let head = try? fh.read(upToCount: fileHead), let h = header(head) else { return nil }
         return Ref(format: h.format, width: h.width, height: h.height, offset: nil, index: index,
-                   digest: fingerprint(base64: "\(path)\u{0}\(len)\u{0}\(at)"), file: path)
+                   digest: fileDigest(path, a), file: path)
     }
 
     /// The picture file `ref` points at, when it is in `folder` (the log's own folder: agy keeps `media/` beside its
-    /// log), is a plain file of at most `maxFile`, and still has the ref's format and size.
+    /// log), is a plain file of at most `maxFile`, and is still the file the ref was made from (digest, format, size).
     public static func readFile(_ ref: Ref, in folder: URL) -> Data? {
-        guard let f = ref.file else { return nil }
-        let dir = folder.resolvingSymlinksInPath().standardizedFileURL.path
-        let real = URL(fileURLWithPath: f).resolvingSymlinksInPath().standardizedFileURL.path
-        guard real.hasPrefix(dir.hasSuffix("/") ? dir : dir + "/"), let a = plainFile(real),
+        guard let f = ref.file, let real = inside(f, folder.path), let a = plainFile(real), fileDigest(f, a) == ref.digest,
               ((a[.size] as? NSNumber)?.intValue ?? .max) <= maxFile,
               let fh = FileHandle(forReadingAtPath: real) else { return nil }
         defer { try? fh.close() }

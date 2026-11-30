@@ -68,7 +68,7 @@ extension ConversationParser {
                 openAgySlot(id, at: at, from: step)
             }
         case "GENERIC":
-            let r = AgyResult(text: Self.agyResult(content), error: o["status"] as? String == "ERROR", media: Self.agyMedia(o))
+            let r = AgyResult(text: Self.agyResult(content), error: o["status"] as? String == "ERROR", media: Self.agyMedia(o, root: fileRoot))
             guard let id = agy.slot.removeValue(forKey: step) else { agy.early[step] = r; return }
             fillAgy(id, r)
         case "CHECKPOINT":
@@ -119,11 +119,12 @@ extension ConversationParser {
         callById[id]?.images = r.media
     }
 
-    /// A step's `media` (`[{mime_type, uri: "file://…"}]`) as picture refs; files that cannot be read are left out.
-    static func agyMedia(_ o: [String: Any]) -> [LogImage.Ref] {
+    /// A step's `media` (`[{mime_type, uri: "file://…"}]`) as picture refs; files that cannot be read, or are not in
+    /// `root` (the log's folder), are left out.
+    static func agyMedia(_ o: [String: Any], root: String?) -> [LogImage.Ref] {
         (o["media"] as? [[String: Any]] ?? []).enumerated().compactMap { i, m in
             guard (m["mime_type"] as? String)?.hasPrefix("image/") == true, let uri = m["uri"] as? String else { return nil }
-            return LogImage.fileRef(uri: uri, index: i)
+            return LogImage.fileRef(uri: uri, index: i, in: root)
         }
     }
 

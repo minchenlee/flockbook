@@ -70,14 +70,27 @@ func checksLogImageFiles() throws {
             ["mime_type": "text/plain", "uri": uri]]]),
     ]
     var p = ConversationParser()
+    p.fileRoot = agyDir.path
     for l in ag { p.feed(line: l) }
     let imgs = chipCalls(p.items()).first?.images ?? []
     check(imgs.count == 1 && imgs[0].width == 64 && imgs[0].height == 32 && imgs[0].offset == nil
           && imgs[0].file?.hasSuffix("media/step_2_media_0.png") == true, "agy images: step media as file pictures on the call \(imgs)")
     // A result before its call keeps its media.
     var pe = ConversationParser()
+    pe.fileRoot = agyDir.path
     for l in [ag[0], ag[2], ag[1]] { pe.feed(line: l) }
     check(chipCalls(pe.items()).first?.images.count == 1, "agy images: an early result keeps its media")
+    // A file outside the log's folder is not opened (a log from another machine names its own paths), nor is any file
+    // when the folder is not known.
+    var po = ConversationParser()
+    po.fileRoot = dir.appendingPathComponent("elsewhere").path
+    for l in ag { po.feed(line: l) }
+    var pn = ConversationParser()
+    for l in ag { pn.feed(line: l) }
+    check(chipCalls(po.items()).first?.images.isEmpty == true && chipCalls(pn.items()).first?.images.isEmpty == true,
+          "agy images: no file outside the log's folder, none without a folder")
+    check(LogImage.fileRef(uri: "file://" + media.path.replacingOccurrences(of: " ", with: "%20") + "/../../out.png", index: 0, in: agyDir.path) == nil,
+          "agy images: no way out of the folder with ..")
 
     let agyLog = agyDir.appendingPathComponent("transcript_full.jsonl")
     try Data((ag.joined(separator: "\n") + "\n").utf8).write(to: agyLog)
@@ -94,16 +107,19 @@ func checksLogImageFiles() throws {
         var lr = r; lr.file = link.path
         check(LogImage.read(lr, from: agyLog) == nil, "agy images: a link out of the folder is not read")
         // A picture with another size at the same path reads nothing; a rewrite gives a new digest.
-        let d0 = LogImage.fileRef(uri: uri, index: 0)?.digest
+        let d0 = LogImage.fileRef(uri: uri, index: 0, in: agyDir.path)?.digest
         Thread.sleep(forTimeInterval: 0.01)
         try fpng(65, 32).write(to: shotFile)
         check(LogImage.read(r, from: agyLog) == nil, "agy images: a changed picture reads nothing")
-        let d1 = LogImage.fileRef(uri: uri, index: 0)?.digest
+        // The same size written over it: still not the picture the ref was made from.
+        try fpng(64, 32).write(to: shotFile)
+        check(LogImage.read(r, from: agyLog) == nil, "agy images: another picture of the same size reads nothing")
+        let d1 = LogImage.fileRef(uri: uri, index: 0, in: agyDir.path)?.digest
         check(d0 != nil && d1 != nil && d0 != d1, "agy images: a rewrite gives a new digest")
         // Not a plain file: a FIFO is never opened.
         let fifo = media.appendingPathComponent("pipe.png")
         check(mkfifo(fifo.path, 0o600) == 0, "agy images: fifo made")
-        check(LogImage.fileRef(uri: "file://" + fifo.path.replacingOccurrences(of: " ", with: "%20"), index: 0) == nil, "agy images: a FIFO is no picture")
+        check(LogImage.fileRef(uri: "file://" + fifo.path.replacingOccurrences(of: " ", with: "%20"), index: 0, in: agyDir.path) == nil, "agy images: a FIFO is no picture")
         var fr = r; fr.file = fifo.path
         check(LogImage.read(fr, from: agyLog) == nil, "agy images: a FIFO is not read")
     } else { check(false, "agy images: a ref to read") }

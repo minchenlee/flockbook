@@ -36,7 +36,7 @@ public enum ChatPage {
             guard let (s, l) = back(fh, end: start, bytes: bytes) else { return nil }
             if s >= start { break }
             lines = l + lines; start = s
-            items = parse(lines)
+            items = parse(lines, root: url.deletingLastPathComponent().path)
         } while items.isEmpty && start > 0 && end - start < searchMax
         return Older(items: items, start: start)
     }
@@ -53,7 +53,7 @@ public enum ChatPage {
             guard let (next, l) = ahead(fh, from: end, stop: stop, bytes: bytes) else { return nil }
             if next <= end { break }
             lines += l; end = next
-            items = parse(lines)
+            items = parse(lines, root: url.deletingLastPathComponent().path)
         } while items.isEmpty && end < stop && end - from < searchMax
         return Newer(items: items, end: end, more: end < stop)
     }
@@ -107,8 +107,9 @@ public enum ChatPage {
         return out
     }
 
-    static func parse(_ lines: [(String, UInt64)]) -> [ConversationItem] {
+    static func parse(_ lines: [(String, UInt64)], root: String? = nil) -> [ConversationItem] {
         var p = ConversationParser()
+        p.fileRoot = root
         for (l, o) in lines { p.feed(line: l, offset: o) }
         return p.items()
     }

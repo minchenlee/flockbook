@@ -388,7 +388,7 @@ public final class SessionLog: Sendable {
                             mirrorFilled = await m.isFilled
                         }
                     } else if url == nil { url = SessionLog.locate(agent: agent, sessionId: id, dir: dir) }
-                    if let url { state.lock.withLock { state.url = url } }
+                    if let url { state.lock.withLock { state.url = url }; parser.fileRoot = url.deletingLastPathComponent().path }
                     if let url, remote == nil, !watch.armed { watch.arm(path: url.path) }
                     if url == nil {
                         report(.missing)
@@ -453,6 +453,7 @@ public final class SessionLog: Sendable {
                             return (state.start, state.consumed)
                         }) {
                             parser = ConversationParser()
+                            parser.fileRoot = url.deletingLastPathComponent().path
                             try? fh.seek(toOffset: from)
                             let data = (try? fh.read(upToCount: Int(to - from))) ?? Data()
                             var pos = from
