@@ -1,4 +1,5 @@
 import AppKit
+import HerdrKit
 import SwiftUI
 
 /// One conversation message as one selectable text view: a drag selects across paragraphs, lists, code and tables;
@@ -14,6 +15,8 @@ struct MessageText: NSViewRepresentable {
     var fit = false
     /// Folded: this tall at most, the bottom 48 pt fading out.
     var maxHeight: CGFloat? = nil
+    /// Find marks (offsets in the message's source text), painted over the drawn text.
+    var marks: [FindMark] = []
 
     /// Calls so far (the bench counts how many rows a change touches).
     static var makes = 0, updates = 0, fits = 0
@@ -22,6 +25,7 @@ struct MessageText: NSViewRepresentable {
         let tv = MessageTextView.make()
         tv.load(content)
         tv.fold = maxHeight
+        tv.marks = marks
         return tv
     }
 
@@ -30,7 +34,10 @@ struct MessageText: NSViewRepresentable {
         SettingsFocus.cover(tv, context.environment.underSettings)
         if tv.contentID != content.id { tv.load(content) }
         if tv.fold != maxHeight { tv.fold = maxHeight }
+        if tv.marks != marks { tv.marks = marks }
     }
+
+    static func dismantleNSView(_ tv: MessageTextView, coordinator: ()) { tv.marks = [] }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: MessageTextView, context: Context) -> CGSize? {
         Self.fits += 1
@@ -249,6 +256,39 @@ final class MessageTextView: NSTextView {
         textStorage?.setAttributedString(content.text)
         contentID = content.id
         self.content = content
+        markMap = nil
+        paintMarks()
+    }
+
+    /// Find marks, as offsets in the source text; painted as temporary attributes (the shared text is not changed).
+    var marks: [FindMark] = [] { didSet { if marks != oldValue { paintMarks() } } }
+    /// Each drawn character's offset in the source (`FindSpans.sourceMap`), made when marks first come.
+    private var markMap: [Int]?
+    /// The drawn range of the current mark, when this text has it.
+    private(set) var currentMark: NSRange?
+    /// The text view showing the current find mark (one at a time).
+    @MainActor static weak var withCurrentMark: MessageTextView?
+
+    private func paintMarks() {
+        guard let lm = layoutManager, let storage = textStorage else { return }
+        let all = NSRange(location: 0, length: storage.length)
+        lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: all)
+        currentMark = nil
+        defer { if currentMark != nil { Self.withCurrentMark = self } else if Self.withCurrentMark === self { Self.withCurrentMark = nil } }
+        guard !marks.isEmpty, let source = content?.source, storage.length > 0 else { return }
+        if markMap == nil { markMap = FindSpans.sourceMap(drawn: storage.string, source: source) }
+        for r in FindSpans.ranges(src: markMap ?? [], marks: marks.map { ($0.start, $0.end, $0.current) }) {
+            let range = NSRange(location: r.start, length: r.end - r.start)
+            lm.addTemporaryAttribute(.backgroundColor, value: r.current ? FindColor.current : FindColor.mark, forCharacterRange: range)
+            if r.current { currentMark = range }
+        }
+    }
+
+    /// The current mark's rect in this view, laid out; nil without one.
+    func currentMarkRect() -> NSRect? {
+        guard let r = currentMark, let lm = layoutManager, let tc = textContainer else { return nil }
+        let g = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+        return lm.boundingRect(forGlyphRange: g, in: tc).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
 
     // Never scroll the conversation from here. On a resize NSTextView shows a rect of itself through the enclosing scroll

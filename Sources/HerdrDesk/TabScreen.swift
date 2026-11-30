@@ -121,7 +121,8 @@ struct PaneView: View {
                                  onBackToNewest: { model.find.closeWindow() },
                                  onLoadLater: win == nil || win?.stuck == true ? nil : {
                                      if let row = await model.findWindowNewer(pane) { jump = SinceJump(id: row, token: (jump?.token ?? 0) + 1) }
-                                 })
+                                 },
+                                 marksFor: { model.find.marks($0, pane: pane.id) })
                     .environment(\.logURL, model.store.logURL(for: agent.sessionId))
                     .paneMenu(pane, tab: tab)
                     .id(pane.id)   // a different pane is a different conversation: fresh scroll state, rests at the bottom

@@ -129,7 +129,7 @@ final class FindModel {
     /// Another agent shows: the bar goes, the chat stays where it is.
     func drop() {
         task?.cancel(); typing?.cancel()
-        open = false; state = nil; pane = nil; dirty = false; remote = false; win = nil
+        open = false; state = nil; pane = nil; dirty = false; remote = false; win = nil; closedOn = nil
     }
 
     func openWindow(pane: String, url: URL, _ w: ChatWindow) {
@@ -140,6 +140,13 @@ final class FindModel {
     /// Back to newest, a send, Show in chat: the pane shows its own rows again.
     /// The match on show then is not opened as a window again (a pane drawn anew runs its show task again).
     func closeWindow() { win = nil; closedOn = show }
+}
+
+/// The find marks' colours (the mod's mdblocks.js MARK, MARK_CURRENT): fixed, like a browser's find, the same in
+/// every theme.
+enum FindColor {
+    static let mark = NSColor(srgbRed: 0xfa / 255, green: 0xcc / 255, blue: 0x15 / 255, alpha: 0x66 / 255)
+    static let current = NSColor(srgbRed: 0xf9 / 255, green: 0x73 / 255, blue: 0x16 / 255, alpha: 0xb3 / 255)
 }
 
 /// One match in a row's text (UTF-16 offsets), and whether it is the one shown.

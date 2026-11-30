@@ -43,18 +43,19 @@ extension SnapshotRunner {
         let size = NSSize(width: 1020, height: 768)
         FindProbe.on = true; ResourcesProbe.on = true
         defer { FindProbe.on = false; ResourcesProbe.on = false }
-        func shot(_ name: String, dark: Bool, size: NSSize = size) async -> (bar: CGRect, panel: CGRect, window: CGRect, later: CGRect) {
+        func shot(_ name: String, dark: Bool, size: NSSize = size, waits: Int = 8, inspect: () -> Void = {}) async -> (bar: CGRect, panel: CGRect, window: CGRect, later: CGRect) {
             FindProbe.bar = .zero; ResourcesProbe.panel = .zero; FindProbe.window = .zero; FindProbe.later = .zero
             let (win, host) = ContentTests.offscreen(ZStack { WindowSurface(glass: .off); TabScreen() }
                 .environment(model).environment(\.flatGlass, true).environment(\.colorScheme, dark ? .dark : .light), size)
             win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            for _ in 0..<8 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded(); host.displayIfNeeded() }
+            for _ in 0..<waits { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded(); host.displayIfNeeded() }
             let away = !NSScreen.screens.contains { $0.frame.intersects(win.frame) }
             if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                 host.cacheDisplay(in: host.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
             }
             step("\(name): offscreen, picture written", away && FileManager.default.fileExists(atPath: "\(dir)/\(name).png"))
+            inspect()
             let got = (FindProbe.bar, ResourcesProbe.panel, FindProbe.window, FindProbe.later)
             // Gone for good: a hidden host left alive would still run its tasks (a jump window reopened) and its probes.
             win.orderOut(nil)
@@ -100,7 +101,7 @@ extension SnapshotRunner {
         // with "Back to newest", "Show later messages" at its end. Synthetic rows; the log reads are injected.
         func say(_ id: String, _ user: Bool, _ text: String) -> String {
             let msg: [String: Any] = user ? ["role": "user", "content": text] : ["role": "assistant", "content": [["type": "text", "text": text]]]
-            let o: [String: Any] = ["type": user ? "user" : "assistant", "uuid": id, "timestamp": "2026-01-02T10:00:0\(id.last!)Z", "message": msg]
+            let o: [String: Any] = ["type": user ? "user" : "assistant", "uuid": id, "timestamp": "2026-01-02T10:00:00Z", "message": msg]
             return String(data: (try? JSONSerialization.data(withJSONObject: o)) ?? Data(), encoding: .utf8) ?? ""
         }
         let old = SessionLog.parse(lines: (0..<6).map { say("old\($0)", $0 % 2 == 0, "an old message, part \($0)") })
@@ -137,6 +138,8 @@ extension SnapshotRunner {
         model.findStep(-1)
         _ = await shot("find-window-again", dark: false)
         step("the window opens again", f.win != nil)
+        let nw = await shot("find-window-narrow", dark: false, size: NSSize(width: 640, height: 600))
+        step("narrow: the window bar beside the find bar, whole (\(nw.window) | \(nw.bar))", nw.window.width > 150 && nw.window.maxX <= nw.bar.minX + 0.5 && nw.window.minX >= 0)
         f.closeWindow()
         let bn = await shot("find-window-back", dark: false)
         step("Back to newest: the pane's own rows again", f.win == nil && bn.window == .zero && f.open)
@@ -147,6 +150,33 @@ extension SnapshotRunner {
         step("Esc in a window: the bar and the window go", wasWin && key(#selector(NSResponder.cancelOperation(_:))) && !f.open && f.win == nil)
         let ew = await shot("find-window-closed", dark: false)
         step("after Esc: no window bar", ew.window == .zero)
+        model.openFind()
+        // A match deep in a tall, folded reply: the reply shown whole, the mark painted and scrolled into view.
+        let tall = "Start of a long reply.\n\n" + (0..<80).map { "Paragraph \($0) of a long reply." }.joined(separator: "\n\n") + "\n\nThe **needle** is here."
+        let deep = SessionLog.parse(lines: [say("q0", true, "a question"), say("tall", false, tall), say("q1", true, "next"), say("end", false, "short")])
+        f.older = { _, before in before == 700 ? ChatPage.Older(items: deep, start: 100) : ChatPage.Older(items: [], start: 0) }
+        f.search = { s, q, b in
+            guard var (hits, done) = base(s, q, b) else { return nil }
+            let at = ChatSearch.find(tall, q)
+            if !at.isEmpty { hits.append(.init(row: "tall-0", user: false, ts: nil, line: 600, upto: 700, at: at)); done.hits += at.count }
+            return (hits, done)
+        }
+        model.findTyped("needle")
+        await settle()
+        var painted = "", inView = false, markRect = CGRect.zero
+        _ = await shot("find-mark", dark: false, waits: 20) {
+            guard let v = MessageTextView.withCurrentMark, let r = v.currentMark, let rect = v.currentMarkRect(), let sv = v.enclosingScrollView else { return }
+            painted = (v.string as NSString).substring(with: r)
+            markRect = v.convert(rect, to: nil)
+            inView = sv.convert(sv.bounds, to: nil).contains(markRect)
+        }
+        step("the match in the tall reply is marked (\(f.show?.row ?? "nil"), \"\(painted)\")", f.show?.row == "tall-0" && painted == "needle")
+        step("the mark is in view (\(markRect))", inView)
+        tv.string = f.query
+        _ = key(#selector(NSResponder.cancelOperation(_:)))
+        var left = true
+        _ = await shot("find-mark-closed", dark: false) { left = MessageTextView.withCurrentMark != nil }
+        step("Esc: no mark left", !left && !f.open)
         model.openFind()
         // A text with no match.
         model.findTyped("zzqq")
