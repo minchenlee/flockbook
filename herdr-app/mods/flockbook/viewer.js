@@ -5,7 +5,7 @@
 // in the default app.
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, props, shared, setShared, openOverlay, closeOverlay, appHome } from "herdr";
+import { theme, props, shared, setShared, openOverlay, closeOverlay, appHome, settings } from "herdr";
 import { icon } from "./state.js";
 import { drawable, fitSize, imageSource } from "./pictures.js";
 import * as sidecar from "./sidecar.js";
@@ -16,6 +16,10 @@ export const VIEW_SIDE = 2048;
 // Room around the picture: for the arrows at the sides, the close button above and the counter below.
 export const SIDE = 64, TOP = 56, BOTTOM = 56;
 const BTN = 36;
+// Herdr's zoom: on_size_change gives window px, the layout is in px as written (gpui-kit.d.ts ScrollPosition).
+const appZoom = () => { const z = Number(settings?.()?.zoom); return z > 0 ? z : 1; };
+// A size from on_size_change in layout px.
+export const layoutSize = (sz, zoom = 1) => ({ w: Math.round((sz?.width ?? 0) / zoom), h: Math.round((sz?.height ?? 0) / zoom) });
 
 // The next place from `i` of `n` going `d` (-1, +1): it stops at the ends.
 export const step = (i, n, d) => Math.max(0, Math.min(n - 1, i + d));
@@ -57,18 +61,28 @@ export class ViewerState {
     const f = this.files.get(this.i);
     return f?.state === "ok" ? { src: f.src } : f?.state === "fail" ? { failed: true, why: f.why } : {};
   }
-  // Asks for the shown picture, then the ones beside it (so ← and → show at once). `done()` after each.
+  // The next place to ask for: the shown one, then the ones beside it; null when they are all asked.
+  wanted() {
+    for (const j of [this.i, this.i + 1, this.i - 1]) if (j >= 0 && j < this.n && !this.files.has(j)) return j;
+    return null;
+  }
+  // Asks for the shown picture, then the ones beside it (so ← and → show at once), one at a time: a quick run of
+  // → does not start a helper call for each picture passed. `done()` after each.
   async load(done) {
-    for (const j of [this.i, this.i + 1, this.i - 1]) {
-      if (j < 0 || j >= this.n || this.files.has(j)) continue;
-      const f = { state: "busy", src: null, why: null };
-      this.files.set(j, f);
-      let line = null;
-      try { line = await this.ask(this.pics[j]); } catch { line = null; }
-      const src = line?.ok === true ? imageSource(line.path, this.home?.()) : null;
-      Object.assign(f, src ? { state: "ok", src } : { state: "fail", why: line?.why ?? null });
-      done?.();
-    }
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      for (let j = this.wanted(); j != null; j = this.wanted()) await this.one(j, done);
+    } finally { this.busy = false; }
+  }
+  async one(j, done) {
+    const f = { state: "busy", src: null, why: null };
+    this.files.set(j, f);
+    let line = null;
+    try { line = await this.ask(this.pics[j]); } catch { line = null; }
+    const src = line?.ok === true ? imageSource(line.path, this.home?.()) : null;
+    Object.assign(f, src ? { state: "ok", src } : { state: "fail", why: line?.why ?? null });
+    done?.();
   }
 }
 
@@ -145,7 +159,7 @@ export class ViewerView {
     if (w > 0) kids.push(div().absolute().left(w - SIDE + Math.round((SIDE - BTN) / 2)).top(Math.round((TOP - BTN) / 2))
       .child(btn("viewer-close", "close", "Close (Esc)", false, () => this.closeSelf())));
     const root = div().id("viewer").size_full().relative()
-      .on_size_change((sz, cx) => { const n = { w: Math.round(sz?.width ?? 0), h: Math.round(sz?.height ?? 0) }; if (n.w !== this.size.w || n.h !== this.size.h) { this.size = n; cx?.notify?.(); } })
+      .on_size_change((sz, cx) => { const n = layoutSize(sz, appZoom()); if (n.w !== this.size.w || n.h !== this.size.h) { this.size = n; cx?.notify?.(); } })
       .on_mouse_down("left", (_e, cx) => { cx?.stop_propagation?.(); this.h?.focus?.(); })
       // A click beside the picture (on the scrim) closes.
       .on_click((_e, cx) => { cx?.stop_propagation?.(); this.closeSelf(); })

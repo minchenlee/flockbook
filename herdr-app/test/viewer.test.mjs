@@ -4,7 +4,7 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { forgetCommands } from "../mods/flockbook/sidecar.js";
-import { step, counterText, keyAction, viewFit, ViewerState, ViewerView, openViewer, KEY_VIEWER, SIDE, TOP, BOTTOM } from "../mods/flockbook/viewer.js";
+import { step, counterText, keyAction, viewFit, layoutSize, ViewerState, ViewerView, openViewer, KEY_VIEWER, SIDE, TOP, BOTTOM } from "../mods/flockbook/viewer.js";
 
 beforeEach(() => { reset(); forgetCommands(); });
 
@@ -66,6 +66,24 @@ test("ViewerState: open, next, prev, the ends; loads the shown one first, then i
   v.go(-1); v.go(-1);
   assert.equal(v.go(-1), false, "stops at the first");
   await v.load(); assert.equal(asked.length, 3, "each picture is asked once");
+});
+
+test("layoutSize: window px over the zoom", () => {
+  assert.deepEqual(layoutSize({ width: 1500, height: 1000 }, 1.25), { w: 1200, h: 800 });
+  assert.deepEqual(layoutSize({ width: 1200, height: 800 }), { w: 1200, h: 800 });
+});
+
+test("ViewerState: one helper call at a time, however fast it moves; it follows where it is", async () => {
+  const many = ["a", "b", "c", "d", "e", "f", "g", "h"].map((d) => pic(d));
+  const waits = [], asked = [];
+  const v = new ViewerState(many, 0, (p) => { asked.push(p.digest); return new Promise((r) => waits.push(() => r({ ok: true, path: `/h/app/v-${p.digest}.png` }))); }, () => "/h/app");
+  const run = v.load();
+  for (let k = 0; k < 7; k++) { v.go(1); v.load(); }
+  assert.equal(waits.length, 1, "one call in flight");
+  while (waits.length) { waits.shift()(); await new Promise((r) => setTimeout(r, 0)); }
+  await run;
+  assert.deepEqual(asked, ["a", "h", "g"], "after the first: the shown one, then its neighbour");
+  assert.deepEqual(v.shown(), { src: "v-h.png" });
 });
 
 test("ViewerState: a path outside the app home is not shown", async () => {
