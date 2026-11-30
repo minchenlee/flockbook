@@ -166,7 +166,7 @@ export class FindBar {
         .bg(t.raised).border(1).border_color(t.border).shadow_sm().text_size(13)
         .key_context(FIND_CONTEXT).on_action(FIND_CLOSE, (_e, cx) => this.close(cx))
         .child(svg(icon("search")).size(13).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full()))
+        .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().h_full().text_size(13).text_color(t.foreground)))
         .when(Boolean(l.searching), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(l.searching)))
         .when(Boolean(count), (el) => el.child(div().id("find-count").flex_none().text_size(12).text_color(t.muted).child(count)))
         .child(button("find-prev", "↑", (cx) => this.go(-1, cx)))

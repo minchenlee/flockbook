@@ -197,3 +197,40 @@ test("a match low in a reply taller than the chat: the row is split so the match
   assert.equal(v.split, null);
   assert.equal(v.items(v.feed().rows).length, 3);
 });
+
+test("a tall reply as the last row, two matches in it: each step cuts it again, under the match", async () => {
+  const asked = [];
+  const table = ["| # | name |", "|---|---|", ...Array.from({ length: 90 }, (_, i) => `| ${i} | job-${i} |`)].join("\n");
+  const at1 = table.indexOf("job-80"), at2 = table.indexOf("job-30");
+  helper(asked);
+  const base = fake.exec;
+  fake.exec = (cmd, args) => {
+    if (args[0] === "search") return jlEnd("search", { path: P, before: 0, size: 9000, hits: 2, more: false, capped: false },
+      { type: "hit", row: "a1", k: "assistant", at: [[at2, at2 + 6], [at1, at1 + 6]], line: 6000, upto: 6100 });
+    if (args[0] === "feed" && !arg(args, "--before") && !arg(args, "--after")) return jl("feed", { type: "log", agent: "claude", path: P, start: 5000, size: 9000, cursor: "c1" },
+      { type: "splice", at: 0, count: 2 }, row("u1", "user", "hello"), row("a1", "assistant", table));
+    return base(cmd, args);
+  };
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  fake.shared[KEY_FIND] = { c: "find", at: 1 };
+  keyTimer(cx).f(cx); await cx.settle();
+  v.findBar.input.set_value("job-"); v.findBar.input._h.change({}, cx);
+  v.findBar.input.set_value("job-"); v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
+  const row1 = v.feed().rows[1];
+  const view = (fake.shared[KEY_WIN_H] ?? 800) - 120;
+  const near = (at) => textY(row1, v.colWidth(), at, 1, 1) - v.split.cut;
+  // The newest match is the lower one; item 2 is the second part, past the old item count.
+  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
+  assert.ok(Math.abs(near(at1) - view / 2) < 40);
+  const cut1 = v.split.cut;
+  assert.equal(textOf(v.render(cx)).includes("1 / 2"), true);
+  // ↓ (older): the upper match; the same row is cut again, higher up.
+  v.findBar.input._h.submit({}, cx); await cx.settle();
+  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
+  assert.ok(v.split.cut < cut1);
+  assert.ok(Math.abs(near(at2) - view / 2) < 40);
+  const items = v.items(v.feed().rows);
+  assert.equal(items.length, 3); assert.equal(items[1].h + items[2].h, v.height(row1));
+  assert.equal(v.findBar.marks("a1").find((m) => m.current).start, at2);
+});

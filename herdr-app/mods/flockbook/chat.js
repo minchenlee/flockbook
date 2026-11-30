@@ -186,11 +186,12 @@ export class ChatView {
     this.split = null;
     if (!row) return;
     const h = this.height(row);
-    const view = this.scroll.viewport_size?.()?.height || (shared(KEY_WIN_H) ?? 800) - 120;
+    const seen = this.scroll.viewport_size?.()?.height;
+    const view = Number.isFinite(seen) && seen > 0 ? seen : (shared(KEY_WIN_H) ?? 800) - 120;
     if (h <= view || !Number.isInteger(at)) { this.scroll.scroll_to_item(this.itemAt(i), "center"); return; }
     const y = textY(row, this.colWidth(), at, textScale(), appZoom());
     const cut = Math.min(h - 1, Math.round(y - view / 2));
-    if (cut <= 0) { this.scroll.scroll_to_item(this.itemAt(i), "top"); return; }
+    if (!Number.isFinite(cut) || cut <= 0) { this.scroll.scroll_to_item(this.itemAt(i), "top"); return; }
     this.split = { id: row.id, cut };
     this.scroll.scroll_to_item(i + 1, "top");
   }
