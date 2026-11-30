@@ -542,3 +542,33 @@ test("pictures: a right-click on one puts Open picture first", async () => {
 test("pictures: none for a terminal on another machine (no helper call either)", async () => {
   assert.equal(await ChatView.prototype.picturesOn.call({}, { address: "box2/t1" }), false);
 });
+
+test("pictures: a click hits the right one after scrolling, in a tool group folded and open", async () => {
+  forgetCommands();
+  const opened = [];
+  const base = picHelper(opened);
+  fake.exec = (cmd, args) => args?.[0] === "feed"
+    ? jl(header, logLine("c1"), { type: "splice", at: 0, count: 3 }, user("u1", "one"), asst("a2", "two\n\nthree"), { ...tools("t3"), pics: [PIC, { ...PIC, digest: "d2", offset: 90 }] }, end)
+    : base(cmd, args);
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); await cx.settle(); v.width = 900; v.render(cx);
+  const S = 37; v.scroll.offset = () => ({ x: 0, y: S });
+  const [r1, r2, row] = v.feed().rows, w = v.colWidth();
+  const pad = Math.max(GUTTER, Math.floor((900 - w) / 2));
+  const top = v.height(r1) + v.height(r2) - S;
+  const pressAt = (b, tile) => { v.press = { x: pad + b.x + tile.x + 3, y: top + b.y + tile.y + 3, at: Date.now() }; };
+  let b = pictureBox(row, w, false);
+  pressAt(b, b.layout.tiles[1]);
+  lastList._h.on_item_click("t3", cx); await cx.settle();
+  assert.equal(opened.length, 1, "folded: the second picture opens");
+  assert.ok(log.exec.some(([, a]) => a[0] === "picture" && a.includes("--full") && JSON.parse(a[a.indexOf("--pic") + 1]).digest === "d2"));
+  assert.equal(v.open.has("t3"), false, "a picture click does not open the group");
+  v.press = { x: pad + 3, y: top + 3, at: Date.now() };   // the chip
+  lastList._h.on_item_click("t3", cx); await cx.settle();
+  assert.equal(v.open.has("t3"), true);
+  b = pictureBox(row, w, true);
+  assert.ok(b.y > pictureBox(row, w, false).y, "open, the strip is under the calls");
+  pressAt(b, b.layout.tiles[0]);
+  lastList._h.on_item_click("t3", cx); await cx.settle();
+  assert.equal(opened.length, 2);
+  assert.equal(v.open.has("t3"), true);
+});

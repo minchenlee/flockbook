@@ -33,7 +33,7 @@ export function stripLayout(pics, width, folded = false) {
     if (b.more) more = { n: b.more, ...t }; else tiles.push({ i, ...t });
     x += b.w + PIC_GAP; lineH = Math.max(lineH, b.h); w = Math.max(w, x - PIC_GAP);
   }
-  return { w, h: boxes.length ? y + lineH : 0, tiles, more };
+  return { w, h: boxes.length ? y + lineH : 0, tiles, more, maxH };
 }
 
 // What is at (x, y) in a strip: { i } a picture (its place in `drawable(pics)`), { more: true } the "+N" tile, or null.
@@ -73,7 +73,7 @@ export class PictureLoader {
     const key = pictureKey(log, pic, box);
     let s = this.state.get(key);
     if (!s) {
-      if (this.state.size >= MAX_KEPT) this.forget();
+      if (this.state.size >= MAX_KEPT) for (const [k, x] of this.state) if (x.state !== "busy") this.state.delete(k);
       s = { state: "wait", src: null, log, pic, box };
       this.state.set(key, s);
     }
@@ -102,6 +102,7 @@ export class PictureLoader {
         const src = line?.ok === true ? imageSource(line.path, this.home?.()) : null;
         s.state = src ? "ok" : "fail"; s.src = src; this.busy--;
         done?.();
+        this.tick(done);   // the next ones at once, not on the view's next tick
       })());
     }
     return Promise.all(started);

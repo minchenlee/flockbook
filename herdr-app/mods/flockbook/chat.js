@@ -13,7 +13,7 @@ import { notify } from "herdr";
 import { GUTTER, columnWidth, rowHeight, pictureBox } from "./estimate.js";
 import { PictureLoader, showsPictures, stripLayout, stripHit, drawable } from "./pictures.js";
 import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWidth, bubbleTextWidth, CHIP_H, CHIP_PAD_Y, CHIP_GAP, OPEN_INDENT,
-  CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H } from "./metrics.js";
+  CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H, PIC_W } from "./metrics.js";
 import { Composer } from "./composer.js";
 import { markdownView, codeBlockAt } from "./mdblocks.js";
 import { textScale } from "./config.js";
@@ -349,8 +349,10 @@ export class ChatView {
   // tile, and "Picture not available" when the helper could not make it.
   strip(row, t, layout) {
     const log = this.feed()?.path ?? null, all = drawable(row.pics), z = appZoom();
+    // One box for every tile of a size (2× for sharp pictures): a resize draws the same file, not a new one.
+    const box = { w: Math.round(PIC_W * z * 2), h: Math.round(layout.maxH * z * 2) };
     const tiles = layout.tiles.map((tile) => {
-      const s = log ? this.pictures.want(log, all[tile.i], { w: Math.round(tile.w * z * 2), h: Math.round(tile.h * z * 2) }) : { failed: true };
+      const s = log ? this.pictures.want(log, all[tile.i], box) : { failed: true };
       const el = div().absolute().left(tile.x).top(tile.y).w(tile.w).h(tile.h).rounded(6).overflow_hidden().bg(t.chrome);
       if (s.src) return el.child(image(s.src).w(tile.w).h(tile.h));
       el.border(1).border_color(t.border);

@@ -26,7 +26,7 @@ test("stripLayout: tiles left to right with a gap; the strip as high as its high
   const l = stripLayout([pic(400, 200, 1), pic(100, 300, 2)], 700);
   assert.deepEqual(l.tiles, [{ i: 0, x: 0, y: 0, w: 240, h: 120 }, { i: 1, x: 240 + PIC_GAP, y: 0, w: 40, h: 120 }]);
   assert.equal(l.w, 240 + PIC_GAP + 40); assert.equal(l.h, PIC_H); assert.equal(l.more, null);
-  assert.deepEqual(stripLayout([], 700), { w: 0, h: 0, tiles: [], more: null });
+  assert.deepEqual(stripLayout([], 700), { w: 0, h: 0, tiles: [], more: null, maxH: PIC_H });
 });
 
 test("stripLayout: a tiny picture stays its size; a wide one is cut to the width", () => {
