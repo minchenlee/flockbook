@@ -278,6 +278,22 @@ public actor SessionResolver {
                 let cwd = (n.cwd as NSString).standardizingPath
                 return agentOf(n).map { (n.paneId, piDir(kind: n.kind, cwd: cwd, line: $0.line), cwd, $0.start) }
             }
+            // Two Codex in one cwd that keep no rollout open (clients of a shared `codex app-server`, which holds them):
+            // the cwd + start match splits the rollouts between them by start, as for pi.
+            // A Codex that keeps its own rollout open resolves by it and is no rival; its rollout is taken for the others.
+            var codexOpen: [(pane: String, path: String)] = []
+            var codexStarts: [(pane: String, cwd: String, start: Date, pid: Int32)] = needs.filter { $0.kind == "codex" }.compactMap { n in
+                agentOf(n).map { (n.paneId, (n.cwd as NSString).standardizingPath, $0.start, $0.pid) }
+            }
+            let shared = Set(codexStarts.filter { a in codexStarts.contains { $0.pane != a.pane && $0.cwd == a.cwd } }.map(\.pane))
+            codexStarts = codexStarts.filter { s in
+                guard shared.contains(s.pane) else { return false }
+                var open = lsof(Self.subtree(s.pid, procs: procs))
+                open.removeAll { ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && Self.codexSubagentRollout($0) }
+                guard let own = Self.logPath(openFiles: open, kind: "codex", grokHome: nil, home: home) else { return true }
+                codexOpen.append((s.pane, own))
+                return false
+            }
             // Earliest agent first: it takes its file before a later one looks.
             let ordered = due.map { ($0, agentOf($0)) }
                 .sorted { ($0.1?.start ?? .distantFuture, $0.0.paneId) < ($1.1?.start ?? .distantFuture, $1.0.paneId) }
@@ -293,8 +309,12 @@ public actor SessionResolver {
                 }
                 var taken = claimed
                 for (p, e) in cache where p != n.paneId { if let path = e.path { taken.insert(path) } }
+                for o in codexOpen where o.pane != n.paneId { taken.insert(o.path) }
                 let mine = piStarts.first { $0.pane == n.paneId }
-                let rivals = piStarts.filter { $0.pane != n.paneId && $0.dir == mine?.dir && $0.cwd == mine?.cwd }.map(\.start)
+                let cwd = (n.cwd as NSString).standardizingPath
+                let rivals = n.kind == "codex"
+                    ? codexStarts.filter { $0.pane != n.paneId && $0.cwd == cwd }.map(\.start)
+                    : piStarts.filter { $0.pane != n.paneId && $0.dir == mine?.dir && $0.cwd == mine?.cwd }.map(\.start)
                 let found = agent.map { find(n, agent: $0, procs: procs, claimed: taken, claimedCwd: claimedCwd, rivals: rivals) }
                 let claudeHC = !n.pids.isEmpty && n.kind == "claude"
                 // Unresolved: watch the agent's own file, where a new session id would most likely appear.
@@ -362,7 +382,7 @@ public actor SessionResolver {
         }
         guard n.kind == "codex" else { return (nil, nil) }
         // Every candidate's session_meta cwd is `n.cwd`: a claim by a pane elsewhere is a wrong report, not a rival.
-        let c = Self.codexCandidates(dir: codexDir, cwd: n.cwd, after: agent.start)
+        let c = Self.codexBeforeRivals(Self.codexCandidates(dir: codexDir, cwd: n.cwd, after: agent.start), after: agent.start, rivals: rivals)
             .filter { !Self.isClaimed($0, claimed, cwd: n.cwd, claimedCwd: claimedCwd) }
         return (c.count == 1 ? c[0] : nil, nil)
     }
@@ -674,6 +694,15 @@ public actor SessionResolver {
             guardDays += 1
         }
         return out.sorted()
+    }
+
+    /// The rollouts among `paths` that are not a later rival's: `rivals` are the start times of the other Codex in this
+    /// cwd; a rollout that started at or after a later one's start is that one's. A rival started in the same second
+    /// (`lstart` has whole seconds) counts as later for both, so neither takes the other's.
+    public static func codexBeforeRivals(_ paths: [String], after: Date, rivals: [Date]) -> [String] {
+        let later = rivals.filter { $0 >= after }
+        if later.isEmpty { return paths }
+        return paths.filter { p in codexMeta(p).map { m in !later.contains { m.start >= $0 } } ?? false }
     }
 
     /// cwd and start time from a rollout's first line (`session_meta`). Reads at most 1 MB.

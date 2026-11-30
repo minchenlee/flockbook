@@ -441,7 +441,7 @@ export class ChatView {
     if (!f) main = this.center(t, "No agent to show. Start one with +.");
     else if (f.error && !f.rows.length) main = this.problem(t, f.error);
     else if (!f.loaded) main = this.center(t, "Loading…");
-    else if (!f.rows.length) main = this.center(t, f.path ? "No messages yet." : "No conversation yet. Send the first message.");
+    else if (!f.rows.length) main = this.center(t, f.path ? "No messages yet." : "Flockbook has not found this agent's log yet. A new agent writes one after its first message.");
     else main = this.list(t, f);
     const stop = (_e, cx) => cx.stop_propagation();
     return watchEdge(v_flex().id("root").relative().size_full().min_w(0).bg(t.background))

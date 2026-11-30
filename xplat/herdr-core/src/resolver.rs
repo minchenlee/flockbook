@@ -453,6 +453,34 @@ impl SessionResolver {
                     agent_of(n).map(|a| (n.pane_id.clone(), (self.pi_dir(&n.kind, &cwd, &a.line), cwd), a.start))
                 })
                 .collect();
+            // Two Codex in one cwd that keep no rollout open (clients of a shared `codex app-server`, which holds them):
+            // the cwd + start match splits the rollouts between them by start, as for pi.
+            // A Codex that keeps its own rollout open resolves by it and is no rival; its rollout is taken for the others.
+            let mut codex_open: Vec<(String, String)> = vec![];
+            let mut codex_starts: Vec<(String, String, Date, i32)> = needs
+                .iter()
+                .filter(|n| n.kind == "codex")
+                .filter_map(|n| agent_of(n).map(|a| (n.pane_id.clone(), standardize_path(&n.cwd), a.start, a.pid)))
+                .collect();
+            let shared: HashSet<String> = codex_starts
+                .iter()
+                .filter(|(p, c, _, _)| codex_starts.iter().any(|(q, d, _, _)| q != p && d == c))
+                .map(|(p, _, _, _)| p.clone())
+                .collect();
+            codex_starts.retain(|(p, _, _, pid)| {
+                if !shared.contains(p) {
+                    return false;
+                }
+                let mut open = (self.open_files)(&subtree(*pid, procs));
+                open.retain(|f| !(last_path_component(f).starts_with("rollout-") && codex_subagent_rollout(f)));
+                match log_path(&open, "codex", None, &self.home) {
+                    Some(own) => {
+                        codex_open.push((p.clone(), own));
+                        false
+                    }
+                    None => true,
+                }
+            });
             // Earliest agent first: it takes its file before a later one looks.
             let mut ordered: Vec<(&Need, Option<Proc>)> = due.iter().map(|n| (*n, agent_of(n))).collect();
             let far = DateTime::<Utc>::MAX_UTC;
@@ -487,12 +515,18 @@ impl SessionResolver {
                         }
                     }
                 }
+                for (p, own) in &codex_open {
+                    if p != &n.pane_id {
+                        taken.insert(own.clone());
+                    }
+                }
                 let mine = pi_starts.iter().find(|(pane, _, _)| pane == &n.pane_id).map(|(_, d, _)| d);
-                let rivals: Vec<Date> = pi_starts
-                    .iter()
-                    .filter(|(pane, d, _)| pane != &n.pane_id && Some(d) == mine)
-                    .map(|(_, _, s)| *s)
-                    .collect();
+                let rivals: Vec<Date> = if n.kind == "codex" {
+                    let cwd = standardize_path(&n.cwd);
+                    codex_starts.iter().filter(|(pane, c, _, _)| pane != &n.pane_id && c == &cwd).map(|(_, _, s, _)| *s).collect()
+                } else {
+                    pi_starts.iter().filter(|(pane, d, _)| pane != &n.pane_id && Some(d) == mine).map(|(_, _, s)| *s).collect()
+                };
                 let found = agent.as_ref().map(|a| self.find(n, a, procs, &taken, claimed_cwd, &rivals));
                 let claude_hc = !n.pids.is_empty() && n.kind == "claude";
                 // Unresolved: watch the agent's own file, where a new session id would most likely appear.
@@ -628,7 +662,7 @@ impl SessionResolver {
             return (None, None);
         }
         // Every candidate's session_meta cwd is `n.cwd`: a claim by a pane elsewhere is a wrong report, not a rival.
-        let c: Vec<String> = codex_candidates(&self.codex_dir, &n.cwd, agent.start, Utc::now())
+        let c: Vec<String> = codex_before_rivals(codex_candidates(&self.codex_dir, &n.cwd, agent.start, Utc::now()), agent.start, rivals)
             .into_iter()
             .filter(|p| !is_claimed_in_cwd(p, claimed, &n.cwd, claimed_cwd))
             .collect();
@@ -1313,6 +1347,20 @@ pub fn codex_candidates(dir: &str, cwd: &str, after: Date, now: Date) -> Vec<Str
     }
     out.sort();
     out
+}
+
+/// The rollouts among `paths` that are not a later rival's: `rivals` are the start times of the other Codex in this
+/// cwd; a rollout that started at or after a later one's start is that one's. A rival started in the same second
+/// (`lstart` has whole seconds) counts as later for both, so neither takes the other's.
+pub fn codex_before_rivals(paths: Vec<String>, after: Date, rivals: &[Date]) -> Vec<String> {
+    let later: Vec<Date> = rivals.iter().copied().filter(|r| *r >= after).collect();
+    if later.is_empty() {
+        return paths;
+    }
+    paths
+        .into_iter()
+        .filter(|p| codex_meta(p).is_some_and(|(_, t)| !later.iter().any(|r| t >= *r)))
+        .collect()
 }
 
 /// cwd and start time from a rollout's first line (`session_meta`). Reads at most 1 MB.
