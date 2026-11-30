@@ -52,7 +52,7 @@ func checksLogImageFiles() throws {
     check(LogImage.fileURLPath("file://localhost/a.png") == "/a.png", "file url: localhost")
     check(LogImage.fileURLPath("file://host/a.png") == nil && LogImage.fileURLPath("http:///a.png") == nil, "file url: other host or scheme")
     check(LogImage.fileURLPath("file:///a/../b.png") == nil, "file url: no ..")
-    check(LogImage.fileURLPath("file:///a%2") == nil && LogImage.fileURLPath("file:///a%zz") == nil, "file url: bad escapes")
+    check(LogImage.fileURLPath("file:///a%+F") == nil && LogImage.fileURLPath("file:///a%2") == nil && LogImage.fileURLPath("file:///a%zz") == nil, "file url: bad escapes")
     check(LogImage.fileURLPath("file:///a%FF.png") == nil, "file url: not UTF-8")
 
     // agy: a result step's media are files beside the log; a file that cannot be read is left out.
