@@ -136,9 +136,10 @@ export class FindBar {
     cx.spawn(async (cx) => {
       let ok = false;
       try {
+        const gen = f.gen;
         const answer = await sidecar.older(f.address, m.hit.upto, f.path);
         if (this.s !== s || chat.feed() !== f) return;
-        ok = openWindow(f, answer, m.hit.upto) && current(s) === m && seek();
+        ok = openWindow(f, answer, m.hit.upto, gen) && current(s) === m && seek();
       } finally { if (this.reading === s) this.reading = null; cx.notify(); }
       if (this.s !== s) return;
       if (current(s) !== m) this.show(cx);

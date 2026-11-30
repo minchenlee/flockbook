@@ -63,15 +63,26 @@ impl Run {
     }
 }
 
+/// Where a search text is (the value after `--q`, `search` only): never taken for an option, so "find --before"
+/// is a text. Other commands parse as before (a `send` text that says "--q" must not hide `--expect-kind`).
+fn text_slot(cmd: &str, args: &[String]) -> Option<usize> {
+    if cmd != "search" {
+        return None;
+    }
+    args.iter().position(|a| a == "--q").map(|i| i + 1)
+}
+
+/// The value after the first `name` that is not at `text`.
+fn opt_in(args: &[String], name: &str, text: Option<usize>) -> Option<String> {
+    let i = args.iter().enumerate().position(|(j, a)| a == name && Some(j) != text)?;
+    args.get(i + 1).cloned()
+}
+
 pub fn run(argv: &[String]) -> String {
     let cmd = argv.first().cloned().unwrap_or_default();
     let args: Vec<String> = argv.iter().skip(1).cloned().collect();
-    // A search text (the value after --q) is never taken for an option: "find --before" is a text.
-    let q_value = args.iter().position(|a| a == "--q").map(|i| i + 1);
-    let opt = |name: &str| -> Option<String> {
-        let i = args.iter().enumerate().position(|(j, a)| a == name && Some(j) != q_value)?;
-        args.get(i + 1).cloned()
-    };
+    let text = text_slot(&cmd, &args);
+    let opt = |name: &str| opt_in(&args, name, text);
     let has = |name: &str| args.iter().any(|a| a == name);
     // The mod puts --home last; the last one counts, so a text that says "--home" is not taken for it.
     let home = || args.iter().rposition(|a| a == "--home").and_then(|i| args.get(i + 1).cloned());
@@ -551,4 +562,22 @@ pub fn pull(terminal: &str, cache: Option<&Path>, keep: &mut dyn FnMut(&str) -> 
     let log = queue::log_at(found.path.as_deref().map(Path::new));
     let mut io = queue::Live { client: &client, pane_id: found.pane.id.clone() };
     Ok(queue::run(&agent, &log, &mut io, keep))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn only_a_search_text_is_skipped() {
+        let a = v(&["--q", "--before", "--before", "9"]);
+        assert_eq!(opt_in(&a, "--before", text_slot("search", &a)).as_deref(), Some("9"));
+        // A send text "--q": the option after it is still read.
+        let s = v(&["--text", "--q", "--expect-kind", "claude"]);
+        assert_eq!(opt_in(&s, "--expect-kind", text_slot("send", &s)).as_deref(), Some("claude"));
+    }
 }

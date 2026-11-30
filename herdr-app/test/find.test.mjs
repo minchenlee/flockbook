@@ -138,6 +138,13 @@ test("the same log rewritten shorter closes the window; a tail that only grows k
   assert.equal(f.win, null);
   assert.deepEqual(ids(f), ["n1"]);
   assert.equal(olderFrom(f), 100);
+  // A page asked for before the rewrite comes late: it is of the old log and opens nothing.
+  const gen = f.gen;
+  applyFeed(f, feed(50, ["r1"], "/l", 200));
+  assert.equal(openWindow(f, older(0, ["old"]), 100, gen), false);
+  assert.equal(applyOlder(f, older(0, ["old"]), olderFrom(f), gen), 0);
+  assert.deepEqual(ids(f), ["r1"]);
+  assert.ok(openWindow(f, older(0, ["new"]), 100, f.gen), "a page of this log still opens");
 });
 
 // codeMarkdown as it was before marks, to check the new one writes the same.

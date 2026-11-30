@@ -217,9 +217,10 @@ export class ChatView {
     this.olderBusy = true; cx.notify();
     try {
       const t0 = now();
+      const gen = f.gen;
       const answer = await sidecar.older(f.address, before, f.path);
       record("feed.older", now() - t0);
-      const added = applyOlder(f, answer, before);
+      const added = applyOlder(f, answer, before, gen);
       // Following the end: rows added on top keep the end in view. Reading: the same row stays where it was.
       if (added && f === this.feed()) { if (this.follow) this.toNewest(); else this.scroll.scroll_to_item(added, "top"); }
       // Only tool output in that range: go on back, within the same cap.
@@ -236,8 +237,9 @@ export class ChatView {
     if (!from || this.newerBusy || f.win.stuck) return;
     this.newerBusy = true;
     try {
+      const gen = f.gen;
       const answer = await sidecar.newer(f.address, from.after, from.until, f.path);
-      const added = applyNewer(f, answer, from.after);
+      const added = applyNewer(f, answer, from.after, gen);
       // Only an answer that read and moved nothing: a failed read is asked again on the next scroll.
       if (!added && !answer.error && f.win && f.win.end === from.after) f.win.stuck = true;
     } finally { this.newerBusy = false; cx.notify(); }
