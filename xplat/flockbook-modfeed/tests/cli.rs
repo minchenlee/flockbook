@@ -39,7 +39,7 @@ fn open_check_refuses_a_real_path_that_is_not_utf8() {
 fn protocol_lines() {
     let v = run("/nonexistent.sock", &["version"]);
     assert_eq!(v[0], serde_json::json!({"type":"header","protocol":1,"sidecar":"0.1.0","cmd":"version"}));
-    assert_eq!(v[1]["commands"], serde_json::json!(["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check"]));
+    assert_eq!(v[1]["commands"], serde_json::json!(["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search"]));
     assert_eq!(v.last().unwrap()["type"], "end");
     assert_eq!(v.last().unwrap()["ok"], true);
 
@@ -337,4 +337,49 @@ fn resources_in_parts_with_chunk() {
         assert!(ro.last().unwrap().get("more").is_none(), "{:?}", ro.last());
         assert_eq!(res(&ro), want);
     }
+}
+
+/// `search` end to end: hits newest first, the end line says where the next call goes on; a stale `--path` is
+/// `moved`; no text: usage.
+#[test]
+fn search_reads_in_parts_and_checks_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache.json");
+    let cache_s = cache.to_string_lossy().to_string();
+    let fake = FakeHc::start();
+    fake.set_terminals(vec![claude("t1", "idle", "idle")]);
+    run(&fake.path, &["glance", "--cache", &cache_s]);
+    let log = dir.path().join("s.jsonl");
+    let say = |id: &str, text: &str| serde_json::json!({"type":"assistant","uuid":id,"timestamp":"2026-11-03T01:40:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":text}]}}).to_string();
+    let lines: Vec<String> = (0..40).map(|i| say(&format!("a{i}"), &format!("Step {i}: Needle"))).collect();
+    std::fs::write(&log, lines.join("\n") + "\n").unwrap();
+    let mut c: Value = serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    c["entries"]["t1"]["path"] = serde_json::json!(log);
+    std::fs::write(&cache, c.to_string()).unwrap();
+    let log_s = log.to_string_lossy().to_string();
+    assert_eq!(run(&fake.path, &["search", "--terminal", "t1", "--cache", &cache_s])[1]["code"], "usage");
+    let first = run(&fake.path, &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle", "--bytes", "600"]);
+    let end = first.last().unwrap();
+    assert_eq!((end["ok"].as_bool(), end["more"].as_bool(), end["path"].as_str()), (Some(true), Some(true), Some(log_s.as_str())), "{first:?}");
+    let hits: Vec<&Value> = first.iter().filter(|l| l["type"] == "hit").collect();
+    assert!(!hits.is_empty());
+    assert_eq!(hits[0]["row"], "a39-0");
+    let before = end["before"].as_u64().unwrap().to_string();
+    let (mut seen, mut b) = (hits.len(), before);
+    loop {
+        let next = run(&fake.path, &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle", "--bytes", "600", "--before", &b, "--path", &log_s]);
+        seen += next.iter().filter(|l| l["type"] == "hit").count();
+        let e = next.last().unwrap();
+        if !e["more"].as_bool().unwrap() {
+            assert_eq!(e["before"], 0);
+            break;
+        }
+        b = e["before"].as_u64().unwrap().to_string();
+    }
+    assert_eq!(seen, 40, "every message once");
+    let moved = run(&fake.path, &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle", "--before", "100", "--path", "/other.jsonl"]);
+    assert_eq!(moved[1]["code"], "moved");
+    let capped = run(&fake.path, &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle", "--limit", "3"]);
+    let e = capped.last().unwrap();
+    assert_eq!((e["capped"].as_bool(), e["more"].as_bool(), e["hits"].as_u64()), (Some(true), Some(false), Some(3)));
 }

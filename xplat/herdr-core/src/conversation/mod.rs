@@ -148,6 +148,12 @@ impl ConversationParser {
         !self.open_order.is_empty()
     }
 
+    /// How many items are finished: the first ones `items` gives, in that order (the open tool run and a pending
+    /// call come after them). A caller that feeds line by line learns which line gave an item.
+    pub fn done_len(&self) -> usize {
+        self.done.len()
+    }
+
     fn ts(&self, id: Option<&RunEntry>) -> Option<f64> {
         id.and_then(|r| self.call_ts.get(&r.id).copied().flatten())
     }

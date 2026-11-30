@@ -75,6 +75,54 @@ pub fn read_before(path: &Path, before: u64, bytes: u64) -> std::io::Result<Rang
     read_before_max(path, before, bytes, MAX_LINE)
 }
 
+/// The whole lines from `from` (a line start) on, about `bytes` of them, ending at `until` (a line start) at the
+/// latest, else at the file's end (a last line with no newline yet is left out). One line longer than `bytes` is
+/// read whole up to `MAX_LINE`; a longer one is skipped. Returns the lines and where the next read starts.
+pub fn read_after(path: &Path, from: u64, bytes: u64, until: Option<u64>) -> std::io::Result<(Range, u64)> {
+    let size = size_of(path)?;
+    let stop = until.unwrap_or(size).min(size);
+    let from = from.min(stop);
+    let end = from.saturating_add(bytes.max(1)).min(stop);
+    let data = read_span(path, from, end)?;
+    // At `until` the last line is whole (it ends there); at the file's end it may still be being written.
+    let whole_to = if until.is_some_and(|u| u <= size) && end == stop { Some(data.len()) } else { data.iter().rposition(|&b| b == b'\n').map(|nl| nl + 1) };
+    let empty = |next: u64| Ok((Range { lines: vec![], offsets: vec![], start: from, size }, next));
+    let Some(n) = whole_to.filter(|&n| n > 0) else {
+        if end >= stop {
+            return empty(from); // nothing whole yet
+        }
+        // One line longer than `bytes`: its end, then read whole or skipped.
+        let mut at = end;
+        while at < stop {
+            let chunk = read_span(path, at, (at + 64 * 1024).min(stop))?;
+            if let Some(nl) = chunk.iter().position(|&b| b == b'\n') {
+                let next = at + nl as u64 + 1;
+                if next - from > MAX_LINE {
+                    return empty(next);
+                }
+                let data = read_span(path, from, next)?;
+                let (lines, offsets) = whole(data[..data.len() - 1].split(|&b| b == b'\n').collect(), from);
+                return Ok((Range { lines, offsets, start: from, size }, next));
+            }
+            at += chunk.len() as u64;
+        }
+        // To `until` with no newline: `until` ends it.
+        if until.is_some_and(|u| u <= size) {
+            let data = read_span(path, from, stop)?;
+            let (lines, offsets) = whole(vec![&data[..]], from);
+            return Ok((Range { lines, offsets, start: from, size }, stop));
+        }
+        return empty(from);
+    };
+    let body = &data[..n];
+    let mut parts: Vec<&[u8]> = body.split(|&b| b == b'\n').collect();
+    if body.last() == Some(&b'\n') {
+        parts.pop();
+    }
+    let (lines, offsets) = whole(parts, from);
+    Ok((Range { lines, offsets, start: from, size }, from + n as u64))
+}
+
 /// A line longer than this before the range (a screenshot) is skipped, not read: rows do not show it whole.
 pub const MAX_LINE: u64 = 16 * 1024 * 1024;
 
