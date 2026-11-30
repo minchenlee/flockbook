@@ -103,6 +103,10 @@ struct HerdrDeskApp: App {
             let dir = args[i + 1]
             DispatchQueue.main.async { SnapshotRunner.runFind(dir: dir) }
         }
+        if let i = args.firstIndex(of: "--snapshot-viewer"), args.indices.contains(i + 1) {
+            let dir = args[i + 1]
+            DispatchQueue.main.async { SnapshotRunner.runViewer(dir: dir) }
+        }
         if let i = args.firstIndex(of: "--snapshot-queued"), args.indices.contains(i + 1) {
             let dir = args[i + 1]
             DispatchQueue.main.async { SnapshotRunner.runQueued(dir: dir) }
@@ -355,6 +359,13 @@ struct RootView: View {
     var flatSidebarWidth: CGFloat = 250
     var body: some View {
         content
+            // Pictures open in one viewer over the whole window (C2).
+            .environment(\.openPictures, { model.openPictures($0, $1, $2) })
+            .overlay {
+                if let v = model.viewer {
+                    PictureViewerView(viewer: v, step: { model.viewerStep($0) }, close: { model.closeViewer() })
+                }
+            }
             // Workspace modals live here, once: the sidebar can be on screen twice (docked and the hover peek).
             .sheet(isPresented: Binding(get: { model.newWorkspaceOpen }, set: { model.newWorkspaceOpen = $0 })) { NewWorkspaceSheet().environment(model) }
             .confirmationDialog("Close workspace “\(model.closingWorkspace?.label ?? "")”?",

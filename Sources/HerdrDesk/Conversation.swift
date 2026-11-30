@@ -1000,7 +1000,8 @@ struct ChipGroup: View {
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: Radius.card))
             }
             let pictures = chips.flatMap(\.calls).flatMap(\.images)
-            if !pictures.isEmpty { PictureStrip(refs: pictures, single: maxWidth, maxWidth: maxWidth) }
+            // Folded (no chip open): small thumbnails, as the mod (A2).
+            if !pictures.isEmpty { PictureStrip(refs: pictures, maxWidth: maxWidth, folded: open == nil) }
         }
     }
 
