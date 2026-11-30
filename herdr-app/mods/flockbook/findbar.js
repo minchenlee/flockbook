@@ -73,9 +73,10 @@ export class FindBar {
     if (!this.on) return;
     const chat = this.chat, f = chat.feed(), o = this.origin;
     this.drop();
+    chat.split = null;
     if (f) closeWindow(f);
     const i = o && !o.follow && f ? f.rows.findIndex((r) => r.id === o.row) : -1;
-    if (i >= 0) { chat.follow = false; chat.scroll.scroll_to_item(i, "top"); }
+    if (i >= 0) { chat.follow = false; chat.scroll.scroll_to_item(chat.itemAt(i), "top"); }
     else { chat.follow = true; chat.toNewest(); }
     this.input.blur?.();
     cx.notify();
@@ -126,7 +127,7 @@ export class FindBar {
       if (i < 0) return false;
       const r = f.rows[i];
       if (r.k === "user" && r.from != null) chat.open.add(r.id);
-      chat.follow = false; chat.scroll.scroll_to_item(i, "center");
+      chat.follow = false; chat.reveal(i, m.start);
       return true;
     };
     if (seek()) return;
@@ -154,12 +155,15 @@ export class FindBar {
     if (!this.on) return null;
     const s = this.s, l = s ? label(s) : { count: "", searching: "" };
     const count = this.can === false ? "Update the Flockbook helper to search" : l.count;
-    const button = (id, child, act) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(7)
+    // A floating pill (DESIGN.md: pills are height / 2 round; e2 = hairline + shadow), as the chat's other
+    // overlays ("Back to newest", "Loading older"), at the reading column's right edge.
+    const button = (id, child, act) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(12)
       .text_size(13).text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => act(cx)).child(child);
-    return h_flex().id("find").w_full().px(16).pt(8).justify_end().on_mouse_down("left", stop)
-      .child(h_flex().id("find-bar").w(420).max_w_full().h(38).pl(10).pr(4).gap(6).items_center().rounded(10)
-        .bg(t.raised).border(1).border_color(t.border).shadow_sm()
+    const pad = this.chat.columnPad();
+    return h_flex().id("find").w_full().pl(pad).pr(pad).pt(8).justify_end().on_mouse_down("left", stop)
+      .child(h_flex().id("find-bar").w(340).max_w_full().h(32).pl(12).pr(4).gap(4).items_center().rounded(16)
+        .bg(t.raised).border(1).border_color(t.border).shadow_sm().text_size(13)
         .key_context(FIND_CONTEXT).on_action(FIND_CLOSE, (_e, cx) => this.close(cx))
         .child(svg(icon("search")).size(13).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full()))

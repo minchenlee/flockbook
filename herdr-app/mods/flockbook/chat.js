@@ -11,7 +11,7 @@ import * as sidecar from "./sidecar.js";
 import { emptyFeed, applyFeed, applyOlder, olderFrom, newerFrom, applyNewer, closeWindow, liveRows } from "./feedstate.js";
 import { FindBar } from "./findbar.js";
 import { notify } from "herdr";
-import { GUTTER, columnWidth, rowHeight } from "./estimate.js";
+import { GUTTER, columnWidth, rowHeight, textY } from "./estimate.js";
 import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWidth, bubbleTextWidth, CHIP_H, CHIP_PAD_Y, CHIP_GAP, OPEN_INDENT,
   CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H } from "./metrics.js";
 import { Composer } from "./composer.js";
@@ -27,6 +27,9 @@ import { HelperUI, isRemoteProblem } from "./helpercard.js";
 import { pollGlance, glanceOn, glanceFor, glancedAt, seenFor, markSeen, summaryFor } from "./glance.js";
 import { arrive, sinceLeft, sinceCard } from "./since.js";
 import { KEY_JUMP, KEY_INPUT_H, term, readingLayout } from "./resources.js";
+
+// The key of a split row's second list item (ChatView.reveal): the row's id and this.
+const PART2 = "~part2";
 
 export const POLL_MS = 2000;
 const CHECK_MS = 400;
@@ -89,6 +92,7 @@ export class ChatView {
     this.follow = true;          // keep the newest row on screen
     this.open = new Set();       // tool rows that show their calls
     this.heights = new WeakMap(); // row → { w, open, k, zoom, h }
+    this.split = null;            // { id, cut }: a row drawn as two list items, cut `cut` px from its top (reveal)
     this.busy = false;
     this.lastPoll = 0;
     this.composer = new Composer(cx);
@@ -121,6 +125,7 @@ export class ChatView {
     const f = address ? this.feeds.get(address) : null;
     if (f) closeWindow(f);
     this.findBar?.drop();
+    this.split = null;
     this.follow = true; this.open = new Set(); this.autoOlder = 0; this.pendingJump = null;
     this.arriving = Date.now(); this.away = null;
     this.toNewest();
@@ -148,7 +153,46 @@ export class ChatView {
     if (f?.win && !f.rows.some((r) => r.id === id)) closeWindow(f);
     const i = f?.rows.findIndex((r) => r.id === id) ?? -1;
     if (i < 0) return;
-    this.follow = false; this.scroll.scroll_to_item(i, "top"); cx.notify();
+    this.follow = false; this.scroll.scroll_to_item(this.itemAt(i), "top"); cx.notify();
+  }
+
+  // The list's items: a row each, but the split row (reveal) as two, its first part `cut` px tall and the rest.
+  // Their heights add up to the row's, so no other row moves when a row is split or joined again.
+  items(rows) {
+    const s = this.split, out = [];
+    for (const row of rows) {
+      const h = this.height(row);
+      if (s && row.id === s.id && s.cut > 0 && s.cut < h) {
+        out.push({ row, key: row.id, h: s.cut, top: 0 }, { row, key: row.id + PART2, h: h - s.cut, top: s.cut });
+      } else out.push({ row, key: row.id, h, top: 0 });
+    }
+    return out;
+  }
+  // A row's index in f.rows → its (first) list item; and back.
+  itemAt(i) {
+    const s = this.split ? (this.feed()?.rows ?? []).findIndex((r) => r.id === this.split.id) : -1;
+    return s >= 0 && i > s ? i + 1 : i;
+  }
+  rowAt(j) {
+    const s = this.split ? (this.feed()?.rows ?? []).findIndex((r) => r.id === this.split.id) : -1;
+    return s >= 0 && j > s ? j - 1 : j;
+  }
+
+  // A match on screen, in the middle (find bar). A row taller than the chat would show its middle, not the match:
+  // it is split in two list items at about half a screen above the match, and the second goes to the top.
+  // `at`: the match's start in the row's text.
+  reveal(i, at) {
+    const row = this.feed()?.rows[i];
+    this.split = null;
+    if (!row) return;
+    const h = this.height(row);
+    const view = this.scroll.viewport_size?.()?.height || (shared(KEY_WIN_H) ?? 800) - 120;
+    if (h <= view || !Number.isInteger(at)) { this.scroll.scroll_to_item(this.itemAt(i), "center"); return; }
+    const y = textY(row, this.colWidth(), at, textScale(), appZoom());
+    const cut = Math.min(h - 1, Math.round(y - view / 2));
+    if (cut <= 0) { this.scroll.scroll_to_item(this.itemAt(i), "top"); return; }
+    this.split = { id: row.id, cut };
+    this.scroll.scroll_to_item(i + 1, "top");
   }
 
   tick(cx) {
@@ -222,7 +266,7 @@ export class ChatView {
       record("feed.older", now() - t0);
       const added = applyOlder(f, answer, before, gen);
       // Following the end: rows added on top keep the end in view. Reading: the same row stays where it was.
-      if (added && f === this.feed()) { if (this.follow) this.toNewest(); else this.scroll.scroll_to_item(added, "top"); }
+      if (added && f === this.feed()) { if (this.follow) this.toNewest(); else this.scroll.scroll_to_item(this.itemAt(added), "top"); }
       // Only tool output in that range: go on back, within the same cap.
       const back = olderFrom(f);
       if (!added && f === this.feed() && back !== null && back < before && this.autoOlder < AUTO_OLDER) { this.autoOlder++; this.wantOlder = true; }
@@ -246,7 +290,7 @@ export class ChatView {
   }
 
   // The row at the top of the list now (its id), or null.
-  firstRow() { return this.feed()?.rows[this.rangeStart ?? 0]?.id ?? null; }
+  firstRow() { return this.feed()?.rows[this.rowAt(this.rangeStart ?? 0)]?.id ?? null; }
 
   // One `feed` for the shown agent. Notifies only when rows or the error changed.
   async poll(cx) {
@@ -277,11 +321,13 @@ export class ChatView {
 
   toNewest() {
     const n = this.feed()?.rows.length ?? 0;
-    if (n) this.scroll.scroll_to_item(n - 1, "top");
+    if (n) this.scroll.scroll_to_item(this.itemAt(n - 1), "top");
   }
 
   // The same with the Resources window open or closed (resources.js readingLayout).
   colWidth() { return readingLayout(this.width).width; }
+  // The space left and right of the reading column (list rows, the find bar).
+  columnPad() { return Math.max(GUTTER, Math.floor((this.width - readingLayout(this.width).width) / 2)); }
 
   height(row) {
     const w = this.colWidth(), open = this.open.has(row.id), k = textScale(), zoom = appZoom();
@@ -293,9 +339,10 @@ export class ChatView {
   }
 
   // A row's content, without the list's fixed height. No handlers: list rows cannot have any.
-  body(row, t) {
+  // `vid`: the views' id (the second part of a split row draws the row again, under another id).
+  body(row, t, vid = row.id) {
     // Links only on the agent's replies (the helper sends them for no other row).
-    const md = (text, w = this.colWidth()) => markdownView(row.id, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null, this.findBar.marks(row.id));
+    const md = (text, w = this.colWidth()) => markdownView(vid, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null, this.findBar.marks(row.id));
     switch (row.k) {
       case "user":
         if (row.from != null) return this.agentNote(row, t, md);
@@ -365,11 +412,13 @@ export class ChatView {
         : svg(icon("spinner")).size(11).flex_none().text_color(t.working).spin(SPIN_MS)))));
   }
 
-  // One list row: the guessed height and the reading column.
-  item(row, t) {
-    const r = readingLayout(this.width);
-    const pad = Math.max(GUTTER, Math.floor((this.width - r.width) / 2));
-    return div().h(this.height(row)).w_full().pl(pad).pr(pad).overflow_hidden().child(this.body(row, t));
+  // One list item: the guessed height and the reading column. A split row's second part: the row drawn whole,
+  // moved up by the first part's height, and clipped.
+  item(it, t) {
+    const pad = this.columnPad();
+    const box = div().h(it.h).w_full().pl(pad).pr(pad).overflow_hidden();
+    if (!it.top) return box.child(this.body(it.row, t));
+    return box.relative().child(div().absolute().top(-it.top).left(pad).right(pad).h(this.height(it.row)).child(this.body(it.row, t, it.key)));
   }
 
   // Right-click on a message (the user's, the agent's, a note from another agent): "Copy message", its markdown
@@ -379,8 +428,11 @@ export class ChatView {
   // writes, can leave ⌘C with nothing to copy.
   rowMenu(key, e) {
     const rows = this.feed()?.rows ?? [];
+    const part2 = typeof key === "string" && key.endsWith(PART2);
+    if (part2) key = key.slice(0, -PART2.length);
     const i = rows.findIndex((r) => r.id === key);
-    const row = rows[i], y0 = e?.local_position?.y;
+    const row = rows[i], y = e?.local_position?.y;
+    const y0 = typeof y === "number" && part2 && this.split?.id === key ? y + this.split.cut : y;
     if (!row || !(row.k === "assistant" || row.k === "user")) return null;
     const items = [];
     const w = this.colWidth();
@@ -393,6 +445,7 @@ export class ChatView {
   }
 
   click(key, cx) {
+    if (typeof key === "string" && key.endsWith(PART2)) key = key.slice(0, -PART2.length);
     const row = this.feed()?.rows.find((r) => r.id === key);
     if (!row) return;
     if (row.k === "tools" || (row.k === "user" && row.from != null)) {
@@ -426,8 +479,8 @@ export class ChatView {
   }
 
   list(t, f) {
-    const rows = f.rows, n = rows.length;
-    const sizes = rows.map((r) => this.height(r));
+    const items = this.items(f.rows), n = items.length;
+    const sizes = items.map((it) => it.h);
     const box = v_flex().relative().flex_1().min_h(0)
       .on_scroll_wheel((e, cx) => {
         const up = e?.delta?.y > 0;
@@ -435,7 +488,7 @@ export class ChatView {
         // Older rows load only when you scroll up while the first row is on screen.
         if (up && this.topSeen && olderFrom(f) !== null) this.wantOlder = true;
       })
-      .child(v_virtual_list("chat", n, sizes, (i) => rows[i].id, (range) => {
+      .child(v_virtual_list("chat", n, sizes, (i) => items[i].key, (range) => {
         const t0 = now();
         // The end of a jump window: read on down. The end of the tail: follow it again.
         if (range.end >= n) { if (f.win) { if (!f.win.stuck && !this.newerBusy) this.wantNewer = true; } else this.follow = true; }
@@ -446,7 +499,7 @@ export class ChatView {
           this.autoOlder++; this.wantOlder = true;
         }
         const out = [];
-        for (let i = range.start; i < range.end; i++) out.push(this.item(rows[i], t));
+        for (let i = range.start; i < range.end; i++) out.push(this.item(items[i], t));
         record("chat.rows", now() - t0, range.end - range.start);
         return out;
       }).track_scroll(this.scroll).on_item_click((key, cx) => this.click(key, cx))

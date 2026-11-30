@@ -7,7 +7,8 @@ import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import { ChatView } from "../mods/flockbook/chat.js";
 import { forgetCommands } from "../mods/flockbook/sidecar.js";
-import { KEY_FIND, KEY_SCREEN } from "../mods/flockbook/state.js";
+import { KEY_FIND, KEY_SCREEN, KEY_WIN_H } from "../mods/flockbook/state.js";
+import { textY } from "../mods/flockbook/estimate.js";
 
 const jlEnd = (cmd, end, ...lines) => ({ code: 0, stdout: [{ type: "header", protocol: 1, sidecar: "0.1.0", command: cmd }, ...lines, { type: "end", ok: true, ...end }]
   .map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
@@ -153,4 +154,46 @@ test("a failed read under the window is asked again; one that moves nothing is n
   await v.loadNewer(cx);
   assert.equal(asked.filter((a) => a[0] === "feed" && arg(a, "--after")).length, 2);
   assert.equal(v.feed().win, null, "the second read reached the tail");
+});
+
+test("a match low in a reply taller than the chat: the row is split so the match, not the row's middle, is on screen", async () => {
+  const asked = [];
+  const table = ["| # | name | state |", "|---|---|---|", ...Array.from({ length: 80 }, (_, i) => `| ${i} | worker-${i} | done |`)].join("\n");
+  const long = "Workers:\n\n" + table + "\n\nThe end.";
+  const at = long.indexOf("worker-72");
+  helper(asked);
+  const base = fake.exec;
+  fake.exec = (cmd, args) => {
+    if (args[0] === "search") { asked.push(args); return jlEnd("search", { path: P, before: 0, size: 9000, hits: 1, more: false, capped: false },
+      { type: "hit", row: "a1", k: "assistant", at: [[at, at + 9]], line: 6000, upto: 6100 }); }
+    if (args[0] === "feed" && !arg(args, "--before") && !arg(args, "--after")) { asked.push(args); return jl("feed", { type: "log", agent: "claude", path: P, start: 5000, size: 9000, cursor: "c1" },
+      { type: "splice", at: 0, count: 3 }, row("u1", "user", "hello"), row("a1", "assistant", long), row("u2", "user", "thanks")); }
+    return base(cmd, args);
+  };
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  fake.shared[KEY_FIND] = { c: "find", at: 1 };
+  keyTimer(cx).f(cx); await cx.settle();
+  v.findBar.input.set_value("worker-72"); v.findBar.input._h.change({}, cx);
+  v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
+  const row1 = v.feed().rows[1], h = v.height(row1);
+  const view = v.scroll.viewport_size?.()?.height || (fake.shared[KEY_WIN_H] ?? 800) - 120;
+  assert.ok(h > 2 * view, `the reply is taller than the chat (${h} vs ${view})`);
+  // The second part of the split row goes to the top; the match is about half a screen under it.
+  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
+  const y = textY(row1, v.colWidth(), at, 1, 1) - v.split.cut;
+  assert.ok(y > 0 && y < view, `the match is on screen (${y} in ${view})`);
+  assert.ok(Math.abs(y - view / 2) < 40, `and near the middle (${y})`);
+  // Two list items for the row, their heights add up to the row's; other rows keep their index after it.
+  const items = v.items(v.feed().rows);
+  assert.deepEqual(items.map((it) => it.key), ["u1", "a1", "a1~part2", "u2"]);
+  assert.equal(items[1].h + items[2].h, h);
+  assert.equal(v.itemAt(2), 3); assert.equal(v.rowAt(3), 2); assert.equal(v.rowAt(2), 1);
+  // Marked, in the second part too (it draws the row again).
+  assert.deepEqual(v.findBar.marks("a1"), [{ start: at, end: at + 9, current: true }]);
+  assert.match(textOf(v.render(cx)), /1 \/ 1/);
+  // Esc joins the row again.
+  v.findBar.close(cx);
+  assert.equal(v.split, null);
+  assert.equal(v.items(v.feed().rows).length, 3);
 });
