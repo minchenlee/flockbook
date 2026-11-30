@@ -1,0 +1,197 @@
+{
+  "about": "Chat search matching (search::find): case-insensitive by Unicode lower case per char, substring, UTF-16 [start,end) offsets, no overlap. Read by xplat/flockbook-modfeed/tests/search_vectors.rs and HerdrKitChecks.",
+  "cases": [
+    {
+      "at": [
+        [
+          0,
+          5
+        ],
+        [
+          6,
+          11
+        ],
+        [
+          12,
+          17
+        ]
+      ],
+      "q": "hello",
+      "text": "Hello hello HELLO"
+    },
+    {
+      "at": [
+        [
+          1,
+          2
+        ],
+        [
+          4,
+          5
+        ]
+      ],
+      "q": "好",
+      "text": "修好了，好的"
+    },
+    {
+      "at": [
+        [
+          8,
+          11
+        ]
+      ],
+      "q": "합니다",
+      "text": "확인했습니다. 합니다"
+    },
+    {
+      "at": [
+        [
+          3,
+          6
+        ]
+      ],
+      "q": "fix",
+      "text": "😀 Fix"
+    },
+    {
+      "at": [
+        [
+          0,
+          2
+        ],
+        [
+          4,
+          6
+        ]
+      ],
+      "q": "äb",
+      "text": "ÄBC äbc"
+    },
+    {
+      "at": [
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          4
+        ]
+      ],
+      "q": "aa",
+      "text": "aaaa"
+    },
+    {
+      "at": [],
+      "q": "",
+      "text": "abc"
+    },
+    {
+      "at": [],
+      "q": "x",
+      "text": "abc"
+    },
+    {
+      "at": [
+        [
+          0,
+          1
+        ]
+      ],
+      "q": "i",
+      "text": "İstanbul"
+    },
+    {
+      "at": [
+        [
+          0,
+          6
+        ]
+      ],
+      "q": "straße",
+      "text": "Straße STRASSE"
+    },
+    {
+      "at": [
+        [
+          6,
+          8
+        ]
+      ],
+      "q": "搜尋",
+      "text": "CJK 中文搜尋 and 한국어 검색"
+    },
+    {
+      "at": [
+        [
+          17,
+          19
+        ]
+      ],
+      "q": "검색",
+      "text": "CJK 中文搜尋 and 한국어 검색"
+    },
+    {
+      "at": [
+        [
+          10,
+          16
+        ],
+        [
+          18,
+          24
+        ]
+      ],
+      "q": "parser",
+      "text": "Fixed the parser. PARSER tests pass."
+    },
+    {
+      "at": [
+        [
+          0,
+          7
+        ]
+      ],
+      "q": "σίσυφοσ",
+      "text": "ΣΊΣΥΦΟΣ σίσυφος"
+    },
+    {
+      "at": [
+        [
+          3,
+          4
+        ]
+      ],
+      "q": "é",
+      "text": "é é"
+    },
+    {
+      "at": [
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          4
+        ],
+        [
+          7,
+          9
+        ]
+      ],
+      "q": "🙂",
+      "text": "🙂🙂 x 🙂"
+    },
+    {
+      "at": [
+        [
+          0,
+          3
+        ]
+      ],
+      "q": "abc",
+      "text": "ABC"
+    }
+  ]
+}
