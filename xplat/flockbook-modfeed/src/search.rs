@@ -101,7 +101,8 @@ fn sig(it: Option<&herdr_core::ConversationItem>) -> Option<(String, usize)> {
 
 /// The text items of `range`, with the line each is on and the start of the line after the last line that changed
 /// it. `end`: where the range's last line ends. Kept by item id, so a reply streamed over several lines (Grok) ends
-/// at its last piece, and a pi branch switch, which rebuilds the items, keeps where each item was first read.
+/// at its last piece, and a pi branch switch, which rebuilds the items, keeps where each item was first read. A pi
+/// item's `line` is its own line (`pi_offset`), also when a later switch is what shows it.
 fn texts(range: &tail::Range, end: u64) -> Vec<(herdr_core::ConversationItem, (u64, u64))> {
     let mut p = herdr_core::ConversationParser::new();
     let mut pos: HashMap<String, (u64, u64)> = HashMap::new();
@@ -128,8 +129,13 @@ fn texts(range: &tail::Range, end: u64) -> Vec<(herdr_core::ConversationItem, (u
         .into_iter()
         .filter(|it| matches!(it.kind, ItemKind::UserText(_) | ItemKind::AssistantText(_)))
         .map(|it| {
-            let at = pos.get(&it.id).copied().unwrap_or((range.start, end));
-            (it, at)
+            let (mut line, upto) = pos.get(&it.id).copied().unwrap_or((range.start, end));
+            // pi: `line` is the message's own line; `upto` stays where it is shown (after a later branch switch), so
+            // `feed --before <upto>` reads the switch too.
+            if let Some(o) = p.pi_offset(&it.id).filter(|o| *o >= range.start && *o < upto) {
+                line = o;
+            }
+            (it, (line, upto))
         })
         .collect()
 }

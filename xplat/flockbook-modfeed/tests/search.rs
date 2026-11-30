@@ -144,6 +144,38 @@ fn a_pi_branch_switch_keeps_each_message_line() {
     assert_eq!(got, [("u3-0", s[5], size), ("a1-0", s[2], s[3])], "{h:?}");
 }
 
+/// omp: a reply written while another leaf is shown, and shown only when a later line switches to its branch: the
+/// hit is at the reply's own line, not at the line that switched.
+#[test]
+fn an_omp_reply_shown_later_keeps_its_own_line() {
+    let m = |id: &str, parent: &str, role: &str, text: &str, leaf: &str| {
+        let parent = if parent.is_empty() { "null".to_string() } else { format!("\"{parent}\"") };
+        format!(r#"{{"type":"message","id":"{id}","parentId":{parent},"activeLeafId":"{leaf}","timestamp":"2026-11-10T07:00:00.000Z","message":{{"role":"{role}","content":[{{"type":"text","text":"{text}"}}],"timestamp":1}}}}"#)
+    };
+    let mut lines = vec![
+        r#"{"type":"session","version":3,"id":"s0","timestamp":"2026-11-10T07:00:00.000Z","cwd":"/tmp/app"}"#.to_string(),
+        m("u1", "", "user", "Start.", "u1"),
+        m("a1", "u1", "assistant", "First answer.", "a1"),
+        // A reply on a side branch while a1 stays the leaf.
+        m("b1", "u1", "assistant", "A needle on the side.", "a1"),
+    ];
+    for i in 0..5 {
+        lines.push(m(&format!("x{i}"), if i == 0 { "a1" } else { "" }, "user", "filler", "a1").replace(r#""parentId":null"#, &format!(r#""parentId":"x{}""#, i.max(1) - 1)));
+    }
+    // The switch: b1 becomes the leaf.
+    lines.push(r#"{"type":"label","id":"sw","parentId":"b1","activeLeafId":"b1","timestamp":"2026-11-10T07:00:00.000Z"}"#.to_string());
+    let (_d, p) = write(&lines);
+    let (h, _) = all(&p, "needle", 1 << 20, true);
+    let s = starts(&lines);
+    let got: Vec<(&str, u64, u64)> = h.iter().map(|x| (x["row"].as_str().unwrap(), x["line"].as_u64().unwrap(), x["upto"].as_u64().unwrap())).collect();
+    let size = std::fs::metadata(&p).unwrap().len();
+    assert_eq!(got, [("b1-0", s[3], size)], "{h:?}");
+    // The page that ends at upto shows the reply.
+    let mut out = JsonLines::new();
+    feed::older(&p, size, false, &mut out, &Utc.timestamp_opt(1_793_670_000, 0).unwrap(), &Utc).unwrap();
+    assert!(hits(&out).iter().any(|r| r["id"] == "b1-0"), "{:?}", hits(&out));
+}
+
 #[test]
 fn upto_reads_the_message_with_feed_before() {
     let mut lines = vec![];
