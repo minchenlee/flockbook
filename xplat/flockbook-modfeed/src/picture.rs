@@ -97,7 +97,9 @@ pub fn is_ours(name: &str) -> bool {
 /// A link (to a shared folder, say) is refused: the cleanup deletes by file name there.
 fn folder(dir: &Path) -> std::io::Result<()> {
     let plain = |d: &Path| std::fs::symlink_metadata(d).map(|m| m.is_dir() && !m.file_type().is_symlink());
-    if dir.exists() && !plain(dir)? {
+    // Without a trailing slash: with one, the link's target is what gets looked at.
+    let bare: std::path::PathBuf = dir.components().collect();
+    if bare.exists() && !plain(&bare)? {
         return Err(std::io::Error::other("not a plain folder"));
     }
     std::fs::create_dir_all(dir)?;
@@ -373,6 +375,8 @@ mod tests {
         std::os::unix::fs::symlink(&shared, &link).expect("link");
         let (log, r) = log_with(t.path(), &png(4, 4));
         assert_eq!(make(&r, &log, 10, 10, false, &link).map(|_| ()), Err("The picture folder cannot be written."));
+        let slash = std::path::PathBuf::from(format!("{}/", link.display()));
+        assert_eq!(make(&r, &log, 10, 10, false, &slash).map(|_| ()), Err("The picture folder cannot be written."), "also with a trailing slash");
         assert_eq!(std::fs::read_dir(&shared).expect("rd").count(), 0, "nothing written there");
     }
 
