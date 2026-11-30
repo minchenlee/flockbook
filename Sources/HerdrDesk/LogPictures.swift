@@ -6,7 +6,7 @@ import SwiftUI
 
 // Pictures from the session log. A row knows each picture's size from its ref, so it takes its full height before the
 // picture loads (the scroll anchor never moves for a decode). Thumbnails are decoded off the main thread into a bounded
-// cache; a click opens a private copy in Quick Look.
+// cache; a click opens the in-app viewer (PictureViewer.swift), "Open picture" a private copy in the default app.
 
 private struct LogURLKey: EnvironmentKey { static let defaultValue: URL? = nil }
 extension EnvironmentValues {
@@ -19,10 +19,6 @@ enum PictureLayout {
     /// A thumbnail in a strip: at most `maxHeight` high and `maxWidth` wide.
     static func thumb(_ r: LogImage.Ref, maxHeight: CGFloat = 120, maxWidth: CGFloat = 480) -> CGSize {
         scaled(r, maxWidth: maxWidth, maxHeight: maxHeight)
-    }
-    /// A tool's lone picture: at most 480 pt (or `maxWidth`) wide and 640 pt high.
-    static func fit(_ r: LogImage.Ref, maxWidth: CGFloat) -> CGSize {
-        scaled(r, maxWidth: Swift.min(480, maxWidth), maxHeight: 640)
     }
     private static func scaled(_ r: LogImage.Ref, maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
         guard r.width > 0, r.height > 0 else { return .zero }
@@ -84,7 +80,7 @@ actor PictureGate {
     }
 }
 
-/// The copies Quick Look shows: one at a time, mode 600 in a private folder of mode 700. Writing a new one removes the
+/// The copies "Open picture" opens: one at a time, mode 600 in a private folder of mode 700. Writing a new one removes the
 /// others (also any left by a quit while a preview was open). The folder is used through a descriptor opened without
 /// following links, so a symlink in its place (or a file, or a folder of another user) is refused.
 enum PictureFiles {
@@ -145,36 +141,37 @@ enum PictureFiles {
     }
 }
 
-/// The Quick Look copy of one picture. A read that finishes after `close()` (the picture went away) writes nothing.
-@MainActor @Observable final class PreviewOpener {
-    let dir: URL
-    var preview: URL? { didSet { if let oldValue, oldValue != preview { PictureFiles.remove(oldValue, in: dir) } } }
-    @ObservationIgnored private var work: Task<Void, Never>?
-    init(dir: URL = PictureFiles.dir) { self.dir = dir }
+/// "Open picture": the original, as a private copy (`PictureFiles`), in the default app. The copy outlives the row (the
+/// app reads it after the click); the next one written removes it.
+enum PictureOpen {
+    /// How the copy is opened (a check records it instead of starting Preview).
+    @MainActor static var launch: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
-    func open(_ ref: LogImage.Ref, from url: URL) {
-        work?.cancel()
-        let dir = dir
-        work = Task {
-            let data = await Task.detached(priority: .userInitiated) { LogImage.read(ref, from: url) }.value
-            // The check and the write run on the main actor together, so a close() cannot fall between them.
-            guard !Task.isCancelled, let data, let file = PictureFiles.write(data, format: ref.format, in: dir) else { return }
-            preview = file
-        }
+    /// Reads the picture, writes the copy and opens it; the copy's URL, or nil when the log no longer has the picture.
+    @MainActor @discardableResult static func original(_ ref: LogImage.Ref, from url: URL, in dir: URL = PictureFiles.dir) async -> URL? {
+        let data = await Task.detached(priority: .userInitiated) { LogImage.read(ref, from: url) }.value
+        guard let data, let file = PictureFiles.write(data, format: ref.format, in: dir) else { return nil }
+        launch(file)
+        return file
     }
-
-    func close() { work?.cancel(); work = nil; preview = nil }
 }
 
-/// One picture at a fixed size: a placeholder until the thumbnail loads. Click: Quick Look. Out of view it lets its
+/// One picture at a fixed size: a placeholder until the thumbnail loads, "Picture not available" when it cannot. Click:
+/// the viewer on this picture of `group` (its row's pictures). Right-click: "Open picture". Out of view it lets its
 /// thumbnail go (the cache may still keep it).
 struct LogPicture: View {
     let ref: LogImage.Ref
     let size: CGSize
+    /// The row's pictures and this one's place in them, for the viewer's ← and →. Nil: this picture alone.
+    var group: [LogImage.Ref]? = nil
+    var index = 0
+    /// The size the thumbnail is read at (default `size`): a folded tool group reads at its open size, so opening it
+    /// does not read again.
+    var readSize: CGSize? = nil
     @Environment(\.logURL) private var url
+    @Environment(\.openPictures) private var openPictures
     @Environment(\.displayScale) private var scale
     @State private var thumb = Thumbnail()
-    @State private var opener = PreviewOpener()
     @State private var hover = false
     @State private var near = false
 
@@ -183,7 +180,7 @@ struct LogPicture: View {
         let side: CGFloat = Swift.max(size.width, size.height) * Swift.max(scale, 1)
         return Int(side.rounded(.up))
     }
-    private var maxPixel: Int { Self.maxPixel(size, scale: scale) }
+    private var maxPixel: Int { Self.maxPixel(readSize ?? size, scale: scale) }
 
     /// The load's identity: the log, the whole ref and the pixel size. Any change starts a new load.
     nonisolated static func taskID(url: URL?, ref: LogImage.Ref, maxPixel: Int) -> String {
@@ -204,15 +201,16 @@ struct LogPicture: View {
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .onTapGesture { open() }
-            .help("Open in Quick Look")
+            .help("Open picture")
+            .contextMenu { Button("Open picture") { openOriginal() }.disabled(url == nil) }
             .accessibilityElement()
-            .accessibilityLabel("Picture, \(ref.width) by \(ref.height) pixels")
+            .accessibilityLabel(thumb.failed(task) ? "Picture not available" : "Picture, \(ref.width) by \(ref.height) pixels")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { open() }
+            .accessibilityAction(named: "Open picture") { openOriginal() }
             .onGeometryChange(for: Bool.self, of: Self.near) { near = $0 }
             .task(id: near ? task : nil) { await load() }
-            .quickLookPreview(Binding(get: { opener.preview }, set: { opener.preview = $0 }))
-            .onDisappear { thumb.clear(); opener.close() }
+            .onDisappear { thumb.clear() }
     }
 
     private var picture: some View {
@@ -221,6 +219,10 @@ struct LogPicture: View {
             Color.primary.opacity(0.06)
             if thumb.shows(task) {
                 ThumbnailLayer(thumb: thumb)
+            } else if thumb.failed(task) {
+                if size.width >= 64 {
+                    Text("Picture not available").font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).padding(.horizontal, 4)
+                }
             } else if size.height >= 24 {
                 Image(systemName: "photo").font(.title3).foregroundStyle(.tertiary)
             }
@@ -235,12 +237,20 @@ struct LogPicture: View {
         guard near, let url else { thumb.clear(); return }
         if let hit = PictureCache.shared.cached(url: url, ref: ref, maxPixel: maxPixel) { thumb.set(hit, for: id); return }
         let img = await PictureCache.shared.load(url: url, ref: ref, maxPixel: maxPixel)
-        guard !Task.isCancelled, let img else { return }
-        thumb.set(img, for: id)
+        // A load cancelled (scrolled away, a new ref) is not a picture that is not available.
+        guard !Task.isCancelled else { return }
+        if let img { thumb.set(img, for: id) } else { thumb.fail(id) }
     }
 
     private func open() {
-        if let url { opener.open(ref, from: url) }
+        guard let url else { return }
+        let refs = group ?? [ref]
+        openPictures?(url, refs, refs.indices.contains(index) ? index : 0)
+    }
+
+    private func openOriginal() {
+        guard let url else { return }
+        Task { await PictureOpen.original(ref, from: url) }
     }
 }
 
@@ -253,10 +263,18 @@ struct LogPicture: View {
     @ObservationIgnored weak var layerView: ThumbnailLayer.LayerView?
     /// Every thumbnail drawn and still alive anywhere (weak): the checks see that one scrolled away is gone.
     static let shown = NSHashTable<NSImage>.weakObjects()
+    /// Checks only: the loads that ended "Picture not available".
+    static var probe = false
+    static var failures: [String] = []
+
+    /// The load that found no picture (the log no longer has it, or it does not decode).
+    private(set) var failedID: String?
 
     func shows(_ task: String) -> Bool { id == task }
-    func set(_ image: NSImage, for task: String) { self.image = image; id = task; layerView?.show(image); Self.shown.add(image) }
-    func clear() { image = nil; id = nil; layerView?.show(nil) }
+    func failed(_ task: String) -> Bool { failedID == task && id != task }
+    func set(_ image: NSImage, for task: String) { self.image = image; id = task; failedID = nil; layerView?.show(image); Self.shown.add(image) }
+    func fail(_ task: String) { failedID = task; if Self.probe { Self.failures.append(task) } }
+    func clear() { image = nil; id = nil; failedID = nil; layerView?.show(nil) }
 }
 
 /// Draws a `Thumbnail` filled and clipped to its frame, in a layer `Thumbnail.clear()` can empty directly.
@@ -282,46 +300,68 @@ struct ThumbnailLayer: NSViewRepresentable {
     }
 }
 
-/// The pictures of one message or tool group. A tool's lone picture fits `single` (its width cap); several, or the
-/// owner's pictures, are a strip of thumbnails: at most `maxShown`, the rest counted on a "+N" tile.
+/// The pictures of one message or tool group: thumbnails at most 120 high (`PictureLayout.thumb`), 48 under a folded tool
+/// group (`folded`), at most `maxShown`, the rest counted on a "+N" tile that opens the viewer on the first not drawn.
 struct PictureStrip: View {
     static let maxShown = 8
+    static let foldedHeight: CGFloat = 48
     static func split(_ refs: [LogImage.Ref]) -> (shown: [LogImage.Ref], more: Int) {
-        let drawn = refs.filter { $0.width > 0 && $0.height > 0 }
+        let drawn = drawable(refs)
         return (Array(drawn.prefix(maxShown)), Swift.max(0, drawn.count - maxShown))
     }
+    static func drawable(_ refs: [LogImage.Ref]) -> [LogImage.Ref] { refs.filter { $0.width > 0 && $0.height > 0 } }
+    /// A thumbnail's size in the strip.
+    static func size(_ r: LogImage.Ref, maxWidth: CGFloat, folded: Bool) -> CGSize {
+        PictureLayout.thumb(r, maxHeight: folded ? foldedHeight : 120, maxWidth: maxWidth)
+    }
     let refs: [LogImage.Ref]
-    var single: CGFloat? = nil
     var maxWidth: CGFloat = 480
+    var folded = false
+    @Environment(\.logURL) private var url
+    @Environment(\.openPictures) private var openPictures
 
     var body: some View {
         let (shown, more) = Self.split(refs)
-        if shown.count == 1, more == 0, let single {
-            LogPicture(ref: shown[0], size: PictureLayout.fit(shown[0], maxWidth: single))
-        } else if !shown.isEmpty {
+        let all = Self.drawable(refs)
+        if !shown.isEmpty {
             FlowLayout(spacing: 6) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { _, r in LogPicture(ref: r, size: PictureLayout.thumb(r, maxWidth: maxWidth)) }
-                if more > 0 { MoreTile(count: more, height: tileHeight(shown)) }
+                ForEach(Array(shown.enumerated()), id: \.offset) { i, r in
+                    LogPicture(ref: r, size: Self.size(r, maxWidth: maxWidth, folded: folded), group: all, index: i,
+                               readSize: PictureLayout.thumb(r, maxWidth: maxWidth))
+                }
+                if more > 0 {
+                    MoreTile(count: more, height: tileHeight(shown)) {
+                        if let url { openPictures?(url, all, Self.maxShown) }
+                    }
+                }
             }
         }
     }
 
     private func tileHeight(_ shown: [LogImage.Ref]) -> CGFloat {
-        let heights: [CGFloat] = shown.map { PictureLayout.thumb($0, maxWidth: maxWidth).height }
+        let heights: [CGFloat] = shown.map { Self.size($0, maxWidth: maxWidth, folded: folded).height }
         return Swift.max(24, heights.max() ?? 24)
     }
 }
 
-/// "+N": the pictures a strip does not draw.
+/// "+N": the pictures a strip does not draw. A click opens the viewer on the first of them.
 private struct MoreTile: View {
     let count: Int
     let height: CGFloat
+    var open: () -> Void
+    @State private var hover = false
     var body: some View {
-        Text("+\(count)")
-            .font(.callout.weight(.medium))
-            .foregroundStyle(.secondary)
-            .frame(width: 56, height: height)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-            .accessibilityLabel("\(count) more pictures")
+        Button(action: open) {
+            Text("+\(count)")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 56, height: height)
+                .background(Color.primary.opacity(hover ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("Show all pictures")
+        .accessibilityLabel("\(count) more pictures")
     }
 }

@@ -7,6 +7,8 @@ struct MarkdownView: View {
     let text: String
     /// Older replies longer than 40 lines fold to 14 lines. The latest reply never folds.
     var foldable = false
+    /// Find marks in `text`. A reply that has the current one is shown whole.
+    var marks: [FindMark] = []
     @AppStorage(ReadingSize.key, store: AppDefaults.store) private var sizeRaw = ReadingSize.m.rawValue
     @State private var expanded = false
     @AppStorage(ReadingWidth.key, store: AppDefaults.store) private var widthRaw = ReadingWidth.medium.rawValue   // re-renders when the width changes
@@ -18,9 +20,9 @@ struct MarkdownView: View {
     var body: some View {
         let _ = Self.bodies += 1
         let lines = MarkdownCache.blocksAndLines(for: text, size: size).lines
-        let fold = foldable && !expanded && lines > 40
+        let fold = foldable && !expanded && lines > 40 && !marks.contains(where: \.current)
         VStack(alignment: .leading, spacing: 0) {
-            MessageText(content: .markdown(text, size: size), maxHeight: fold ? size.line * 14 : nil)
+            MessageText(content: .markdown(text, size: size), maxHeight: fold ? size.line * 14 : nil, marks: marks)
             if foldable && lines > 40 {
                 Button { withAnimation(.snappy(duration: 0.15)) { expanded.toggle() } } label: {
                     HStack(spacing: 4) {

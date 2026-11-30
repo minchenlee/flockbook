@@ -4,7 +4,7 @@ import SwiftUI
 
 extension ContentTests {
     /// Pictures from the log: sizes from the ref before they load (the row keeps its height), thumbnails in the owner's
-    /// bubble and under a tool group, a bounded cache, and the Quick Look file (mode 600, gone when closed).
+    /// bubble and under a tool group, a bounded cache, "Picture not available", and the "Open picture" copy (mode 600).
     static func pictures() async {
         var failures = 0
         func step(_ n: String, _ ok: Bool) { if !ok { failures += 1 }; print("pictures-test: \(n) \(ok ? "ok" : "FAIL")") }
@@ -20,16 +20,15 @@ extension ContentTests {
         func json(_ o: Any) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes]), as: UTF8.self) }
         func image(_ d: Data) -> [String: Any] { ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": d.base64EncodedString()]] }
 
-        // Sizes: the bubble's thumbnails are at most 120 pt high, a lone tool picture at most 480 pt (or the column) wide,
-        // and neither is drawn larger than its pixels.
+        // Sizes: thumbnails are at most 120 pt high, 48 under a folded tool group (A2), never larger than their pixels.
         func s(_ c: CGSize) -> String { "\(Int(c.width))x\(Int(c.height))" }
         func ref(_ w: Int, _ h: Int) -> LogImage.Ref { LogImage.Ref(format: .png, width: w, height: h, offset: 0, index: 0, digest: 0) }
         step("thumb 400x200 -> 240x120 (\(s(PictureLayout.thumb(ref(400, 200)))))", s(PictureLayout.thumb(ref(400, 200))) == "240x120")
         step("thumb 2880x1800 -> 192x120", s(PictureLayout.thumb(ref(2880, 1800))) == "192x120")
         step("thumb 100x50 stays 100x50", s(PictureLayout.thumb(ref(100, 50))) == "100x50")
-        step("tool 1200x600 -> 480x240 (\(s(PictureLayout.fit(ref(1200, 600), maxWidth: 480))))", s(PictureLayout.fit(ref(1200, 600), maxWidth: 480)) == "480x240")
-        step("tool 1200x600 in a 300 pt column -> 300x150", s(PictureLayout.fit(ref(1200, 600), maxWidth: 300)) == "300x150")
-        step("tool 32x16 stays 32x16", s(PictureLayout.fit(ref(32, 16), maxWidth: 480)) == "32x16")
+        step("folded tool 1200x600 -> 96x48 (\(s(PictureStrip.size(ref(1200, 600), maxWidth: 480, folded: true))))", s(PictureStrip.size(ref(1200, 600), maxWidth: 480, folded: true)) == "96x48")
+        step("open tool 1200x600 -> 240x120", s(PictureStrip.size(ref(1200, 600), maxWidth: 480, folded: false)) == "240x120")
+        step("folded tool 32x16 stays 32x16", s(PictureStrip.size(ref(32, 16), maxWidth: 480, folded: true)) == "32x16")
         step("a broken size (0 high) draws nothing", s(PictureLayout.thumb(ref(10, 0))) == "0x0")
 
         // A synthetic log: the owner pastes a red picture, a tool returns a blue one.
@@ -69,7 +68,7 @@ extension ContentTests {
         call.images = [toolRef]
         let chips = ChipGroup(chips: [ToolChip(symbol: "doc", text: "Read a file", calls: [call])], maxWidth: 700)
         let cb = await height(chips), ca = await height(chips.environment(\.logURL, url))
-        step("tool group height before load \(cb) = after \(ca), picture 240 high", cb >= 26 + 240 && abs(cb - ca) < 0.5)
+        step("folded tool group height before load \(cb) = after \(ca), picture 48 high", cb >= 26 + 48 && cb < 26 + 120 && abs(cb - ca) < 0.5)
 
         // Decoded once, kept in a bounded cache; a ref that does not match the file loads nothing.
         let cache = PictureCache()   // independent of asynchronous thumbnails in the height fixtures
@@ -189,7 +188,7 @@ extension ContentTests {
              atBottom == 0 && atTop >= 1 && gone == 0)
         step("conversation list: scrolled back, the picture loads again (\(back))", back >= 1)
 
-        // On screen: the red thumbnail right of centre, the blue picture 480 pt wide on the left.
+        // On screen: the red thumbnail right of centre, the blue one small (folded group, 96 pt) on the left.
         let view = ZStack { Color(nsColor: .textBackgroundColor); ConversationView(items: items, agentName: "claude", hasLog: true) }
             .environment(\.logURL, url).environment(\.flatGlass, true)
         let (win, _) = offscreen(view, NSSize(width: 900, height: 1100))
@@ -208,10 +207,10 @@ extension ContentTests {
             let k = CGFloat(rep.pixelsWide) / 900
             let redW = CGFloat((redX.max() ?? 0) - (redX.min() ?? 0)) / k, blueW = CGFloat((blueX.max() ?? 0) - (blueX.min() ?? 0)) / k
             step("owner's picture drawn right of centre, ~240 pt (\(Int(redW)))", !redX.isEmpty && CGFloat(redX.min()!) / k > 450 && abs(redW - 240) < 6)
-            step("tool picture drawn on the left, ~480 pt (\(Int(blueW)))", !blueX.isEmpty && CGFloat(blueX.min()!) / k < 200 && abs(blueW - 480) < 6)
+            step("tool picture drawn on the left, folded ~96 pt (\(Int(blueW)))", !blueX.isEmpty && CGFloat(blueX.min()!) / k < 200 && abs(blueW - 96) < 4)
         } else { step("window picture", false) }
 
-        // Quick Look gets a private copy: mode 600 in a 700 folder, removed when the preview closes or the next opens.
+        // "Open picture" writes a private copy: mode 600 in a 700 folder; the next one removes it.
         let data = LogImage.read(userRef, from: url) ?? Data()
         let a = PictureFiles.write(data, format: .png), b = PictureFiles.write(data, format: .png)
         let mode = b.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.posixPermissions] as? Int }
@@ -220,7 +219,7 @@ extension ContentTests {
              b?.pathExtension == "png" && b.flatMap { try? Data(contentsOf: $0) } == data && mode == 0o600 && dmode == 0o700)
         step("opening another removes the first", a.map { !FileManager.default.fileExists(atPath: $0.path) } == true)
         if let b { PictureFiles.remove(b) }
-        step("closing removes it", b.map { !FileManager.default.fileExists(atPath: $0.path) } == true)
+        step("remove removes it", b.map { !FileManager.default.fileExists(atPath: $0.path) } == true)
 
         // The folder is never a symlink: a link to another folder is refused, and nothing in that folder is removed.
         let fm = FileManager.default
@@ -236,21 +235,27 @@ extension ContentTests {
         try? Data().write(to: plain)
         step("a file in the folder's place is refused", PictureFiles.write(data, format: .png, in: plain) == nil)
 
-        // Quick Look work that finishes after the picture went away leaves no file.
-        let qdir = dir.appendingPathComponent("ql", isDirectory: true)
-        let late = PreviewOpener(dir: qdir)
-        late.open(userRef, from: url)
-        late.close()
-        try? await Task.sleep(for: .milliseconds(600))
-        let lateFiles = (try? fm.contentsOfDirectory(atPath: qdir.path)) ?? []
-        step("a preview closed before it was written leaves no file (\(lateFiles.count))", late.preview == nil && lateFiles.isEmpty)
-        let shown = PreviewOpener(dir: qdir)
-        shown.open(userRef, from: url)
-        try? await Task.sleep(for: .milliseconds(600))
-        let opened = shown.preview.map { fm.fileExists(atPath: $0.path) } == true
-        let openedURL = shown.preview
-        shown.close()
-        step("an opened preview has its file; closing removes it", opened && openedURL.map { !fm.fileExists(atPath: $0.path) } == true)
+        // "Open picture": the copy goes to the default app (recorded here, nothing is started) and stays after the click.
+        let qdir = dir.appendingPathComponent("open", isDirectory: true)
+        var launched: [URL] = []
+        let keep = PictureOpen.launch
+        PictureOpen.launch = { launched.append($0) }
+        let copy = await PictureOpen.original(userRef, from: url, in: qdir)
+        let missing = await PictureOpen.original(wrong, from: url, in: qdir)
+        PictureOpen.launch = keep
+        step("Open picture opens a copy of the original (\(launched.map(\.lastPathComponent)))",
+             copy != nil && launched == [copy!] && copy.flatMap { try? Data(contentsOf: $0) } == data)
+        step("a picture the log no longer has opens nothing", missing == nil && launched.count == 1)
+
+        // A picture the log no longer has: the tile says "Picture not available" (not the placeholder forever).
+        Thumbnail.probe = true; Thumbnail.failures = []
+        PictureCache.shared.removeAll()
+        let (failWin, _) = offscreen(LogPicture(ref: wrong, size: CGSize(width: 120, height: 60)).environment(\.logURL, url), NSSize(width: 120, height: 60))
+        let failed = await CheckWait.until { !Thumbnail.failures.isEmpty }
+        capture(failWin, to: "\(Self.dir)/pictures-not-available.png")
+        failWin.contentView = nil; failWin.orderOut(nil)
+        Thumbnail.probe = false
+        step("a picture that cannot be read is \"not available\" (\(Thumbnail.failures.count))", failed)
         print("pictures-test: picture \(shot)")
         finish(failures)
     }

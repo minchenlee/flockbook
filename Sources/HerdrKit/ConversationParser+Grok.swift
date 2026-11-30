@@ -26,6 +26,22 @@ extension ConversationParser {
         switch kind {
         case "user_message_chunk", "agent_message_chunk":
             let content = u["content"] as? [String: Any]
+            if content?["type"] as? String == "image" {
+                // The owner's picture: on the prompt it comes with (before or after its text chunks).
+                let pics = LogImage.refs(LogImage.found(grok: u), offset: offset).map(\.ref)
+                if pics.isEmpty { return }
+                if let o = grok.open, o.kind == kind, run.isEmpty, o.at == done.count - 1 {
+                    done[o.at].images += pics
+                    return
+                }
+                guard kind == "user_message_chunk" else { return }
+                flush()
+                var it = ConversationItem(id: bid, kind: Self.grokText(kind, ""), timestamp: lineTS)
+                it.images = pics
+                done.append(it)
+                grok.open = (kind, done.count - 1, "")
+                return
+            }
             guard content?["type"] as? String == "text", let piece = content?["text"] as? String else { return }
             if let o = grok.open, o.kind == kind, run.isEmpty, o.at == done.count - 1 {
                 let text = o.text + piece

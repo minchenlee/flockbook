@@ -99,6 +99,14 @@ struct HerdrDeskApp: App {
             let dir = args[i + 1]
             DispatchQueue.main.async { SnapshotRunner.runResources(dir: dir) }
         }
+        if let i = args.firstIndex(of: "--snapshot-find"), args.indices.contains(i + 1) {
+            let dir = args[i + 1]
+            DispatchQueue.main.async { SnapshotRunner.runFind(dir: dir) }
+        }
+        if let i = args.firstIndex(of: "--snapshot-viewer"), args.indices.contains(i + 1) {
+            let dir = args[i + 1]
+            DispatchQueue.main.async { SnapshotRunner.runViewer(dir: dir) }
+        }
         if let i = args.firstIndex(of: "--snapshot-queued"), args.indices.contains(i + 1) {
             let dir = args[i + 1]
             DispatchQueue.main.async { SnapshotRunner.runQueued(dir: dir) }
@@ -308,6 +316,11 @@ struct DeskCommands: Commands {
             Button("Search…") { model.screen = .search }.keyboardShortcut("k")
             Button("Needs You") { model.screen = .inbox }.keyboardShortcut("i", modifiers: [.command, .shift])
             Button("Resources") { model.toggleResources() }.keyboardShortcut("r", modifiers: [.command, .shift])
+            Divider()
+            // The chat's find bar: Next is the older match (up the chat), as the mod.
+            Button("Find in Chat…") { model.openFind() }.keyboardShortcut("f")
+            Button("Find Next") { model.findStep(1) }.keyboardShortcut("g").disabled(!model.find.open)
+            Button("Find Previous") { model.findStep(-1) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(!model.find.open)
         }
         // The app has no Help book: the Help menu's item opens the shortcuts panel instead (the menu keeps its search field).
         CommandGroup(replacing: .help) {
@@ -346,6 +359,13 @@ struct RootView: View {
     var flatSidebarWidth: CGFloat = 250
     var body: some View {
         content
+            // Pictures open in one viewer over the whole window (C2).
+            .environment(\.openPictures, { model.openPictures($0, $1, $2) })
+            .overlay {
+                if let v = model.viewer {
+                    PictureViewerView(viewer: v, step: { model.viewerStep($0) }, close: { model.closeViewer() })
+                }
+            }
             // Workspace modals live here, once: the sidebar can be on screen twice (docked and the hover peek).
             .sheet(isPresented: Binding(get: { model.newWorkspaceOpen }, set: { model.newWorkspaceOpen = $0 })) { NewWorkspaceSheet().environment(model) }
             .confirmationDialog("Close workspace “\(model.closingWorkspace?.label ?? "")”?",

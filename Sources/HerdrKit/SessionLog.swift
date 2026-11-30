@@ -23,6 +23,16 @@ public final class SessionLog: Sendable {
 
     /// The log file the tailer reads; nil until `snapshots` found it. For a remote log: the local mirror file.
     public var url: URL? { state.lock.withLock { state.url } }
+    /// For a remote log: the first byte the mirror holds (a search reads nothing before it; `.max` before the mirror is
+    /// filled). nil for a log on this Mac.
+    public var mirrorStart: UInt64? {
+        guard remote != nil else { return nil }
+        return state.lock.withLock { state.loaded ? state.start : .max }
+    }
+
+    /// Where the loaded part of the log starts (its first line); nil before the first read. A jump window that reaches it
+    /// joins the loaded rows.
+    public var loadedStart: UInt64? { state.lock.withLock { state.loaded ? state.start : nil } }
 
     /// Where an agent keeps its logs (the search root for an id).
     /// Grok Build: `$GROK_HOME/sessions`, else `~/.grok/sessions`.
@@ -378,7 +388,7 @@ public final class SessionLog: Sendable {
                             mirrorFilled = await m.isFilled
                         }
                     } else if url == nil { url = SessionLog.locate(agent: agent, sessionId: id, dir: dir) }
-                    if let url { state.lock.withLock { state.url = url } }
+                    if let url { state.lock.withLock { state.url = url }; parser.fileRoot = url.deletingLastPathComponent().path }
                     if let url, remote == nil, !watch.armed { watch.arm(path: url.path) }
                     if url == nil {
                         report(.missing)
@@ -443,6 +453,7 @@ public final class SessionLog: Sendable {
                             return (state.start, state.consumed)
                         }) {
                             parser = ConversationParser()
+                            parser.fileRoot = url.deletingLastPathComponent().path
                             try? fh.seek(toOffset: from)
                             let data = (try? fh.read(upToCount: Int(to - from))) ?? Data()
                             var pos = from

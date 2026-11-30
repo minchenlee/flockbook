@@ -16,11 +16,15 @@ final class AppModel {
     let summaryModels = SummaryModels()
     /// The Resources panel (`ResourcesPanel.swift`).
     let resources = ResourcesModel()
+    /// The chat's find bar (`FindBar.swift`).
+    let find = FindModel()
     /// Remote access; nil in checks and previews (they never listen).
     var remote: RemoteHub?
-    var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false }; updateVisibleSessions() } }
-    var workspaceID: String? { didSet { updateVisibleSessions() } }
-    var tabID: String? { didSet { updateVisibleSessions() } }
+    /// The picture viewer that is open (`PictureViewer.swift`); another screen, workspace or tab closes it.
+    var viewer: PictureViewer?
+    var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false; find.drop() }; if screen != oldValue { closeViewer() }; updateVisibleSessions() } }
+    var workspaceID: String? { didSet { if workspaceID != oldValue { closeViewer() }; updateVisibleSessions() } }
+    var tabID: String? { didSet { if tabID != oldValue { closeViewer() }; updateVisibleSessions() } }
     var showTerminal = false
     /// The Settings page covers the screen under it (`underSettings` in its views): nothing there sends to a pane.
     var coveredBySettings: Bool { screen == .settings }
