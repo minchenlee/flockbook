@@ -60,7 +60,10 @@ export function label(s) {
   const searching = s.more ? `Searching… ${Math.floor(progress(s) * 100)}%` : "";
   if (!s.matches.length) return { count: s.more ? "" : s.error ? "Search failed" : "No results", searching };
   const total = `${s.matches.length}${s.capped ? "+" : ""}`;
-  return { count: `${s.cur + 1} / ${total}`, searching };
+  // Counted from the top of the chat (the oldest is 1), as it reads, once all of them are known; while the search
+  // still goes on (or stopped at the cap) the total is not, and the newest is 1.
+  const n = s.more || s.capped ? s.cur + 1 : s.matches.length - s.cur;
+  return { count: `${n} / ${total}`, searching };
 }
 
 // The match shown, or null.

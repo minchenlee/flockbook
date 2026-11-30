@@ -83,7 +83,7 @@ test("a hit near the end joins the tail at once; another log or Back to newest c
 const hit = (row, at, line = 0) => ({ type: "hit", row, k: "assistant", at, line, upto: line + 1 });
 const part = (hits, end) => ({ lines: hits, end: { type: "end", ok: true, path: "/l", hits: hits.length, capped: false, ...end } });
 
-test("the find bar counts matches newest first while the parts come in", () => {
+test("the find bar counts newest first while the parts come in, from the top once all are read", () => {
   const s = newFind("  word ", 1);
   assert.equal(s.q, "word");
   assert.deepEqual(searchFrom(s), { before: null, path: null });
@@ -99,7 +99,8 @@ test("the find bar counts matches newest first while the parts come in", () => {
   assert.equal(current(s).row, "r5");
   applySearch(s, part([hit("r1", [[1, 5]])], { before: 0, size: 1000, more: false }), { before: 600, path: "/l" });
   assert.equal(progress(s), 1);
-  assert.deepEqual(label(s), { count: "3 / 4", searching: "" });
+  // r5 is the third newest of 4: the second from the top.
+  assert.deepEqual(label(s), { count: "2 / 4", searching: "" });
   assert.equal(step(s, 1).row, "r1");
   assert.equal(step(s, 1).row, "r9", "wraps once all is read");
   assert.equal(step(s, -1).row, "r1");

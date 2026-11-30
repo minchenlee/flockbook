@@ -2,13 +2,14 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { fake, reset } from "./stub/herdr.mjs";
-import { textOf, calls } from "./stub/ui.mjs";
+import { textOf, calls, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import { ChatView } from "../mods/flockbook/chat.js";
 import { forgetCommands } from "../mods/flockbook/sidecar.js";
 import { KEY_FIND, KEY_SCREEN, KEY_WIN_H } from "../mods/flockbook/state.js";
 import { textY } from "../mods/flockbook/estimate.js";
+import { placement, findColumn, KEY_FIND_ON, PANEL_W } from "../mods/flockbook/resources.js";
 
 const jlEnd = (cmd, end, ...lines) => ({ code: 0, stdout: [{ type: "header", protocol: 1, sidecar: "0.1.0", command: cmd }, ...lines, { type: "end", ok: true, ...end }]
   .map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
@@ -59,7 +60,8 @@ test("⌘F opens the bar; a search counts and marks; Enter jumps into an older p
   const s = asked.find((a) => a[0] === "search");
   assert.equal(arg(s, "--q"), "Find"); assert.equal(arg(s, "--before"), null);
   // The newest match is shown, in its row, and marked.
-  assert.match(textOf(v.render(cx)), /1 \/ 2/);
+  // All read: counted from the top, so the newest of 2 is 2.
+  assert.match(textOf(v.render(cx)), /2 \/ 2/);
   assert.deepEqual(v.findBar.marks("a1"), [{ start: 4, end: 8, current: true }]);
   assert.deepEqual(calls.at(-1), ["scroll_to_item", 1, "center"]);
   assert.equal(v.follow, false);
@@ -70,7 +72,7 @@ test("⌘F opens the bar; a search counts and marks; Enter jumps into an older p
   assert.deepEqual(v.feed().rows.map((r) => r.id), ["o1"]);
   assert.deepEqual(calls.at(-1), ["scroll_to_item", 0, "center"]);
   const shown = textOf(v.render(cx));
-  assert.match(shown, /2 \/ 2/); assert.match(shown, /Showing an older part of the conversation/); assert.match(shown, /Back to newest/);
+  assert.match(shown, /1 \/ 2/); assert.match(shown, /Showing an older part of the conversation/); assert.match(shown, /Back to newest/);
   // The cards and the poll still see the live rows.
   v.lastPoll = 0; await v.poll(cx);
   assert.deepEqual(v.feed().rows.map((r) => r.id), ["o1"], "the window stays while the tail is read");
@@ -224,7 +226,7 @@ test("a tall reply as the last row, two matches in it: each step cuts it again, 
   assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
   assert.ok(Math.abs(near(at1) - view / 2) < 40);
   const cut1 = v.split.cut;
-  assert.equal(textOf(v.render(cx)).includes("1 / 2"), true);
+  assert.equal(textOf(v.render(cx)).includes("2 / 2"), true);
   // ↓ (older): the upper match; the same row is cut again, higher up.
   v.findBar.input._h.submit({}, cx); await cx.settle();
   assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
@@ -233,4 +235,94 @@ test("a tall reply as the last row, two matches in it: each step cuts it again, 
   const items = v.items(v.feed().rows);
   assert.equal(items.length, 3); assert.equal(items[1].h + items[2].h, v.height(row1));
   assert.equal(v.findBar.marks("a1").find((m) => m.current).start, at2);
+});
+
+// A tall reply with one long paragraph (one source line) and the match in an inline code path deep inside it.
+function tallParagraph(asked, q) {
+  const words = Array.from({ length: 600 }, (_, i) => (i === 520 ? "`hg-ops-" + q + "-32/run.sh`" : "word" + i)).join(" ");
+  const text = "Notes:\n\n" + words + "\n\nDone.";
+  const at = text.indexOf(q);
+  helper(asked);
+  const base = fake.exec;
+  fake.exec = (cmd, args) => {
+    if (args[0] === "search") return jlEnd("search", { path: P, before: 0, size: 9000, hits: 1, more: false, capped: false },
+      { type: "hit", row: "a1", k: "assistant", at: [[at, at + q.length]], line: 6000, upto: 6100 });
+    if (args[0] === "feed" && !arg(args, "--before") && !arg(args, "--after")) return jl("feed", { type: "log", agent: "claude", path: P, start: 5000, size: 9000, cursor: "c1" },
+      { type: "splice", at: 0, count: 2 }, row("u1", "user", "hello"), row("a1", "assistant", text));
+    return base(cmd, args);
+  };
+  return { text, at };
+}
+async function openAndFind(cx, v, q) {
+  fake.shared[KEY_FIND] = { c: "find", at: 1 };
+  keyTimer(cx).f(cx); await cx.settle();
+  v.findBar.input.set_value(q); v.findBar.input._h.change({}, cx);
+  v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
+}
+
+test("a match in inline code deep in one long paragraph: measured to the match, not to the paragraph's start; marked in the part shown", async () => {
+  const asked = [];
+  const { at } = tallParagraph(asked, "test");
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  await openAndFind(cx, v, "test");
+  const row1 = v.feed().rows[1], view = (fake.shared[KEY_WIN_H] ?? 800) - 120;
+  assert.ok(v.height(row1) > 2 * view);
+  // The paragraph starts near the row's top: measured from there the match would be off screen, far below.
+  assert.ok(textY(row1, v.colWidth(), at, 1, 1) > 1.5 * view, "the match's line is far below the paragraph's start");
+  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
+  const y = textY(row1, v.colWidth(), at, 1, 1) - v.split.cut;
+  assert.ok(Math.abs(y - view / 2) < 40, `near the middle (${y})`);
+  // The second part draws the row's text with the mark on the match.
+  const md = [];
+  const walk = (e) => { if (!e || typeof e !== "object") return; if (e.tag === "md") md.push(e); (e.kids || []).forEach(walk); };
+  for (const it of lastListItems(v, cx)) walk(it);
+  const part2 = md.filter((e) => String(e._a.id).includes("~part2"));
+  assert.ok(part2.length, "the second part has its own views");
+  assert.ok(part2.some((e) => (e._a.marks || []).length), "and the mark");
+});
+function lastListItems(v, cx) {
+  const root = v.render(cx);
+  const list = (function find(e) { if (!e || typeof e !== "object") return null; if (e.tag === "vl") return e; for (const k of e.kids || []) { const f = find(k); if (f) return f; } return null; })(root);
+  return list._args.render({ start: 0, end: list._args.n });
+}
+
+test("↑ goes up the chat (older), ↓ down (newer)", async () => {
+  const asked = []; helper(asked);
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  await openAndFind(cx, v, "find");
+  assert.equal(v.findBar.s.cur, 0);
+  byId(v.render(cx), "find-prev")._h.on_click({}, cx); await cx.settle();
+  assert.equal(v.findBar.s.cur, 1, "↑: the older match");
+  assert.match(textOf(v.render(cx)), /1 \/ 2/, "the upper one is 1");
+  byId(v.render(cx), "find-next")._h.on_click({}, cx); await cx.settle();
+  assert.equal(v.findBar.s.cur, 0, "↓: the newer match");
+  assert.match(textOf(v.render(cx)), /2 \/ 2/);
+});
+
+test("the find bar sits at the top of the Resources column; Resources starts under it; a narrow chat keeps it in the column", async () => {
+  // Wide: a column right of the reading column, as wide as the Resources window.
+  const col = findColumn(1400), p = placement(1400, 900, 0, 0, 1400, 150);
+  assert.deepEqual([col.right + col.width, col.width, col.y], [p.right, p.width, p.at.y]);
+  const under = placement(1400, 900, 0, 0, 1400, 150, true);
+  assert.equal(under.at.y, p.at.y + 32 + 12);
+  assert.equal(under.at.y + under.height, p.at.y + p.height, "the same bottom");
+  // Narrow or no room right of the column: no column, Resources does not move.
+  assert.equal(findColumn(1000), null);
+  assert.equal(placement(1000, 900, 0, 0, 1000, 150, true).at.y, placement(1000, 900, 0, 0, 1000, 150).at.y);
+  const asked = []; helper(asked);
+  const cx = fakeCx(); const v = new ChatView(cx);
+  await cx.settle();
+  v.width = 1400;
+  await openAndFind(cx, v, "find");
+  assert.equal(fake.shared[KEY_FIND_ON], true);
+  const root = v.render(cx), bar = byId(root, "find");
+  assert.ok("absolute" in bar._a, "floats");
+  assert.equal(bar._a.w, col.width); assert.equal(bar._a.right, col.right);
+  assert.equal(root.kids.at(-1), bar, "drawn last, over the list");
+  v.width = 900; assert.equal(v.findBar.floating(), null);
+  assert.ok(!("absolute" in byId(v.render(cx), "find")._a));
+  v.findBar.close(cx);
+  assert.equal(fake.shared[KEY_FIND_ON], false);
 });

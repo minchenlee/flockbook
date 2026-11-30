@@ -1,18 +1,23 @@
-// The chat's find bar (⌘F, docs/protocol.md `search`): an input under the top bar with "3 / 120", ↑ ↓ and ×.
-// Enter (⌘G) goes to the next match, older; ⇧Enter (⇧⌘G) to the previous one, newer. Esc closes the bar and goes back
+// The chat's find bar (⌘F, docs/protocol.md `search`): an input with "3 / 120", ↑ ↓ and ×, at the top of the
+// Resources column (or the reading column's right edge when there is no room for that column).
+// Enter (⌘G) and ↑ go to the next match, older (up the chat); ⇧Enter (⇧⌘G) and ↓ to the previous one, newer. Esc closes the bar and goes back
 // to where the chat was. A match in a row not loaded opens a jump window there (feedstate.js openWindow). The state
 // of one search is find.js; this file asks the helper and draws.
 import { div, svg } from "gpui-kit";
 import { h_flex, Input, InputState } from "gpui-base";
-import { shared, notify } from "herdr";
+import { shared, setShared, notify } from "herdr";
 import * as sidecar from "./sidecar.js";
 import { newFind, searchFrom, applySearch, label, step, current, marksFor } from "./find.js";
 import { openWindow, closeWindow, liveRows } from "./feedstate.js";
 import { icon, shownScreen, KEY_FIND } from "./state.js";
+import { findColumn, KEY_FIND_ON, FIND_PILL_H } from "./resources.js";
+import { BAR_H } from "./top.js";
 
 export const FIND_CONTEXT = "FlockbookFind";
 export const FIND_CLOSE = "flockbook_find_close";
 const TYPE_MS = 250;   // a search starts this long after the last key
+// Open or not, for the Resources window: it starts under the bar when both are in its column.
+const setOn = (on) => { if (Boolean(shared(KEY_FIND_ON)) !== on) setShared(KEY_FIND_ON, on); };
 
 // Esc in the box: bound under the bar's key context, so it closes only the bar.
 let bound = false;
@@ -59,6 +64,7 @@ export class FindBar {
   open(cx) {
     if (!this.on) {
       this.on = true;
+      setOn(true);
       this.origin = { follow: this.chat.follow, row: this.chat.firstRow() };
       if (this.input.value().trim()) { this.dirty = true; this.typedAt = 0; }
       if (this.can !== true) cx.spawn(async (cx) => { this.can = await sidecar.hasCommand("search"); cx.notify(); });
@@ -83,7 +89,11 @@ export class FindBar {
   }
 
   // Another agent: the bar goes, the chat does the rest (switchTo).
-  drop() { this.on = false; this.s = null; this.origin = null; this.dirty = false; this.reading = null; }
+  drop() { if (this.on) setOn(false); this.on = false; this.s = null; this.origin = null; this.dirty = false; this.reading = null; }
+
+  // The bar's place: at the top of the Resources column (resources.js findColumn), or null (the reading column's
+  // right edge, in the flow).
+  floating() { return this.on ? findColumn(this.chat.width) : null; }
 
   // A new search for the box's text, newest first, part after part.
   start(cx) {
@@ -160,17 +170,22 @@ export class FindBar {
     const button = (id, child, act) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(12)
       .text_size(13).text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => act(cx)).child(child);
-    const pad = this.chat.columnPad();
-    return h_flex().id("find").w_full().pl(pad).pr(pad).pt(8).justify_end().on_mouse_down("left", stop)
-      .child(h_flex().id("find-bar").w(340).max_w_full().h(32).pl(12).pr(4).gap(4).items_center().rounded(16)
+    const col = this.floating(), pad = this.chat.columnPad();
+    const wrap = col
+      // In the Resources column, on top (resources.js findColumn); chat.js draws it last, over the list.
+      ? div().id("find").absolute().top(col.y - BAR_H).right(col.right).w(col.width)
+      : h_flex().id("find").w_full().pl(pad).pr(pad).pt(8).justify_end();
+    return wrap.on_mouse_down("left", stop)
+      .child(h_flex().id("find-bar").when(Boolean(col), (el) => el.w_full()).when(!col, (el) => el.w(340).max_w_full()).h(FIND_PILL_H).pl(12).pr(4).gap(4).items_center().rounded(16)
         .bg(t.raised).border(1).border_color(t.border).shadow_sm().text_size(13)
         .key_context(FIND_CONTEXT).on_action(FIND_CLOSE, (_e, cx) => this.close(cx))
         .child(svg(icon("search")).size(13).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().h_full().text_size(13).text_color(t.foreground)))
         .when(Boolean(l.searching), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(l.searching)))
         .when(Boolean(count), (el) => el.child(div().id("find-count").flex_none().text_size(12).text_color(t.muted).child(count)))
-        .child(button("find-prev", "↑", (cx) => this.go(-1, cx)))
-        .child(button("find-next", "↓", (cx) => this.go(1, cx)))
+        // The newest is at the bottom: ↑ goes up the chat (older, as Enter), ↓ down (newer, as ⇧Enter).
+        .child(button("find-prev", "↑", (cx) => this.go(1, cx)))
+        .child(button("find-next", "↓", (cx) => this.go(-1, cx)))
         .child(button("find-close", svg(icon("close")).size(12), (cx) => this.close(cx))));
   }
 }

@@ -554,7 +554,7 @@ export class ChatView {
       // No press stop on the content: an ancestor's stop_propagation on the left press makes TextView text
       // unselectable (Herdr 0.1.13 to 0.1.16 at least). No stop is needed: the block has no window_drag, only
       // the top bar above the screens moves the window.
-      .when(this.findBar.on, (el) => el.child(this.findBar.view(t, stop)))
+      .when(this.findBar.on && !this.findBar.floating(), (el) => el.child(this.findBar.view(t, stop)))
       .child(v_flex().flex_1().min_h(0)
         .child(this.appear.wrap(main, "chat-body", this.address, cx).flex_1().min_h(0).flex().flex_col()))
       .when(Boolean(this.helper.removeCard(t, this.refresh)), (el) => el.child(h_flex().w_full().px(16).pt(8).justify_center()
@@ -568,5 +568,7 @@ export class ChatView {
         // Its height: the Resources window ends above it (resources.js placement).
         return el.child(div().id("composer-size").w_full().on_mouse_down("left", stop).on_size_change(noteInputHeight).child(this.composer.render(currentAgent(), t)));
       })
+      // The find bar in the Resources column: last, so it draws over the list.
+      .when(Boolean(this.findBar.floating()), (el) => el.child(this.findBar.view(t, stop)))
   }
 }

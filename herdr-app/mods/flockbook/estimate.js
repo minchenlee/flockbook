@@ -271,8 +271,16 @@ export function rowHeight(row, width, open = false, k = 1, zoom = 1) {
 // it: the text before that line, measured. A line in a table counts the table's rows above it.
 export function textY(row, width, at, k = 1, zoom = 1) {
   const text = row.text || "";
-  const pre = at > 0 ? text.slice(0, text.lastIndexOf("\n", at - 1) + 1) : "";
-  const above = (w) => (pre ? markdownHeight(pre, w, null, k, zoom) : 0);
+  const from = at > 0 ? text.lastIndexOf("\n", at - 1) + 1 : 0;
+  const pre = text.slice(0, from);
+  // A long paragraph or list item is one source line that wraps to many: measure up to the match itself, less
+  // one line (the match's own). A table row does not wrap that way: its start is the place.
+  const inLine = at > from && !text.slice(from, at).trimStart().startsWith("|");
+  const lh = lineHeight(FS * k, zoom);
+  const above = (w) => {
+    const y = pre ? markdownHeight(pre, w, null, k, zoom) : 0;
+    return inLine ? Math.max(y, markdownHeight(text.slice(0, at), w, null, k, zoom) - lh) : y;
+  };
   switch (row.k) {
     case "user":
       if (row.from != null) return CHIP_ROW + CHIP_GAP + above(width - OPEN_INDENT);
