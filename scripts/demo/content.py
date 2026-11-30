@@ -18,6 +18,7 @@ Prompts answer keys (Claude only; see gen.interactive):
 """
 
 import resdemo  # the Resources demo agent (lighthouse-audit-docs); scripts/demo is on the path
+import picdemo  # the chat pictures demo agent (meadow-photos-dev)
 
 # ------------------------------------------------------------------ Orchard: storefront web app
 
@@ -1088,6 +1089,10 @@ WORKSPACES = [
         {"label": "harvest card", "panes": [
             {"name": "meadow-card-dev", "kind": "claude", "status": "done", "title": "Harvest card on small phones",
              "start": 24, "end": 5, "turns": MEADOW_CARD},
+        ]},
+        {"label": "photos", "panes": [
+            {"name": "meadow-photos-dev", "kind": "claude", "status": "done", "title": "Photo previews in the news feed",
+             "start": 40, "end": 6, "turns": picdemo.TURNS},
         ]},
         {"label": "widgets", "panes": [
             {"name": "meadow-widget-dev", "kind": "claude", "status": "working", "title": "Harvest widget",

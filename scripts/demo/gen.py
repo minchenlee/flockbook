@@ -17,6 +17,7 @@ import argparse, base64, datetime as dt, json, os, subprocess, sys, textwrap, ti
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import content  # noqa: E402
+import picdemo  # noqa: E402
 
 W = 100  # screen width; narrower than the pane, so the app's terminal sheet does not wrap it
 NS = uuid.UUID("6f1e9a52-3c1d-4b8e-9a8e-0d1f4c2b7a10")
@@ -24,11 +25,18 @@ PICTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pictures") 
 
 
 def picture(name):
-    """A Claude image block with scripts/demo/pictures/<name>."""
+    """A Claude image block with scripts/demo/pictures/<name>, or a picture picdemo draws."""
+    if picdemo.known(name):
+        data = base64.b64encode(picdemo.png(name)).decode()
+        return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
     with open(os.path.join(PICTURES, name), "rb") as f:
         data = base64.b64encode(f.read()).decode()
     mime = "image/jpeg" if name.endswith(".jpg") else "image/png"
     return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+
+
+def picture_size(name):
+    return len(picdemo.png(name)) if picdemo.known(name) else os.path.getsize(os.path.join(PICTURES, name))
 
 
 # ---------------------------------------------------------------- herdr
@@ -378,7 +386,7 @@ def claude_body(agent, cwd_label):
             if res is None:
                 out.append(f"  ⎿  {DIM}Running…{RESET}")
             elif op == "readimg":
-                out.append(f"  ⎿  Read image ({os.path.getsize(os.path.join(PICTURES, t[2])) / 1024:.1f}KB)")
+                out.append(f"  ⎿  Read image ({picture_size(t[2]) / 1024:.1f}KB)")
             elif name == "Read":
                 out.append(f"  ⎿  Read {len(t[2].splitlines())} lines")
             elif name == "Edit":
