@@ -26,6 +26,9 @@ const ROW = {
   // "assistant table" was [144, 165]: 22 px table lines (fix/cut-msg-table-list).
   // The image rows were 68 and 36: the "N images" line under the text was not counted (fix/user-image-row).
   "user": [222, 326], "user short": [68, 68], "user images": [91, 91], "user only images": [59, 59],
+  // New with pictures (feat/chat-images), as computed: the strip is 120 high (48 under a folded tool group); at
+  // 400 the user bubble's two pictures go on two lines.
+  "user pictures": [192, 318], "user only pictures": [160, 160], "tools pictures": [92, 92], "tools pictures open": [250, 250],
   "note": [40, 40], "note open": [148, 226], "assistant": [150, 150], "assistant table": [147, 169],
   "tools": [40, 40], "tools open": [126, 126], "sep": [40, 40], "footer": [30, 30], "status": [34, 34],
   "perm": [44, 44], "question": [44, 44], "other": [30, 30],
