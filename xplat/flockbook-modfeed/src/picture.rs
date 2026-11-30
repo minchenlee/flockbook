@@ -94,7 +94,12 @@ pub fn is_ours(name: &str) -> bool {
 }
 
 /// Makes the cache folder (mode 700).
+/// A link (to a shared folder, say) is refused: the cleanup deletes by file name there.
 fn folder(dir: &Path) -> std::io::Result<()> {
+    let plain = |d: &Path| std::fs::symlink_metadata(d).map(|m| m.is_dir() && !m.file_type().is_symlink());
+    if dir.exists() && !plain(dir)? {
+        return Err(std::io::Error::other("not a plain folder"));
+    }
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -356,6 +361,37 @@ mod tests {
         assert!(make(&o, &log, 25, 25, false, &dir).is_err(), "a file outside the log's folder is not read");
         let dotted = log_image::file_ref(&format!("file://{}/media/../../elsewhere.png", logs.display()), 0);
         assert!(dotted.is_none(), "no .. in a picture path");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_refused() {
+        let t = tempfile::tempdir().expect("tmp");
+        let shared = t.path().join("shared");
+        std::fs::create_dir_all(&shared).expect("mk");
+        let link = t.path().join("pictures");
+        std::os::unix::fs::symlink(&shared, &link).expect("link");
+        let (log, r) = log_with(t.path(), &png(4, 4));
+        assert_eq!(make(&r, &log, 10, 10, false, &link).map(|_| ()), Err("The picture folder cannot be written."));
+        assert_eq!(std::fs::read_dir(&shared).expect("rd").count(), 0, "nothing written there");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_pictures_plain_files_only_and_a_new_file_new_digest() {
+        let t = tempfile::tempdir().expect("tmp");
+        let fifo = t.path().join("pipe.png");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo").success());
+        let uri = |p: &Path| format!("file://{}", p.display());
+        assert!(log_image::file_ref(&uri(&fifo), 0).is_none(), "a FIFO is not opened (it would block)");
+        let p = t.path().join("shot.png");
+        std::fs::write(&p, png(5, 5)).expect("w");
+        let a = log_image::file_ref(&uri(&p), 0).expect("a");
+        std::fs::write(&p, png(5, 5)).expect("w");
+        let later = SystemTime::now() + Duration::from_secs(5);
+        std::fs::OpenOptions::new().append(true).open(&p).expect("o").set_modified(later).expect("mtime");
+        let b = log_image::file_ref(&uri(&p), 0).expect("b");
+        assert_ne!(a.digest, b.digest, "same path, new picture: a new digest");
     }
 
     #[test]

@@ -69,7 +69,9 @@ export async function picture(log, pic, box = null) {
 export async function openPicture(log, pic, run = exec, platform = window()?.platform) {
   const l = await picture(log, pic, null);
   if (l?.ok !== true || typeof l.path !== "string" || !l.path.startsWith("/")) return { why: l?.why || "The picture could not be opened." };
-  await run(platform === "macos" ? "open" : "xdg-open", [l.path]);
+  let r = null;
+  try { r = await run(platform === "macos" ? "open" : "xdg-open", [l.path]); } catch { r = null; }
+  if (!r || r.code !== 0) return { why: platform === "macos" ? "No app opened the picture." : "No app opened the picture (xdg-open)." };
   return { path: l.path };
 }
 export const status = (terminal) => call("status", ["--terminal", terminal, "--cache", cachePath()]);

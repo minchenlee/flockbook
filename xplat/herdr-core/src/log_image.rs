@@ -297,16 +297,23 @@ pub fn file_url_path(uri: &str) -> Option<String> {
 /// A picture file the log points at (`file://` URL): its size from the file's start. Nil when it cannot be read.
 pub fn file_ref(uri: &str, index: usize) -> Option<Ref> {
     let path = file_url_path(uri)?;
+    // A plain file only: opening a FIFO or a device would block the feed.
+    let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
     let f = std::fs::File::open(&path).ok()?;
     let mut head = Vec::with_capacity(FILE_HEAD);
     f.take(FILE_HEAD as u64).read_to_end(&mut head).ok()?;
     let (format, width, height) = header(&head)?;
-    Some(Ref { format, width, height, offset: None, index, digest: fingerprint(&path), file: Some(path) })
+    // The path with the file's length and time: a new picture written over the same path gets a new digest
+    // (and so a new thumbnail).
+    let at = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let digest = fingerprint(&format!("{path}\0{}\0{at}", meta.len()));
+    Some(Ref { format, width, height, offset: None, index, digest, file: Some(path) })
 }
 
 /// The picture file `r` points at, when it still has the ref's format and size.
 pub fn read_file(r: &Ref) -> Option<Vec<u8>> {
     let path = r.file.as_deref()?;
+    std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     let f = std::fs::File::open(path).ok()?;
     if f.metadata().ok()?.len() > MAX_FILE {
         return None;
