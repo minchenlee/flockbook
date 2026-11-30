@@ -35,6 +35,8 @@ aes-gcm = { version = "0.10", default-features = false, features = ["aes", "allo
 rand_core = { version = "0.6", features = ["getrandom"] }
 # phone: the QR code of the page's address (drawn as our own SVG; no image or renderer features).
 qrcode = { version = "0.14", default-features = false }
+# picture: thumbnails for the mod's chat (decode PNG/JPEG/WebP/GIF, scale, encode PNG). No other codecs.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -124,8 +124,10 @@ pub struct ImageRef {
     pub offset: Option<u64>,
     /// The picture's place in its line.
     pub index: usize,
-    /// The first 8 bytes of the SHA-256 of its base64 text.
+    /// The first 8 bytes of the SHA-256 of its base64 text (a file picture: of its path).
     pub digest: u64,
+    /// A picture the agent keeps as a file (agy's step media), not in the log line: its absolute path.
+    pub file: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

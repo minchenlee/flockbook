@@ -1,9 +1,9 @@
 // The "chat" view: the shown agent's conversation, from the sidecar's `feed` (docs/protocol.md).
 // The list is a virtual list with guessed heights (estimate.js): `list` measures rows itself, but it
 // cannot be scrolled from code, and the chat must open at the newest message. Every row shows in full.
-import { div, svg } from "gpui-kit";
+import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { theme, run, shared, setShared, settings } from "herdr";
+import { theme, run, shared, setShared, settings, appHome } from "herdr";
 import { currentAgent, machineOf, icon, SPIN_MS, FADE, shownScreen, watchEdge, noteWindowHeight, KEY_WIN_H } from "./state.js";
 import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
@@ -11,23 +11,24 @@ import * as sidecar from "./sidecar.js";
 import { emptyFeed, applyFeed, applyOlder, olderFrom, newerFrom, applyNewer, closeWindow, liveRows } from "./feedstate.js";
 import { FindBar } from "./findbar.js";
 import { notify } from "herdr";
-import { GUTTER, columnWidth, rowHeight, textY } from "./estimate.js";
+import { GUTTER, columnWidth, rowHeight, textY, pictureBox } from "./estimate.js";
+import { PictureLoader, showsPictures, stripLayout, stripHit, drawable } from "./pictures.js";
 import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWidth, bubbleTextWidth, CHIP_H, CHIP_PAD_Y, CHIP_GAP, OPEN_INDENT,
-  CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H } from "./metrics.js";
+  CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H, PIC_W, PIC_MAX } from "./metrics.js";
 import { Composer } from "./composer.js";
 import { markdownView, codeBlockAt } from "./mdblocks.js";
 import { textScale } from "./config.js";
 
 // Herdr's zoom: line heights round in zoomed px (estimate.js lineHeight).
 const appZoom = () => { const z = Number(settings?.()?.zoom); return z > 0 ? z : 1; };
-import { openMenu } from "./menu.js";
+import { openMenu, takeOpenPicture } from "./menu.js";
 import { Cards, wanted } from "./cards.js";
 import { startTop, BAR_H } from "./top.js";
 import { HelperUI, isRemoteProblem } from "./helpercard.js";
 import { pollGlance, glanceOn, glanceFor, glancedAt, seenFor, markSeen, summaryFor } from "./glance.js";
 import { arrive, sinceLeft, sinceCard } from "./since.js";
 import { KEY_JUMP, KEY_INPUT_H, term, readingLayout } from "./resources.js";
-
+import { openViewer } from "./viewer.js";
 // The key of a split row's second list item (ChatView.reveal): the row's id and this.
 const PART2 = "~part2";
 
@@ -98,6 +99,9 @@ export class ChatView {
     this.composer = new Composer(cx);
     this.composer.seen = (address) => { const f = this.feeds.get(address); return f ? { agent: f.agent ?? null, path: f.path ?? null } : null; };
     this.top = {}; startTop(cx, this.top);
+    // Thumbnails (pictures.js): asked of the helper from tick, at most 2 at a time.
+    this.pictures = new PictureLoader((log, pic, box) => sidecar.picture(log, pic, box), () => appHome());
+    this.press = null;   // the last left press in the list, for the click's hit test
     this.appear = new Appear();
     this.cards = new Cards(cx);
     this.helper = new HelperUI();
@@ -208,6 +212,8 @@ export class ChatView {
     const j = shared(KEY_JUMP);
     if (j?.at && j.at !== this.jumped) { this.jumped = j.at; if (term(j.terminal) === term(this.address)) this.pendingJump = { row: j.row, pages: 0, path: null, since: Date.now() }; }
     this.showJump(cx);
+    // "Open picture" in a chat menu (menu.js): opened here, where the work can finish.
+    const op = takeOpenPicture(this.openedPic); if (op) this.openedPic = op;
     // On the way in, the glance is asked now, not after the usual wait.
     if (screen === "chat") { const force = Boolean(this.arriving) && this.forced !== this.arriving; if (force) this.forced = this.arriving; cx.spawn((cx) => pollGlance(cx, force)); this.see(cx); }
     if (this.helper.changed()) cx.notify();
@@ -216,6 +222,7 @@ export class ChatView {
     cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed() ? liveRows(this.feed()) : null)));
     if (this.wantOlder) { this.wantOlder = false; cx.spawn((cx) => this.loadOlder(cx)); }
     if (this.wantNewer) { this.wantNewer = false; cx.spawn((cx) => this.loadNewer(cx)); }
+    cx.spawn((cx) => this.pictures.tick(() => cx.notify()));
     if (Date.now() - this.lastPoll >= POLL_MS) return this.poll(cx);
   }
 
@@ -263,7 +270,7 @@ export class ChatView {
     try {
       const t0 = now();
       const gen = f.gen;
-      const answer = await sidecar.older(f.address, before, f.path);
+      const answer = await sidecar.older(f.address, before, f.path, await this.picturesOn(f));
       record("feed.older", now() - t0);
       const added = applyOlder(f, answer, before, gen);
       // Following the end: rows added on top keep the end in view. Reading: the same row stays where it was.
@@ -283,7 +290,7 @@ export class ChatView {
     this.newerBusy = true;
     try {
       const gen = f.gen;
-      const answer = await sidecar.newer(f.address, from.after, from.until, f.path);
+      const answer = await sidecar.newer(f.address, from.after, from.until, f.path, await this.picturesOn(f));
       const added = applyNewer(f, answer, from.after, gen);
       // Only an answer that read and moved nothing: a failed read is asked again on the next scroll.
       if (!added && !answer.error && f.win && f.win.end === from.after) f.win.stuck = true;
@@ -300,9 +307,11 @@ export class ChatView {
     this.busy = true; this.lastPoll = Date.now();
     try {
       const t0 = now();
-      const answer = await sidecar.feed(f.address, f.cursor);
+      const answer = await sidecar.feed(f.address, f.cursor, this.hasPicture !== undefined && !machineOf(f.address) ? this.hasPicture : await this.picturesOn(f));
       const t1 = now();
+      const path = f.path;
       const at = applyFeed(f, answer);
+      if (f.path !== path) this.pictures.forget(f.path);
       record("feed.exec", t1 - t0);
       record("feed.apply", now() - t1, at >= 0 ? 1 : 0);
       if (at >= 0 && f === this.feed()) {
@@ -318,6 +327,15 @@ export class ChatView {
     if (this.follow && !f?.win) return;
     if (f) closeWindow(f);
     this.follow = true; this.toNewest(); cx.notify();
+  }
+
+  // Pictures for this terminal: on this machine, with a helper that has `picture`. Else the count ("2 images").
+  // The helper's answer is kept once it came, so a poll after the first reads the log at once.
+  async picturesOn(f) {
+    if (machineOf(f.address)) return false;
+    if (this.hasPicture !== undefined) return this.hasPicture;   // asked once: polls after it call feed at once
+    // An older helper (or one that did not answer) says false; that stays until the chat opens again.
+    return (this.hasPicture = await sidecar.hasCommand("picture"));
   }
 
   toNewest() {
@@ -350,7 +368,8 @@ export class ChatView {
         return h_flex().w_full().justify_end().py(ROW_PAD_Y)
           .child(v_flex().max_w(bubbleWidth(this.colWidth())).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).gap(BUBBLE_GAP).rounded(16).bg(t.raised).text_color(t.foreground)
             .child(md(row.text, bubbleTextWidth(this.colWidth())))
-            .when(Boolean(row.images), (el) => el.child(div().text_size(IMAGES_FS).text_color(t.muted).child(row.images === 1 ? "1 image" : `${row.images} images`))));
+            .when(showsPictures(row), (el) => el.child(h_flex().w_full().justify_end().child(this.strip(row, t, stripLayout(row.pics, bubbleTextWidth(this.colWidth()))))))
+            .when(!showsPictures(row) && Boolean(row.images), (el) => el.child(div().text_size(IMAGES_FS).text_color(t.muted).child(row.images === 1 ? "1 image" : `${row.images} images`))));
       case "assistant":
         return div().w_full().py(ROW_PAD_Y).text_color(t.foreground).child(md(row.text));
       case "tools": return this.tools(row, t);
@@ -402,7 +421,8 @@ export class ChatView {
           .child(oneLine(c.text))
           .when(running, (el) => el.child(svg(icon("spinner")).size(11).text_color(t.working).spin(SPIN_MS)))
           .child(div().text_color(t.dim).child(open ? "▴" : "▾")))));
-    if (!open) return box;
+    const pics = showsPictures(row) ? this.strip(row, t, stripLayout(row.pics, this.colWidth(), !open)) : null;
+    if (!open) return pics ? box.child(pics) : box;
     const calls = chips.flatMap((c) => c.calls || []);
     // One line a call: a row is CALL_H tall (estimate.js counts it so), and clips whatever does not fit.
     return box.child(v_flex().pl(OPEN_INDENT).gap(0).children(calls.map((k) => h_flex().h(CALL_H).overflow_hidden().gap(8).items_center().text_size(12)
@@ -410,7 +430,46 @@ export class ChatView {
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(k.summary)))
       .child(k.error ? div().flex_none().text_color(t.blocked).child("failed")
         : k.done ? svg(icon("check")).size(12).flex_none().text_color(t.done)
-        : svg(icon("spinner")).size(11).flex_none().text_color(t.working).spin(SPIN_MS)))));
+        : svg(icon("spinner")).size(11).flex_none().text_color(t.working).spin(SPIN_MS)))))
+      .when(Boolean(pics), (el) => el.child(pics));
+  }
+
+  // A row's pictures where stripLayout put them (the click's hit test reads the same layout). Each tile asks
+  // for its thumbnail (twice its size in px, for a sharp picture on a Retina screen); until it is there a plain
+  // tile, and "Picture not available" when the helper could not make it.
+  strip(row, t, layout) {
+    const log = this.feed()?.path ?? null, all = drawable(row.pics), z = appZoom();
+    // One box for every tile of a size (2× for sharp pictures): a resize draws the same file, not a new one.
+    const box = { w: Math.round(PIC_W * z * 2), h: Math.round(layout.maxH * z * 2) };
+    const tiles = layout.tiles.map((tile) => {
+      const s = log ? this.pictures.want(log, all[tile.i], box) : { failed: true };
+      const el = div().absolute().left(tile.x).top(tile.y).w(tile.w).h(tile.h).rounded(6).overflow_hidden().bg(t.chrome);
+      if (s.src) return el.child(image(s.src).w(tile.w).h(tile.h));
+      el.border(1).border_color(t.border);
+      return s.failed && tile.w >= 64 ? el.flex().items_center().justify_center().px(4).text_size(10.5).text_color(t.dim).child(div().truncate().child("Picture not available")) : el;
+    });
+    const m = layout.more;
+    if (m) tiles.push(div().absolute().left(m.x).top(m.y).w(m.w).h(m.h).rounded(6).bg(t.chrome).flex().items_center().justify_center()
+      .text_size(12.5).text_color(t.muted).child(`+${m.n}`));
+    return div().relative().flex_none().w(layout.w).h(layout.h).children(tiles);
+  }
+
+  // The picture at a press in a row's box (x, y in px against it, zoom taken off): { i } or { more: true }, or null.
+  pictureAt(row, x, y) {
+    const pad = Math.max(GUTTER, Math.floor((this.width - this.colWidth()) / 2));
+    const b = pictureBox(row, this.colWidth(), this.open.has(row.id), textScale(), appZoom());
+    return b ? stripHit(b.layout, x - pad - b.x, y - b.y) : null;
+  }
+
+  // Where the last left press was, against the row `i` of the list: from the list box's press, the scroll and the
+  // rows' heights. Null when there was none.
+  pressIn(i) {
+    const p = this.press;
+    if (!p || Date.now() - p.at > 2000) return null;
+    const rows = this.feed()?.rows ?? [];
+    let top = 0;
+    for (let j = 0; j < i; j++) top += this.height(rows[j]);
+    return { x: p.x, y: p.y + (this.scroll.offset?.()?.y ?? 0) - top };
   }
 
   // One list item: the guessed height and the reading column. A split row's second part: the row drawn whole,
@@ -434,8 +493,14 @@ export class ChatView {
     const i = rows.findIndex((r) => r.id === key);
     const row = rows[i], y = e?.local_position?.y;
     const y0 = typeof y === "number" && part2 && this.split?.id === key ? y + this.split.cut : y;
-    if (!row || !(row.k === "assistant" || row.k === "user")) return null;
-    const items = [];
+    if (!row) return null;
+    // On a picture: "Open picture" first (a tools row has no other item).
+    const z = appZoom(), lp = e?.local_position;
+    const cut = part2 && this.split?.id === key ? this.split.cut : 0;
+    const hit = lp && showsPictures(row) ? this.pictureAt(row, lp.x / z, lp.y / z + cut) : null;
+    const pic = hit?.i != null ? { label: "Open picture", act: "open-picture", args: { log: this.feed()?.path, pic: drawable(row.pics)[hit.i] } } : null;
+    if (!(row.k === "assistant" || row.k === "user")) return pic ? openMenu([pic]) : null;
+    const items = pic ? [pic] : [];
     const w = this.colWidth();
     const at = typeof y0 !== "number" ? null : row.k === "assistant" ? { y: y0 - ROW_PAD_Y, w }
       : row.from == null ? { y: y0 - ROW_PAD_Y - BUBBLE_PAD_Y, w: bubbleTextWidth(w) } : null;
@@ -449,6 +514,12 @@ export class ChatView {
     if (typeof key === "string" && key.endsWith(PART2)) key = key.slice(0, -PART2.length);
     const row = this.feed()?.rows.find((r) => r.id === key);
     if (!row) return;
+    // On a picture: the viewer on it (C2); on the "+N" tile: the viewer on the first one not shown. The rest of a
+    // tools row opens or closes the row. Right-click "Open picture" opens the original in the default app (C1).
+    const i = this.feed().rows.indexOf(row), at = showsPictures(row) ? this.pressIn(i) : null;
+    const hit = at ? this.pictureAt(row, at.x, at.y) : null;
+    this.press = null;
+    if (hit?.i != null || hit?.more) { openViewer(this.feed()?.path, row.pics, hit.more ? PIC_MAX : hit.i); return; }
     if (row.k === "tools" || (row.k === "user" && row.from != null)) {
       if (this.open.has(row.id)) this.open.delete(row.id); else this.open.add(row.id);
       cx.notify();
@@ -483,6 +554,8 @@ export class ChatView {
     const items = this.items(f.rows), n = items.length;
     const sizes = items.map((it) => it.h);
     const box = v_flex().relative().flex_1().min_h(0)
+      // A press, for the click's hit test (on_item_click names the row only). No stop: text stays selectable.
+      .on_mouse_down("left", (e) => { const p = e?.local_position, z = appZoom(); this.press = p ? { x: p.x / z, y: p.y / z, at: Date.now() } : null; })
       .on_scroll_wheel((e, cx) => {
         const up = e?.delta?.y > 0;
         if (this.follow && up) { this.follow = false; cx.notify(); }

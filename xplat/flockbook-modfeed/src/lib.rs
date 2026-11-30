@@ -12,6 +12,7 @@ pub mod locate;
 pub mod mdsplit;
 pub mod models;
 pub mod paste;
+pub mod picture;
 pub mod protocol;
 pub mod queue;
 pub mod remote;
