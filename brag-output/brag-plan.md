@@ -4,7 +4,7 @@
 **Angle:** an agent's replies are full of links and paths you need later; Resources keeps them in one list beside the chat.
 **Hook:** the conversation scrolls past fast; everything except the 13 things it pointed to dims. "Your agent pointed you to 13 things." → "Resources keeps them in one list." / "New in Flockbook v0.15 ⌘⇧R". No logo intro (owner, 12-02): the video opens on the feature.
 **Tone:** polished, calm, dark (the app's own grey theme, Inter + JetBrains Mono).
-**Format:** landscape 1920×1080, 30 fps, 32.2 s. The scenes are written in seconds and cut on the track's beat (147 BPM, 0.408 s).
+**Format:** landscape 1920×1080 (`brag.mp4`) and 4:5 1080×1350 for social feeds (`brag-4x5.mp4`, composition.html#45: captions wrap, the brand at the bottom, wide shots pulled back to fit the window), 30 fps, 32.2 s. The scenes are written in seconds and cut on the track's beat (147 BPM, 0.408 s).
 
 | Video | Composition | Scene | On screen |
 |---|---|---|---|
