@@ -91,14 +91,21 @@ pub fn int_value(v: Option<&Value>) -> Option<i64> {
 /// `JSONSerialization.data(withJSONObject:options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])`.
 pub fn pretty(v: &Value) -> String {
     let mut out = String::new();
-    write(v, 0, &mut out);
+    write(v, 0, &mut out, usize::MAX);
     out
 }
 
 /// `pretty` of an object, without copying it into a `Value`.
 pub fn pretty_obj(o: &Obj) -> String {
+    pretty_obj_upto(o, usize::MAX)
+}
+
+/// The start of `pretty_obj`: writing stops once more than `cap` bytes are out (a few more may follow, up to the end
+/// of the char or token being written). Every byte written is the same as in `pretty_obj`, so a cut at `cap` or
+/// before reads the same; a call's input of a large file is not written whole only to be cut.
+pub fn pretty_obj_upto(o: &Obj, cap: usize) -> String {
     let mut out = String::new();
-    write_obj(o, 0, &mut out);
+    write_obj(o, 0, &mut out, cap);
     out
 }
 
@@ -108,41 +115,50 @@ fn indent(n: usize, out: &mut String) {
     }
 }
 
-fn write(v: &Value, depth: usize, out: &mut String) {
+fn write(v: &Value, depth: usize, out: &mut String, cap: usize) {
+    if out.len() > cap {
+        return;
+    }
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => out.push_str(&number(n)),
-        Value::String(s) => string(s, out),
+        Value::String(s) => string(s, out, cap),
         Value::Array(a) => {
             out.push_str("[\n");
             for (i, x) in a.iter().enumerate() {
+                if out.len() > cap {
+                    return;
+                }
                 if i > 0 {
                     out.push_str(",\n");
                 }
                 indent(depth + 1, out);
-                write(x, depth + 1, out);
+                write(x, depth + 1, out, cap);
             }
             out.push('\n');
             indent(depth, out);
             out.push(']');
         }
-        Value::Object(o) => write_obj(o, depth, out),
+        Value::Object(o) => write_obj(o, depth, out, cap),
     }
 }
 
-fn write_obj(o: &Obj, depth: usize, out: &mut String) {
+fn write_obj(o: &Obj, depth: usize, out: &mut String, cap: usize) {
     out.push_str("{\n");
     let mut keys: Vec<&String> = o.keys().collect();
     keys.sort();
     for (i, k) in keys.iter().enumerate() {
+        if out.len() > cap {
+            return;
+        }
         if i > 0 {
             out.push_str(",\n");
         }
         indent(depth + 1, out);
-        string(k, out);
+        string(k, out, cap);
         out.push_str(" : ");
-        write(&o[k.as_str()], depth + 1, out);
+        write(&o[k.as_str()], depth + 1, out, cap);
     }
     out.push('\n');
     indent(depth, out);
@@ -164,9 +180,12 @@ fn number(n: &serde_json::Number) -> String {
     }
 }
 
-fn string(s: &str, out: &mut String) {
+fn string(s: &str, out: &mut String, cap: usize) {
     out.push('"');
     for c in s.chars() {
+        if out.len() > cap {
+            return;
+        }
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),

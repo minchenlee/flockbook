@@ -44,13 +44,13 @@ pub fn read(path: &Path, from: Option<u64>, bytes: u64) -> std::io::Result<Range
     let data = read_span(path, start, size)?;
     let mut body: &[u8] = &data;
     if from.is_none() && start > 0 {
-        let Some(nl) = body.iter().position(|&b| b == b'\n') else {
+        let Some(nl) = memchr::memchr(b'\n', body) else {
             return Ok(Range { lines: vec![], offsets: vec![], start: size, size });
         };
         start += nl as u64 + 1;
         body = &body[nl + 1..];
     }
-    let mut parts: Vec<&[u8]> = body.split(|&b| b == b'\n').collect();
+    let mut parts: Vec<&[u8]> = split_lines(body);
     parts.pop(); // after the last "\n": empty, or a line still being written
     let (lines, offsets) = whole(parts, start);
     Ok(Range { lines, offsets, start, size })
@@ -58,15 +58,35 @@ pub fn read(path: &Path, from: Option<u64>, bytes: u64) -> std::io::Result<Range
 
 /// The non-empty lines of `parts` (split at newlines, the first at `start`), and their file offsets.
 fn whole(parts: Vec<&[u8]>, start: u64) -> (Vec<String>, Vec<u64>) {
-    let (mut lines, mut offsets, mut at) = (vec![], vec![], start);
+    let (mut lines, mut offsets, mut at) = (Vec::with_capacity(parts.len()), Vec::with_capacity(parts.len()), start);
     for p in parts {
         if !p.is_empty() {
-            lines.push(String::from_utf8_lossy(p).into_owned());
+            lines.push(text(p).into_owned());
             offsets.push(at);
         }
         at += p.len() as u64 + 1;
     }
     (lines, offsets)
+}
+
+/// `body` split at each newline, as `body.split(|&b| b == b'\n')` gives it (an empty last part after a last newline).
+fn split_lines(body: &[u8]) -> Vec<&[u8]> {
+    let mut out = Vec::with_capacity(body.len() / 1024 + 1);
+    let mut from = 0;
+    for nl in memchr::memchr_iter(b'\n', body) {
+        out.push(&body[from..nl]);
+        from = nl + 1;
+    }
+    out.push(&body[from..]);
+    out
+}
+
+/// A line's text, as `String::from_utf8_lossy` gives it; valid UTF-8 (nearly every line) is checked the fast way.
+fn text(p: &[u8]) -> std::borrow::Cow<'_, str> {
+    match std::str::from_utf8(p) {
+        Ok(s) => std::borrow::Cow::Borrowed(s),
+        Err(_) => String::from_utf8_lossy(p),
+    }
 }
 
 /// The whole lines that end before `before` (a line start): up to `bytes` back, a cut first line dropped.
@@ -85,7 +105,7 @@ pub fn read_after(path: &Path, from: u64, bytes: u64, until: Option<u64>) -> std
     let end = from.saturating_add(bytes.max(1)).min(stop);
     let data = read_span(path, from, end)?;
     // At `until` the last line is whole (it ends there); at the file's end it may still be being written.
-    let whole_to = if until.is_some_and(|u| u <= size) && end == stop { Some(data.len()) } else { data.iter().rposition(|&b| b == b'\n').map(|nl| nl + 1) };
+    let whole_to = if until.is_some_and(|u| u <= size) && end == stop { Some(data.len()) } else { memchr::memrchr(b'\n', &data).map(|nl| nl + 1) };
     let empty = |next: u64| Ok((Range { lines: vec![], offsets: vec![], start: from, size }, next));
     let Some(n) = whole_to.filter(|&n| n > 0) else {
         if end >= stop {
@@ -98,13 +118,13 @@ pub fn read_after(path: &Path, from: u64, bytes: u64, until: Option<u64>) -> std
             if chunk.is_empty() {
                 return empty(from); // the log got shorter while it was read
             }
-            if let Some(nl) = chunk.iter().position(|&b| b == b'\n') {
+            if let Some(nl) = memchr::memchr(b'\n', &chunk) {
                 let next = at + nl as u64 + 1;
                 if next - from > MAX_LINE {
                     return empty(next);
                 }
                 let data = read_span(path, from, next)?;
-                let (lines, offsets) = whole(data[..data.len() - 1].split(|&b| b == b'\n').collect(), from);
+                let (lines, offsets) = whole(split_lines(&data[..data.len() - 1]), from);
                 return Ok((Range { lines, offsets, start: from, size }, next));
             }
             at += chunk.len() as u64;
@@ -118,7 +138,7 @@ pub fn read_after(path: &Path, from: u64, bytes: u64, until: Option<u64>) -> std
         return empty(from);
     };
     let body = &data[..n];
-    let mut parts: Vec<&[u8]> = body.split(|&b| b == b'\n').collect();
+    let mut parts: Vec<&[u8]> = split_lines(body);
     if body.last() == Some(&b'\n') {
         parts.pop();
     }
@@ -139,7 +159,7 @@ pub fn read_before_max(path: &Path, before: u64, bytes: u64, max_line: u64) -> s
     if start > 0 {
         // The last byte is the newline that ends the line before `before`: a newline that starts a whole line
         // must come before it.
-        let Some(nl) = body[..body.len().saturating_sub(1)].iter().position(|&b| b == b'\n') else {
+        let Some(nl) = memchr::memchr(b'\n', &body[..body.len().saturating_sub(1)]) else {
             // One line longer than `bytes` (a tool result with a screenshot): the range still moves back, to its
             // start (staying at `before` would stop older rows there for good). Read whole up to `max_line`.
             let from = line_start(path, start)?;
@@ -147,13 +167,13 @@ pub fn read_before_max(path: &Path, before: u64, bytes: u64, max_line: u64) -> s
                 return Ok(Range { lines: vec![], offsets: vec![], start: from, size });
             }
             let data = read_span(path, from, end)?;
-            let (lines, offsets) = whole(data.split(|&b| b == b'\n').collect(), from);
+            let (lines, offsets) = whole(split_lines(&data), from);
             return Ok(Range { lines, offsets, start: from, size });
         };
         start += nl as u64 + 1;
         body = &body[nl + 1..];
     }
-    let (lines, offsets) = whole(body.split(|&b| b == b'\n').collect(), start);
+    let (lines, offsets) = whole(split_lines(body), start);
     Ok(Range { lines, offsets, start, size })
 }
 
@@ -210,7 +230,7 @@ fn line_start(path: &Path, at: u64) -> std::io::Result<u64> {
     while end > 0 {
         let from = end.saturating_sub(STEP);
         let data = read_span(path, from, end)?;
-        if let Some(nl) = data.iter().rposition(|&b| b == b'\n') {
+        if let Some(nl) = memchr::memrchr(b'\n', &data) {
             return Ok(from + nl as u64 + 1);
         }
         end = from;
@@ -280,7 +300,7 @@ pub fn each_line(path: &Path, from: u64, to: u64, mut f: impl FnMut(&str, u64)) 
             return Ok(at);
         }
         if n > 1 {
-            f(&String::from_utf8_lossy(&buf[..n - 1]), at);
+            f(&text(&buf[..n - 1]), at);
         }
         at += n as u64;
     }

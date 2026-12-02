@@ -125,9 +125,14 @@ fn texts(range: &tail::Range, end: u64) -> Vec<(herdr_core::ConversationItem, (u
         }
         (n, last) = (m, now);
     }
-    tail::without_pictures(p.items())
-        .into_iter()
+    // The text items of `p.items()`: all finished (its chips and pending call are not text), so taken from there.
+    let texts: Vec<herdr_core::ConversationItem> = (0..p.done_len())
+        .filter_map(|j| p.done_at(j))
         .filter(|it| matches!(it.kind, ItemKind::UserText(_) | ItemKind::AssistantText(_)))
+        .cloned()
+        .collect();
+    tail::without_pictures(texts)
+        .into_iter()
         .map(|it| {
             let (mut line, upto) = pos.get(&it.id).copied().unwrap_or((range.start, end));
             // pi: `line` is the message's own line; `upto` stays where it is shown (after a later branch switch), so
@@ -155,14 +160,14 @@ pub fn run(path: &Path, q: &str, before: Option<u64>, bytes: u64, limit: usize, 
     // A whole read leaves out a last line with no newline yet; a read before `end` ends there.
     let last = if whole { range.offsets.last().zip(range.lines.last()).map_or(0, |(o, l)| o + l.len() as u64 + 1) } else { end };
     for (it, (line, upto)) in texts(&range, last).into_iter().rev() {
-        let r = rows::row(&it);
-        let Some(text) = r.text.as_deref() else { continue };
-        let at = find(text, q);
+        // As `rows::row` gives its text (only that is searched), without the links and pictures it adds.
+        let Some((k, text)) = rows::text_of(&it) else { continue };
+        let at = find(&text, q);
         if at.is_empty() {
             continue;
         }
         done.hits += at.len();
-        out.emit(&Hit { kind_tag: "hit", row: r.id, k: r.k, ts: r.ts, line, upto, at });
+        out.emit(&Hit { kind_tag: "hit", row: it.id, k: k.into(), ts: rows::ms(it.timestamp), line, upto, at });
         if done.hits >= limit {
             done.capped = true;
             break;
