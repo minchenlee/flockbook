@@ -219,7 +219,7 @@ table.t th { text-align: left; font-weight: 500; } table.t th, table.t td { padd
 // ---------- timeline (seconds). The composition is written at 120 BPM: a beat is 0.5 s, every scene change is on a beat.
 // timemap.json slows the product scenes in the video, still cutting on the beat. ----------
 const A = 5;   // the product scene starts here; its events are written as A + seconds
-const T = { hook: 0, app: A, open: A + 2.5, doc: A + 5, web: A + 7.5, copy: A + 10, jump: A + 12, outro: A + 14.5, end: A + 18 };
+const T = { hook: 0, app: A, open: A + 2.5, doc: A + 5, web: A + 7.5, copy: A + 10, jump: A + 12, outro: A + 14.5, end: A + 18.5 };
 const $ = (s) => document.querySelector(s);
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const pr = (t, t0, d) => clamp((t - t0) / d);
