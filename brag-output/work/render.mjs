@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const here = path.dirname(fileURLToPath(import.meta.url));
 // SCALE maps video time to the composition's own timeline (written at 120 BPM): SCALE = track BPM / 120.
-const FPS = 30, SCALE = Number(process.env.SCALE || 1), DUR = Number(process.env.DUR || 26.5);
+const FPS = 30, SCALE = Number(process.env.SCALE || 1), DUR = Number(process.env.DUR || 31.5);
 const [mode, ...rest] = process.argv.slice(2);
 // TIMEMAP=timemap.json: video seconds -> composition seconds through beat-aligned points (see the file); else SCALE.
 import { readFileSync } from 'node:fs';
@@ -24,7 +24,7 @@ page.on('pageerror', (e) => console.log('pageerror:', e.message));
 await page.goto('file://' + path.join(here, 'composition.html'));
 await page.evaluate(() => window.ready);
 // warm every scene once so background-image pieces are decoded before capture
-for (let t = 0; t < 21.5; t += 0.5) await page.evaluate((t) => window.seek(t), t);
+for (let t = 0; t < 23; t += 0.5) await page.evaluate((t) => window.seek(t), t);
 if (mode === 'stills') {
   mkdirSync(path.join(here, process.env.OUT || 'stills2'), { recursive: true });
   for (const s of rest) {

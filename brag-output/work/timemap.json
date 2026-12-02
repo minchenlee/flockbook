@@ -1,2 +1,2 @@
-{"bpm": 120, "note": "video beat -> composition time (the composition is written at 120 BPM, 0.5 s a beat). Hook, logo and end card run at normal speed; the product scenes about 1.5x slower so each interaction can be followed. Every scene change is on a video beat.",
- "points": [[0,0],[8,4],[16,8],[24,10.5],[31,13],[37,15],[46,18],[53,21.5]]}
+{"bpm": 120, "note": "video beat -> composition time (the composition is written at 120 BPM, 0.5 s a beat). Hook and end card run at normal speed; the product scenes about 1.5x slower so each interaction can be followed. Every scene change is on a video beat.",
+ "points": [[0,0],[10,5],[18,7.5],[26,10],[34,12.5],[42,15],[48,17],[56,19.5],[63,23]]}
