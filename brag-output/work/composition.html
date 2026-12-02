@@ -383,7 +383,7 @@ function measure() {
   geo.rin = $('#rin').getBoundingClientRect().height / Z; geo.rlist = $('#rlist').getBoundingClientRect().height / Z;
   geo.scroll = Math.max(0, geo.rin - geo.rlist);
   geo.r84 = c($('#r84')); geo.rcmd = c($('#rcmd'));
-  geo.jump84 = c($('#r84 .ab[data-a="jump"]')); geo.rmd = c($('#rmd')); geo.rloc = c($('#rloc'));
+  $('#r84 .acts').style.display = 'flex'; geo.jump84 = c($('#r84 .ab[data-a="jump"]')); $('#r84 .acts').style.display = ''; geo.rmd = c($('#rmd')); geo.rloc = c($('#rloc'));
   for (const w of ['#mdw', '#brw']) $(w).style.display = 'block';
   geo.mdClose = c($('#mdw .tl i')); geo.brClose = c($('#brw .tl i'));
   for (const w of ['#mdw', '#brw']) $(w).style.display = '';
@@ -408,7 +408,7 @@ const show = (id) => { const b = blocks[id]; b.g.style.height = ''; b.g.style.op
 // The product scene's beats, relative to A
 const E = { s0: 0.5, s1: 0.85, s2: 1.05, s3: 1.25, s4: 1.5, s5: 2.0, badge: 2.25, click: 2.9, open: 2.95, rows: 3.1,
   mdClick: 5.4, mdOpen: 5.45, mdClose: 7.05, scroll: 7.5, scrollD: 0.6, locClick: 8.4, brOpen: 8.45, brClose: 9.6,
-  cmdClick: 10.5, hover84: 12.25, jumpClick: 12.9, chatScroll: 12.95 };
+  cmdClick: 10.5, hover84: 12.2, jumpClick: 12.75, chatScroll: 13.15 };
 
 // camera keyframes (relative to A), built once the click targets are measured:
 // [time, focus x, focus y (window units), magnification, tilt (rotateX), pan (rotateY), roll, depth of field 0..1]
@@ -429,9 +429,8 @@ function buildCam() {
     [8.95, 765, 340, 1.38, 8, 0, 0, 0.4], [9.45, 765, 370, 1.42, 8, 0, 0, 0.4],               // the page in the browser
     [9.8, 1100, 360, 1.5, 10, -8, 0, 0.5],
     [10.2, P.rcmd.x - 10, cmdY + 6, 2.5, 18, -12, -1, 1], [11.6, P.rcmd.x, cmdY + 14, 2.5, 18, -12, -1, 1],   // macro: the command row, Copied.
-    [12.2, P.r84.x + 10, y84, 2.4, 16, -12, -1, 1], [12.85, P.r84.x + 30, y84 + 4, 2.45, 16, -12, -1, 1],    // the issue row, its actions
-    [13.55, 760, 200, 1.75, 14, 10, 1, 0.8], [14.0, 760, 225, 1.8, 14, 10, 1, 0.8],          // over to the chat: the message it came from
-    [14.4, 735, 470, 0.95, 0, 0, 0, 0], [14.5, 735, 470, 0.95, 0, 0, 0, 0],
+    [12.2, P.r84.x + 10, y84, 2.4, 16, -12, -1, 1], [12.8, P.r84.x + 30, y84 + 4, 2.45, 16, -12, -1, 1],    // the issue row, its actions
+    [13.2, 735, 462, 0.98, 0, 0, 0, 0], [14.5, 735, 466, 0.99, 0, 0, 0, 0],                  // the whole window: the chat scrolls to the message
   ];
 }
 function camAt(r) {
@@ -487,7 +486,7 @@ window.seek = function (t) {
     grow('s4', r, E.s4, 0.3, 0.2); grow('s5', r, E.s5, 0.25);
     document.querySelectorAll('.st .spin svg').forEach(el => el.style.transform = `rotate(${(t * 420) % 360}deg)`);
     // ---- Show in chat: the message that named the issue comes to the top of the list ----
-    const js = eio(pr(r, E.chatScroll, 0.6));
+    const js = eio(pr(r, E.chatScroll, 0.75));
     const target = 70 - P.jmpTop;   // the message's top to just under the bar
     $('#thr').style.transform = `translateY(${Math.max(0, target) * js}px)`;
     // ---- the Resources button: a badge with the count of new ones, after the turn ----
@@ -519,10 +518,10 @@ window.seek = function (t) {
     xwin($('#mdw'), E.mdOpen, E.mdClose); xwin($('#brw'), E.brOpen, E.brClose);
     document.querySelectorAll('#brw .bx, #brw .br').forEach((el, i) => { const q = eo5(pr(r, E.brOpen + 0.06 + i * 0.04, 0.28)); el.style.opacity = q; el.style.transform = `translateY(${(1 - q) * 6}px)`; });
     // the issue row: hover shows its actions; Show in chat pressed
-    const h84 = r >= E.hover84 && r < E.jumpClick + 0.9, r84 = $('#r84');
+    const h84 = r >= E.hover84, r84 = $('#r84');
     r84.style.background = h84 ? 'var(--hover)' : '';
     r84.querySelector('.acts').style.display = h84 ? 'flex' : 'none';
-    const jb = r84.querySelector('.ab[data-a="jump"]'), onJ = r >= E.jumpClick - 0.3 && r < E.jumpClick + 0.9;
+    const jb = r84.querySelector('.ab[data-a="jump"]'), onJ = r >= E.jumpClick - 0.25;
     jb.style.background = onJ ? 'var(--selected)' : ''; jb.style.color = onJ ? 'var(--fg)' : ''; jb.style.transform = r >= E.jumpClick && r < E.jumpClick + 0.12 ? 'scale(0.88)' : '';
 
     // ---- pointer ----
@@ -532,11 +531,11 @@ window.seek = function (t) {
       [5.25, P.rmd.x - 40, P.rmd.y - 4], [5.9, P.rmd.x - 40, P.rmd.y - 4], [6.65, P.mdClose.x + 1, P.mdClose.y + 2], [7.3, P.mdClose.x + 1, P.mdClose.y + 2],
       [8.2, P.rloc.x - 40, P.rloc.y - sc - 4], [8.8, P.rloc.x - 40, P.rloc.y - sc - 4], [9.4, P.brClose.x + 1, P.brClose.y + 2], [9.85, P.brClose.x + 1, P.brClose.y + 2],
       [10.35, P.rcmd.x - 40, P.rcmd.y - sc - 6], [11.0, P.rcmd.x - 40, P.rcmd.y - sc - 6], [11.6, P.rcmd.x - 30, P.rcmd.y - sc + 10],
-      [12.25, P.r84.x - 50, P.r84.y - sc - 2], [12.45, P.r84.x - 46, P.r84.y - sc - 2], [12.85, P.jump84.x + 1, P.jump84.y - sc + 2], [13.5, P.jump84.x + 1, P.jump84.y - sc + 2]];
+      [12.2, P.r84.x - 50, P.r84.y - sc - 2], [12.35, P.r84.x - 46, P.r84.y - sc - 2], [12.7, P.jump84.x + 1, P.jump84.y - sc + 2], [14.5, P.jump84.x + 1, P.jump84.y - sc + 2]];
     clicks = [E.click, E.mdClick, E.mdClose - 0.05, E.locClick, E.brClose - 0.05, E.cmdClick, E.jumpClick];
     const [px, py] = ptrAt(r); let pdown = false, rip = -1; for (const c of clicks) { if (r >= c && r < c + 0.12) pdown = true; if (r >= c) rip = c; }
-    const pvis = r >= 2.2 && r < 13.8;
-    const pfade = Math.min(pr(r, 2.2, 0.15), 1 - pr(r, 13.6, 0.2));
+    const pvis = r >= 2.2 && r < 14.3;
+    const pfade = Math.min(pr(r, 2.2, 0.15), 1 - pr(r, 14.1, 0.2));
     $('#ptr').style.opacity = pvis ? pfade : 0; $('#ptr').style.transform = `translate(${px - 5}px, ${py - 3}px) scale(${pdown ? 0.86 : 1})`;
     const rpz = rip < 0 ? 1 : pr(r, rip, 0.38);
     const [rx, ry] = rip < 0 ? [0, 0] : ptrAt(rip); $('#ripple').style.opacity = rip < 0 ? 0 : (1 - rpz) * 0.85;
