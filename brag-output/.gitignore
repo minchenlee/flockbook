@@ -14,3 +14,5 @@ work/composition.v*.html
 work/ftest/
 work/frames45/
 work/render45_*.log
+work/node_modules/
+work/render_*.log
