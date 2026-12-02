@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::util::json::{self, Obj};
-use super::{cut, label, parse_time, pretty_json, questions, text, ConversationParser};
+use super::{cut, label, parse_time, pretty_json_cut, questions, text, ConversationParser};
 use crate::log_image;
 use crate::model::{ConversationItem, ImageRef, ItemKind, QuestionState, ToolCall};
 
@@ -148,7 +148,7 @@ impl ConversationParser {
                         self.run_key = id.clone();
                     }
                     let sum = agy_summary(args, &name);
-                    let call = ToolCall::new(&id, &name, &sum, &cut(&pretty_json(args)));
+                    let call = ToolCall::new(&id, &name, &sum, &pretty_json_cut(args));
                     // The slot opens the call (`open_agy_slot`), not the run.
                     self.open_call(&id, &name, label(&name), None, call);
                     self.open_tool_uses.insert(id.clone(), sum);

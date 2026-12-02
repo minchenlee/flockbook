@@ -9,7 +9,7 @@ use chrono::NaiveDate;
 use regex::Regex;
 
 use crate::util::json::{self, Obj};
-use super::{cut, label, pretty_json, summary, text, ConversationParser, RunEntry};
+use super::{label, pretty_json_cut, summary, text, ConversationParser, RunEntry};
 use crate::model::{ConversationItem, ItemKind, ToolCall};
 
 pub fn is_cursor(o: &Obj) -> bool {
@@ -141,7 +141,7 @@ impl ConversationParser {
                     }
                     self.run.push(RunEntry { tool: name.clone(), label: label(&name), id: id.clone() });
                     self.call_by_id
-                        .insert(id.clone(), ToolCall::new(&id, &name, &summary(&name, input), &cut(&pretty_json(input))));
+                        .insert(id.clone(), ToolCall::new(&id, &name, &summary(&name, input), &pretty_json_cut(input)));
                 }
                 _ => {}
             }

@@ -20,7 +20,7 @@ use crate::log_image;
 use crate::model::{ConversationItem, Delivery, ItemKind, PermState, PermissionRequest, QuestionState, ToolCall, ToolChip};
 use crate::question as questions;
 use crate::util::json::{self, Obj};
-use crate::util::{parse_time, pretty_json, text};
+use crate::util::{parse_time, pretty_json_cut, text};
 use agy::AgyState;
 use grok::GrokState;
 use pi::PiState;
@@ -361,7 +361,7 @@ impl ConversationParser {
                     self.open_order.push(id.clone());
                     self.call_by_id.insert(
                         id.clone(),
-                        ToolCall::new(&id, name, &summary(name, input), &cut(&pretty_json(input))),
+                        ToolCall::new(&id, name, &summary(name, input), &pretty_json_cut(input)),
                     );
                 }
                 Some("tool_result") => {
@@ -380,7 +380,7 @@ impl ConversationParser {
                         }
                     }
                     if let Some(c) = self.call_by_id.get_mut(id) {
-                        c.output = Some(cut(&result_text(b.get("content"))));
+                        c.output = Some(result_text_cut(b.get("content")));
                         c.is_error = json::bool_(b.get("is_error")).unwrap_or(false);
                         c.images = pics.iter().filter(|p| p.0.as_deref() == Some(id)).map(|p| p.1.clone()).collect();
                     } else {
@@ -551,7 +551,7 @@ impl ConversationParser {
                     }
                 }
                 if let Some(c) = self.call_by_id.get_mut(id) {
-                    c.output = Some(cut(&result_text(payload.get("output"))));
+                    c.output = Some(result_text_cut(payload.get("output")));
                     c.images = log_image::refs(&log_image::found_codex(payload), offset).into_iter().map(|p| p.1).collect();
                 } else {
                     self.late += 1;
@@ -580,7 +580,9 @@ impl ConversationParser {
             return;
         }
         let run = std::mem::take(&mut self.run);
-        let item = chips(&run, &self.run_key, &self.call_by_id, self.ts(run.first()));
+        // Its place only: `items` makes the chips from `runs_by_key`, with the results that came since (`done_at`
+        // gives no chips).
+        let item = ConversationItem::new(&format!("tools-{}", self.run_key), ItemKind::ToolChips(vec![]), self.ts(run.first()));
         self.runs_by_key.insert(self.run_key.clone(), run);
         self.done.push(item);
     }
@@ -690,8 +692,16 @@ pub fn verb(tool: &str) -> String {
 
 /// A UUID's `uuidString` (uppercase).
 fn uuid_string(b: &[u8; 16]) -> String {
-    let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut s = String::with_capacity(36);
+    for (i, x) in b.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            s.push('-');
+        }
+        s.push(HEX[(x >> 4) as usize] as char);
+        s.push(HEX[(x & 0xf) as usize] as char);
+    }
+    s
 }
 
 /// Same text, same UUID: chip identity must not change on every `items()` call, or the UI diffs every row each time.
@@ -729,6 +739,14 @@ pub fn random_uuid() -> String {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     uuid_string(&bytes)
+}
+
+/// `cut(&result_text(v))`, without copying a long output string whole only to cut it.
+pub fn result_text_cut(v: Option<&Value>) -> String {
+    match json::str_(v) {
+        Some(s) => cut(s),
+        None => cut(&result_text(v)),
+    }
 }
 
 /// tool_result content: a string, or an array of `{type:text,text}` blocks.

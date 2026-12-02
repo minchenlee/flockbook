@@ -15,3 +15,5 @@ One short line: what this release is about.
 ### 🐛 Bug Fixes
 
 ### ⚙️ Changes
+
+- The helper reads agent logs faster: on a 60 MB log, chat search does about 2.6 times less work, and the chat, approval cards and glances about half.

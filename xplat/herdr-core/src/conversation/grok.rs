@@ -5,7 +5,7 @@
 //! `ask_user_question` is a question card (`questions::grok`), answered by its final update.
 
 use crate::util::json::{self, Obj};
-use super::{cut, label, pretty_json, questions, summary, text, ConversationParser};
+use super::{cut, label, pretty_json_cut, questions, summary, text, ConversationParser};
 use crate::log_image;
 use crate::model::{ConversationItem, ItemKind, QuestionState, ToolCall};
 
@@ -175,7 +175,7 @@ impl ConversationParser {
                 if self.run.is_empty() {
                     self.run_key = bid.clone();
                 }
-                let call = ToolCall::new(id, &name, &sum, &cut(&pretty_json(input)));
+                let call = ToolCall::new(id, &name, &sum, &pretty_json_cut(input));
                 self.open_call(id, &name, label(&name), Some(sum), call);
             }
             "tool_call_update" => {

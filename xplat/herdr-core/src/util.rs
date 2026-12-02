@@ -74,6 +74,11 @@ pub fn pretty_json(o: &Map<String, Value>) -> String {
     json::pretty_obj(o)
 }
 
+/// `cut(&pretty_json(o))`, without writing more of a large input than the cut keeps.
+pub fn pretty_json_cut(o: &Map<String, Value>) -> String {
+    cut(&json::pretty_obj_upto(o, MAX_DETAIL))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +101,23 @@ mod tests {
         let v: Value = serde_json::from_str(r#"{"b":[1,2],"a":"/x","c":{},"d":2.0}"#).unwrap();
         let s = pretty_json(v.as_object().unwrap());
         assert_eq!(s, "{\n  \"a\" : \"/x\",\n  \"b\" : [\n    1,\n    2\n  ],\n  \"c\" : {\n\n  },\n  \"d\" : 2\n}");
+    }
+
+    /// Writing only up to the cut gives what writing it all and then cutting gives, at every length around the cut,
+    /// in a string, across keys and arrays, and with a multi-byte char on the cut.
+    #[test]
+    fn pretty_cut_is_the_cut_of_pretty() {
+        for n in (MAX_DETAIL - 40)..(MAX_DETAIL + 40) {
+            let inputs = [
+                serde_json::json!({"command": "x".repeat(n)}),
+                serde_json::json!({"content": "é".repeat(n / 2), "file_path": "/a/b.rs"}),
+                serde_json::json!({"a": "y".repeat(n / 3), "b": ["z".repeat(n / 3), 1, null], "c": {"d": "w\n\"".repeat(n / 9)}}),
+                serde_json::json!({"edits": (0..n / 50).map(|i| serde_json::json!({"old": "a".repeat(20), "new": i})).collect::<Vec<_>>()}),
+            ];
+            for v in inputs {
+                let o = v.as_object().unwrap();
+                assert_eq!(pretty_json_cut(o), cut(&pretty_json(o)), "at {n}");
+            }
+        }
     }
 }
