@@ -1,0 +1,2 @@
+Your agent links you to docs, PRs, commands and pages, then they scroll away. Flockbook's new Resources panel (⌘⇧R) keeps them in one list beside the chat: click a command to copy it, or jump back to where it was said. In the Herdr app mod and the Mac app, v0.15.
+https://github.com/minchenlee/flockbook

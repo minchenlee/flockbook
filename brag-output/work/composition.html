@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flockbook Resources brag</title>
+<style>
+/* Colours are herdr-app/themes/flockbook.json; sizes are the mod's own (mods/flockbook/*.js, resources.js, top.js), in px = app points. */
+:root { --bg:#0b0b0c; --canvas:#202020; --chrome:#1c1c1c; --raised:#262626; --hover:#2e2e2e; --selected:#383838; --border:#363636;
+  --fg:#ededed; --muted:#9a9a9a; --dim:#707070; --accent:#ededed; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); color: var(--fg);
+  font-family: 'Inter', sans-serif; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+.scene { position: absolute; inset: 0; display: none; overflow: hidden; }
+.disp { font-family: 'Inter Display', 'Inter', sans-serif; }
+.mono, code { font-family: 'JetBrains Mono', monospace; }
+svg.i { width: 15px; height: 15px; flex: none; display: block; }
+.w { display: inline-block; white-space: pre; }
+
+/* ---------- hook: a long conversation, the reading view itself, scrolling past ---------- */
+#hook { background: var(--canvas); }
+#hcol { position: absolute; left: 50%; top: 0; width: 760px; margin-left: -380px; zoom: 1.85; transform-origin: 50% 0; }
+#hcol .p { font-size: 15.5px; line-height: 26px; padding: 5px 0; }
+#hcol .p code, #hcol .codeblk { transition: none; }
+.lk { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.dimmable { transition: none; }
+#hscrim { position: absolute; inset: 0; }
+.hl { position: absolute; left: 0; right: 0; top: 50%; text-align: center; font-size: 104px; font-weight: 700; letter-spacing: -0.038em; line-height: 1; margin-top: -52px; color: #fff; }
+.uglow { position: absolute; border-radius: 50%; background: radial-gradient(closest-side, rgba(255,255,255,.06), transparent); }
+
+/* ---------- reveal / outro ---------- */
+#reveal, #outro { background: radial-gradient(ellipse 80% 70% at 50% 38%, #1c1c1e 0%, #0b0b0c 70%); }
+#icon { position: absolute; left: 835px; top: 150px; width: 250px; height: 250px; filter: drop-shadow(0 30px 54px rgba(0,0,0,.7)) drop-shadow(0 6px 10px rgba(0,0,0,.5)); }
+#wordmark { position: absolute; left: 0; right: 0; top: 446px; text-align: center; font-size: 124px; font-weight: 700; letter-spacing: -0.042em; line-height: 1; color: #f4f4f5; }
+#sub { position: absolute; left: 0; right: 0; top: 610px; text-align: center; font-size: 42px; font-weight: 500; letter-spacing: -0.018em; color: var(--muted); }
+#newpill { position: absolute; left: 50%; top: 712px; transform-origin: 50% 50%; display: flex; align-items: center; gap: 14px; height: 70px; padding: 0 30px 0 22px; border-radius: 35px;
+  background: linear-gradient(180deg, #232325, #161617); border: 1px solid #3a3a3d; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 18px 40px rgba(0,0,0,.5), 0 2px 4px rgba(0,0,0,.4);
+  font-size: 34px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+#newpill .ic { width: 44px; height: 44px; border-radius: 12px; background: var(--selected); display: flex; align-items: center; justify-content: center; color: var(--fg); }
+#newpill .ic svg { width: 24px; height: 24px; }
+#newpill .v { color: var(--muted); font-weight: 500; }
+#flock { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; filter: drop-shadow(0 10px 14px rgba(0,0,0,.55)); }
+#o-h { position: absolute; left: 0; right: 0; top: 452px; text-align: center; font-size: 96px; font-weight: 700; letter-spacing: -0.038em; line-height: 1; color: #f4f4f5; }
+#o-row { position: absolute; left: 0; right: 0; top: 618px; display: flex; justify-content: center; align-items: center; gap: 22px; }
+#o-row img { width: 84px; height: 84px; margin: 0 -8px 0 0; }
+#o-row .n { font-size: 52px; font-weight: 700; letter-spacing: -0.03em; }
+#o-url { font: 500 34px 'JetBrains Mono', monospace; color: var(--fg); padding: 14px 26px; border: 1px solid #3c3c3e; border-radius: 16px; background: linear-gradient(180deg, #212123, #151516); margin-left: 18px; box-shadow: inset 0 1px 0 rgba(255,255,255,.13), 0 16px 40px rgba(0,0,0,.5), 0 2px 4px rgba(0,0,0,.4); }
+#o-meta { position: absolute; left: 0; right: 0; top: 772px; text-align: center; font-size: 28px; font-weight: 500; color: var(--muted); line-height: 44px; }
+
+/* ---------- product scene: one live window, one camera ---------- */
+#app { background: radial-gradient(ellipse 95% 75% at 50% 28%, #19191c 0%, #0c0c0d 62%, #070708 100%); }
+#vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 78% 78% at 50% 46%, transparent 52%, rgba(0,0,0,.5) 100%); }
+#cap { position: absolute; left: 120px; top: 60px; right: 400px; height: 100px; }
+.capline { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 22px; white-space: nowrap; font-size: 66px; font-weight: 650; letter-spacing: -0.034em; line-height: 100px; color: #f4f4f5; }
+.capline .tag { font: 500 30px 'Inter', sans-serif; letter-spacing: 0; color: var(--fg); background: #2a2a2c; border: 1px solid #3c3c3e; padding: 0 16px; line-height: 50px; border-radius: 12px; margin-top: 8px; box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
+#brand { position: absolute; right: 120px; top: 78px; display: flex; align-items: center; gap: 8px; font-size: 32px; font-weight: 650; letter-spacing: -0.025em; color: #d6d6da; }
+#brand img { width: 64px; height: 64px; }
+#world { position: absolute; left: 0; top: 190px; width: 1920px; height: 890px; overflow: hidden; perspective: 1500px; perspective-origin: 50% 50%;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 46px); mask-image: linear-gradient(to bottom, transparent 0, #000 46px); }
+#cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.dof { position: absolute; left: 0; top: 190px; width: 1920px; height: 890px; pointer-events: none; }
+#win { position: absolute; left: 0; top: 0; width: 1470px; height: 923px; zoom: 2.5; border-radius: 14px; overflow: hidden; background: var(--canvas);
+  box-shadow: 0 0 0 1px #3a3a3a, 0 2px 5px rgba(0,0,0,.45), 0 26px 52px rgba(0,0,0,.5), 0 90px 170px rgba(0,0,0,.8); }
+
+/* status marks (top.js statusMark) */
+.st { width: 13px; height: 13px; position: relative; flex: none; }
+.st > * { position: absolute; inset: 0; }
+.st .idle { margin: .5px; border-radius: 6px; border: 1.3px solid var(--dim); }
+.st svg { width: 13px; height: 13px; color: var(--muted); }
+
+/* top bar (top.js): the sidebar is hidden, so its button sits at the left */
+.bar { position: absolute; left: 0; right: 0; top: 0; height: 56px; display: flex; align-items: center; padding: 0 14px; gap: 8px; z-index: 6; background: var(--canvas); }
+.bar .mid { flex: 1; display: flex; justify-content: center; gap: 10px; margin-right: 36px; }
+.capsule { height: 38px; padding: 0 4px; display: flex; align-items: center; gap: 4px; border-radius: 19px; background: var(--chrome); border: 1px solid var(--border); box-shadow: 0 1px 2px rgba(0,0,0,.25); position: relative; }
+.tab { position: relative; height: 30px; padding: 0 12px 0 13px; display: flex; align-items: center; gap: 8px; border-radius: 15px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.tab.on { color: var(--fg); background: var(--selected); }
+.tab .x { width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--muted); margin-right: -6px; }
+.tools { padding: 0 5px; }
+.tb { position: relative; width: 30px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+#rbadge { position: absolute; top: 2px; right: 1px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: var(--canvas); font-size: 9.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+
+/* chat column (chat.js, metrics.js): the reading column, centred; the Resources window does not move it */
+.col { position: absolute; left: 335px; width: 800px; top: 0; bottom: 15px; display: flex; flex-direction: column; }
+.threads { position: relative; flex: 1; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 50px, #000 96px); mask-image: linear-gradient(to bottom, transparent 50px, #000 96px); }
+.thread { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 20px; display: flex; flex-direction: column; }
+.g { overflow: hidden; flex: none; }
+.p { font-size: 15.5px; line-height: 26px; padding: 5px 0; letter-spacing: -0.003em; }
+.p code { font-size: 13.5px; background: #2b2b2b; padding: 2px 5px; border-radius: 5px; }
+.li { display: flex; gap: 10px; } .li::before { content: '•'; color: var(--dim); }
+.chips { height: 44px; display: flex; align-items: center; gap: 6px; }
+.chip { height: 30px; padding: 0 10px; display: flex; align-items: center; gap: 6px; border-radius: 8px; background: transparent; border: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
+.chip svg.i { width: 13px; height: 13px; } .chip .cv { width: 11px; height: 11px; }
+.when { height: 34px; display: flex; align-items: center; justify-content: center; font-size: 11.5px; color: var(--dim); }
+.meta { height: 30px; padding-top: 2px; font-size: 11.5px; color: var(--dim); }
+table.t { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--border); border-radius: 10px; font-size: 13.5px; margin: 5px 0; overflow: hidden; }
+table.t th { text-align: left; font-weight: 500; } table.t th, table.t td { padding: 9px 12px; } table.t td { border-top: 1px solid var(--border); }
+.codeblk { margin: 5px 0; padding: 10px 14px; border-radius: 10px; background: #262626; border: 1px solid var(--border); font: 13px/22px 'JetBrains Mono', monospace; }
+/* composer (composer.js) */
+.tags { height: 32px; display: flex; align-items: center; gap: 6px; flex: none; padding-left: 0; }
+.tagp { height: 24px; padding: 0 8px; display: flex; align-items: center; gap: 4px; border-radius: 12px; border: 1px solid var(--border); font-size: 11.5px; color: var(--muted); }
+.tagp svg.i { width: 12px; height: 12px; }
+#box { flex: none; border-radius: 16px; background: var(--raised); border: 1px solid var(--border); padding: 12px 12px 8px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.25); margin-top: 6px; }
+#field { height: 24px; font-size: 15.5px; line-height: 24px; color: var(--dim); }
+#box .row { display: flex; align-items: center; height: 28px; color: var(--muted); }
+#send { margin-left: auto; width: 26px; height: 26px; border-radius: 13px; background: var(--chrome); display: flex; align-items: center; justify-content: center; color: var(--dim); }
+
+/* resources window (resources.js ResourcesView.render) */
+#res { position: absolute; left: 1140px; top: 60px; width: 318px; height: 722px; border-radius: 14px; background: var(--canvas); border: 1px solid var(--border); box-shadow: 0 10px 15px -3px rgba(0,0,0,.35), 0 4px 6px -4px rgba(0,0,0,.3); z-index: 7; overflow: hidden; display: flex; flex-direction: column; }
+#res .rh { height: 46px; flex: none; padding: 0 14px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+#res .scope { height: 22px; padding: 0 8px; display: flex; align-items: center; border-radius: 11px; background: var(--selected); font-size: 11.5px; font-weight: 400; color: var(--muted); }
+#res .cnt { margin-left: auto; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+#res .x { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+#res .x svg { width: 13px; height: 13px; }
+#rlist { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+#rin { position: absolute; left: 0; right: 0; top: 0; padding: 4px 0; }
+.rg { padding: 8px 10px 3px; margin: 0 4px; display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.rg span { flex: 1; } .rg svg { width: 12px; height: 12px; }
+.rr { position: relative; padding: 7px 10px; margin: 0 4px; display: flex; gap: 10px; align-items: flex-start; border-radius: 8px; }
+.rr .new { position: absolute; left: 1px; top: 16px; width: 6px; height: 6px; border-radius: 3px; background: var(--accent); }
+.rr .ri { width: 22px; height: 22px; margin-top: 1px; border-radius: 6px; background: var(--raised); display: flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
+.rr .ri svg { width: 12px; height: 12px; }
+.rr .rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; } .rr .l1 { display: flex; gap: 6px; align-items: center; }
+.rr .nm { flex: 1; min-width: 0; font-size: 13px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rr .ago { flex: none; font-size: 11px; color: var(--dim); } .rr .sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rr .sub.m { font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+.rr .note { font-size: 11.5px; color: var(--muted); overflow: hidden; }
+.rr .acts { display: none; gap: 2px; flex: none; }
+.ab { width: 24px; height: 24px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.ab svg { width: 13px; height: 13px; }
+/* pointer */
+#ptr { position: absolute; left: 0; top: 0; width: 26px; height: 26px; z-index: 45; filter: drop-shadow(0 4px 6px rgba(0,0,0,.55)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+#ripple { position: absolute; left: 0; top: 0; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 2px solid rgba(255,255,255,.9); z-index: 29; }
+</style>
+</head>
+<body>
+
+<div class="scene" id="hook">
+  <div id="hcol"></div>
+  <div id="hscrim"></div>
+  <div class="hl disp" id="hl1">Your agent pointed you to 13 things.</div>
+  <div class="hl disp" id="hl2">Now find them.</div>
+</div>
+
+<div class="scene" id="reveal">
+  <div class="uglow" id="rglow" style="left:660px;top:40px;width:600px;height:520px"></div>
+  <svg id="icon" viewBox="100 100 824 824">
+    <defs><linearGradient id="mdBg" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#2C2C2E"/><stop offset="1" stop-color="#0B0B0C"/></linearGradient>
+      <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".24"/><stop offset=".35" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/></linearGradient></defs>
+    <g id="ic-bg"><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#mdBg)"/><rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#rim)" stroke-width="3"/></g>
+    <clipPath id="icClip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <g clip-path="url(#icClip)"><g id="ic-big"><g transform="translate(512 500)">
+      <path d="M-300 72 L-150 -48 L-150 18 Z" fill="#5E5E63"/><path d="M-150 -48 L0 -168 L0 -36 L-150 18 Z" fill="#D6D6DA"/>
+      <path d="M-150 -48 L0 -168 L-60 -60 Z" fill="#FFFFFF"/><path d="M0 -168 L150 -48 L150 18 L0 -36 Z" fill="#98989D"/>
+      <path d="M150 -48 L300 72 L150 18 Z" fill="#3E3E42"/></g></g>
+    <g id="ic-s1"><g transform="translate(352 720) scale(1.1)"><path d="M-50 12 L0 -28 L0 -6 Z" fill="#8E8E93"/><path d="M0 -28 L50 12 L0 -6 Z" fill="#4A4A4E"/></g></g>
+    <g id="ic-s2"><g transform="translate(672 720) scale(1.1)"><path d="M-50 12 L0 -28 L0 -6 Z" fill="#8E8E93"/><path d="M0 -28 L50 12 L0 -6 Z" fill="#4A4A4E"/></g></g></g>
+  </svg>
+  <div id="wordmark" class="disp">Flockbook</div>
+  <div id="sub" class="disp">A reading view for your Herdr coding agents.</div>
+  <div id="newpill" class="disp"><span class="ic" id="pillic"></span>New: Resources <span class="v">v0.15</span></div>
+</div>
+
+<div class="scene" id="app">
+  <div id="world">
+    <div id="cam"><div id="win">
+      <div class="bar" id="bar"></div>
+      <div class="col" id="col">
+        <div class="threads" id="threads"></div>
+        <div class="tags" id="tags"></div>
+        <div id="box"><div id="field">Reply to the agent</div><div class="row"><span class="tb" style="margin-left:-8px;width:26px;height:26px" id="plus"></span><div id="send"></div></div></div>
+      </div>
+      <div id="res"></div>
+      <div id="ripple"></div>
+      <svg id="ptr" viewBox="0 0 26 26"><path d="M5 2.5 L5 21 L10 16.6 L13.4 24 L16.6 22.5 L13.2 15.4 L20 15 Z" fill="#fff" stroke="#111" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    </div></div>
+  </div>
+  <div class="dof" id="dof0"></div><div class="dof" id="dof1"></div><div class="dof" id="dof2"></div>
+  <div id="vig"></div>
+  <div id="cap" class="disp"></div>
+  <div id="brand" class="disp"><img src="flockbook-dark.svg">Flockbook</div>
+</div>
+
+<div class="scene" id="outro">
+  <div class="uglow" style="left:560px;top:110px;width:800px;height:320px"></div>
+  <svg id="flock" viewBox="0 0 1920 1080"></svg>
+  <div id="o-h" class="disp">Everything the session touched.</div>
+  <div id="o-row"><img src="flockbook-dark.svg"><span class="n disp">Flockbook</span><span id="o-url">github.com/minchenlee/flockbook</span></div>
+  <div id="o-meta">Resources (⌘⇧R) in the Herdr app mod and the Mac app · v0.15<br>Free · MIT · Unofficial, not affiliated with Herdr</div>
+</div>
+
+<script>
+// ---------- timeline (seconds). The composition is written at 120 BPM: a beat is 0.5 s, every scene change is on a beat.
+// timemap.json slows the product scenes in the video, still cutting on the beat. ----------
+const A = 8;   // the product scene starts here; its events are written as A + seconds
+const T = { hook: 0, reveal: 4, app: A, open: A + 2.5, copy: A + 5, jump: A + 7, outro: A + 10, end: A + 13.5 };
+const $ = (s) => document.querySelector(s);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const pr = (t, t0, d) => clamp((t - t0) / d);
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const eo5 = (x) => 1 - Math.pow(1 - x, 5);
+const eio = (x) => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const lerp = (a, b, p) => a + (b - a) * p;
+// The mod's spring (state.js SPRING: response 320 ms, damping 0.82), as a 0..1 curve over time since start.
+const spring = (dt, resp = 0.32, z = 0.82) => { if (dt <= 0) return 0; const w = 2 * Math.PI / resp; if (z >= 1) return 1 - Math.exp(-w * dt) * (1 + w * dt); const wd = w * Math.sqrt(1 - z * z);
+  return 1 - Math.exp(-z * w * dt) * (Math.cos(wd * dt) + (z * w / wd) * Math.sin(wd * dt)); };
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// ---------- icons: the mod's own (mods/flockbook/icons; Lucide ones under ISC) ----------
+const S = (b, w = 1.4, vb = 16, x = '') => `<svg class="i" viewBox="0 0 ${vb} ${vb}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${x}>${b}</svg>`;
+const IC = {
+  plus: S('<path d="M8 3v10M3 8h10"/>', 1.6),
+  sidebar: S('<rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2.2"/><path d="M6 2.7v10.6"/>'),
+  terminal: S('<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6l2 2-2 2M8.5 10.5h3"/>'),
+  link: S('<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8"/><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>', 1.5),
+  send: S('<path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/>', 1.7),
+  spinner: S('<circle cx="8" cy="8" r="6.2" stroke-opacity="0.25"/><path d="M8 1.8a6.2 6.2 0 0 1 6.2 6.2"/>', 1.8),
+  folder: S('<path d="M1.8 4.2c0-.8.6-1.4 1.4-1.4h3l1.4 1.6h5.2c.8 0 1.4.6 1.4 1.4v6c0 .8-.6 1.4-1.4 1.4H3.2c-.8 0-1.4-.6-1.4-1.4z"/>'),
+  doc: S('<path d="M4 1.5h5l3.5 3.5v9.5h-8.5z"/><path d="M9 1.5V5h3.5M6 8.5h4M6 11h4"/>'),
+  grid: S('<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>'),
+  branch: S('<circle cx="4.5" cy="3.5" r="1.8"/><circle cx="4.5" cy="12.5" r="1.8"/><circle cx="11.5" cy="5.5" r="1.8"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.5-3 2.7-6.2 3.9"/>'),
+  refresh: S('<path d="M13.2 6.6A5.4 5.4 0 0 0 3.4 4.8L2.4 6"/><path d="M2.4 2.6V6h3.4"/><path d="M2.8 9.4a5.4 5.4 0 0 0 9.8 1.8l1-1.2"/><path d="M13.6 13.4V10h-3.4"/>'),
+  close: S('<path d="M4 4l8 8M12 4l-8 8"/>', 1.5),
+  filetext: S('<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>', 2.2, 24),
+  globe: S('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>', 2.2, 24),
+  image: S('<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>', 2.2, 24),
+  chev: S('<path d="m6 9 6 6 6-6"/>', 2.2, 24, 'class="cv"'),
+  message: S('<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/><path d="M7 11h10"/><path d="M7 15h6"/><path d="M7 7h8"/>', 2.2, 24),
+  copy: S('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>', 2.2, 24),
+  eyeoff: S('<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>', 2.2, 24),
+};
+const st = (k) => `<span class="st">${k === 'idle' ? '<span class="idle"></span>' : `<span class="spin">${IC.spinner}</span>`}</span>`;
+
+// ---------- chat blocks (chat.js, mdblocks.js): demo data, the atlas importer agent from the README preview ----------
+const words = (html) => html.split(/(<a>.*?<\/a>|<code>.*?<\/code>|\s+)/).filter(Boolean).map(s => /^\s+$/.test(s) ? ' ' : `<span class="w">${s}</span>`).join('');
+const lk = (u) => `<span class="lk">${u}</span>`;
+const B = {
+  p: (h, s) => `<div class="p">${s ? words(h) : h}</div>`,
+  li: (h, s) => `<div class="p li"><div>${s ? words(h) : h}</div></div>`,
+  chips: (list) => `<div class="chips">${list.map(([i, l]) => `<div class="chip">${IC[i]}${l}${IC.chev}</div>`).join('')}</div>`,
+  when: (h) => `<div class="when">${h}</div>`,
+  meta: (h) => `<div class="meta">${h}</div>`,
+  table: (rows) => `<table class="t">${rows.map((r, i) => `<tr>${r.map(c => i ? `<td>${c}</td>` : `<th>${c}</th>`).join('')}</tr>`).join('')}</table>`,
+  code: (h) => `<div class="codeblk">${h}</div>`,
+};
+const L84 = 'https://github.com/fbdemo-coop/atlas/issues/84', L2291 = 'https://github.com/fbdemo-coop/atlas/actions/runs/2291', L88 = 'https://github.com/fbdemo-coop/atlas/pull/88';
+const CMD = 'atlas import samples/harvest-2026-11.csv --dry-run';
+const blocks = {};
+const imp = [
+  ['e0', B.when('Yesterday 09:12')],
+  ['jmp', B.p(`Bad rows stop the whole import: that is ${lk(L84)}. CI failed on the same file: ${lk(L2291)}`)],
+  ['e1', B.chips([['doc', 'Read 2 files'], ['terminal', 'Ran a command']])],
+  ['e2', B.p('The format is in <code>docs/import/harvest-csv-format.md</code>, and <code>malformed-rows.md</code> lists the cases we have seen.')],
+  ['e3', B.when('Yesterday 20:53')],
+  ['e4', B.p('Two kinds of bad rows in the sample: empty <code>kg</code> and <code>n/a</code>. I\'ll validate each row, collect the rejects with the reason and line number, and write them to a rejects file next to the input.')],
+  ['e5', B.chips([['doc', 'Edited a file'], ['terminal', 'Ran 3 commands']])],
+  ['e6', B.when('Yesterday 21:21')],
+  ['e7', B.p('Done. The importer now keeps going past bad rows.')],
+  ['e8', B.table([['', 'Before', 'After'], ['Bad row', 'whole batch fails', 'row skipped, reason logged'], ['Output', 'nothing', '<code>&lt;input&gt;.rejects.csv</code> with line and reason'], ['Exit code', '1', '0, or 2 when more than 5% of rows are rejected']])],
+  ['e9', B.p('On <code>sample.csv</code>: 1,204 imported, 3 rejected. I added tests for empty, <code>n/a</code> and negative weights.')],
+  ['s0', B.p('I opened the change and checked the CSV rules it follows:', 1)],
+  ['s1', B.li(`<a>${lk(L88)}</a>`, 1)],
+  ['s2', B.li(`<a>${lk('https://www.rfc-editor.org/rfc/rfc4180')}</a>`, 1)],
+  ['s3', B.li(`<a>${lk('http://localhost:8080/imports')}</a>`, 1)],
+  ['s4', B.p('A dry run on the November file:', 1) + B.code(CMD)],
+  ['s5', B.meta('21:48 · Worked 26m · 6 tools')],
+];
+const thr = document.createElement('div'); thr.className = 'thread'; thr.id = 'thr';
+thr.innerHTML = imp.map(([id, h]) => `<div class="g" data-b="${id}">${h}</div>`).join('');
+$('#threads').appendChild(thr);
+document.querySelectorAll('#thr .g').forEach(g => { blocks[g.dataset.b] = { g, words: [...g.querySelectorAll('.w')] }; });
+
+// ---------- top bar ----------
+$('#bar').innerHTML = `<span class="tb">${IC.sidebar}</span><div class="mid"><div class="capsule">` +
+  `<div class="tab on">${st('idle')}<span>importer</span><span class="x">×</span></div><div class="tab">${st('work')}<span>backfill</span></div><div class="tab">${st('work')}<span>schema</span></div></div>` +
+  `<div class="capsule tools"><span class="tb">${IC.plus}</span><span class="tb">${IC.terminal}</span><span class="tb" id="linkbtn">${IC.link}<span id="rbadge">4</span></span></div></div>`;
+$('#tags').innerHTML = `<span class="tagp">claude-opus-5-5</span><span class="tagp">${IC.folder}atlas</span><span class="tagp">importer</span>`;
+$('#plus').innerHTML = IC.plus; $('#send').innerHTML = IC.send; $('#pillic').innerHTML = IC.link;
+
+// ---------- the Resources window: groups in GROUPS order, newest first in each; demo data ----------
+// [icon, title, detail, mono detail, new, id]
+const resGroups = [
+  ['Markdown', [['doc', 'Malformed rows we have seen', '~/code/atlas/docs/import', 0], ['doc', 'Harvest CSV format', '~/code/atlas/docs/import', 0]]],
+  ['Web pages', [['globe', 'Import report, 24 November', '~/code/atlas/reports', 0]]],
+  ['PDFs', [['filetext', 'import-errors.pdf', '~/code/atlas/exports', 0]]],
+  ['Images', [['image', 'import-errors.png', '~/code/atlas/screenshots', 0]]],
+  ['Artifacts', [['grid', 'Import error summary', 'claude.ai', 0]]],
+  ['PRs & CI', [['branch', 'fbdemo-coop/atlas#88', 'fbdemo-coop/atlas', 0, 1], ['refresh', 'CI run 2291', 'fbdemo-coop/atlas', 0], ['branch', 'fbdemo-coop/atlas#84', 'fbdemo-coop/atlas', 0, 0, 'r84']]],
+  ['Commands', [['terminal', 'A dry run on the November file', CMD, 1, 1, 'rcmd'], ['terminal', 'Run the importer tests', 'pytest -q tests/test_import.py', 1]]],
+  ['Links', [['link', 'www.rfc-editor.org/rfc/rfc4180', 'www.rfc-editor.org', 0, 1], ['terminal', 'localhost:8080', 'localhost', 0, 1]]],
+];
+const nItems = resGroups.reduce((n, [, it]) => n + it.length, 0);
+$('#res').innerHTML = `<div class="rh">Resources<span class="scope">This agent</span><span class="cnt">${nItems} items</span><span class="x">${IC.close}</span></div><div id="rlist"><div id="rin">` +
+  resGroups.map(([g, items]) => `<div class="rg ra">${IC.chev}<span>${g}</span>${items.length}</div>` +
+    items.map(([i, n, s, m, fresh, id]) => `<div class="rr ra"${id ? ` id="${id}"` : ''}>${fresh ? '<span class="new"></span>' : ''}<div class="ri">${IC[i]}</div><div class="rt"><div class="l1"><div class="nm">${n}</div><div class="ago">${fresh ? 'now' : '12h'}</div></div><div class="sub${m ? ' m' : ''}">${s}</div>${id === 'rcmd' ? '<div class="note" id="copied">Copied.</div>' : ''}</div>` +
+      `<div class="acts"><span class="ab" data-a="jump">${IC.message}</span>${i === 'terminal' && m ? '' : `<span class="ab">${IC.copy}</span>`}<span class="ab">${IC.eyeoff}</span></div></div>`).join('')).join('') + '</div></div>';
+const resRows = [...document.querySelectorAll('.ra')];
+
+// ---------- captions (word by word) ----------
+const caps = [
+  { t0: T.app, t1: T.open, text: 'Agents link you to docs, PRs, commands.' },
+  { t0: T.open, t1: T.copy, text: 'Resources keeps them in one list.', tag: '⌘⇧R' },
+  { t0: T.copy, t1: T.jump, text: 'Click a command to copy it.' },
+  { t0: T.jump, t1: T.outro, text: 'Jump back to where it was said.' },
+];
+caps.forEach(c => { const d = document.createElement('div'); d.className = 'capline';
+  d.innerHTML = `<span>${c.text.split(' ').map(w => `<span class="w">${w} </span>`).join('')}</span>` + (c.tag ? `<span class="tag">${c.tag}</span>` : '');
+  $('#cap').appendChild(d); c.el = d; c.ws = [...d.querySelectorAll('.w')]; c.tagEl = d.querySelector('.tag'); });
+for (const id of ['#hl1', '#hl2', '#o-h', '#sub']) { const el = $(id); el.innerHTML = el.textContent.split(' ').map(w => `<span class="w">${w} </span>`).join(''); }
+function riseWords(ws, t, t0, step = 0.045, d = 0.42, y = 30) { ws.forEach((w, i) => { const p = eo5(pr(t, t0 + i * step, d));
+  w.style.opacity = p; w.style.transform = `translateY(${(1 - p) * y}px)`; w.style.filter = p < 1 ? `blur(${(1 - p) * 6}px)` : 'none'; }); }
+
+// ---------- hook: the same conversation, longer, in the reading view; what it points to is marked ----------
+const R = (h) => `<span class="res">${h}</span>`;
+const hookBlocks = [
+  B.when('Yesterday 09:12'),
+  B.p(`Bad rows stop the whole import: that is ${R(lk(L84))}. CI failed on the same file: ${R(lk(L2291))}`),
+  B.chips([['doc', 'Read 2 files'], ['terminal', 'Ran a command']]),
+  B.p(`The format is in ${R('<code>docs/import/harvest-csv-format.md</code>')}, and ${R('<code>malformed-rows.md</code>')} lists the cases we have seen.`),
+  B.p('Most rows are fine. The bad ones are empty weights, <code>n/a</code>, and a few negative values from the old scale export.'),
+  B.chips([['terminal', 'Ran 4 commands']]),
+  B.p(`I wrote the numbers up as a page: ${R('<code>reports/import-report-24-nov.html</code>')}. The errors are in ${R('<code>exports/import-errors.pdf</code>')} and the screenshot ${R('<code>screenshots/import-errors.png</code>')}.`),
+  B.when('Yesterday 20:53'),
+  B.p(`To run the importer tests: ${R('<code>pytest -q tests/test_import.py</code>')}`),
+  B.p(`The summary is an artifact: ${R(lk('https://claude.ai/public/artifacts/import-error-summary'))}`),
+  B.chips([['doc', 'Edited a file'], ['terminal', 'Ran 3 commands']]),
+  B.p('Done. The importer now keeps going past bad rows. On <code>sample.csv</code>: 1,204 imported, 3 rejected.'),
+  B.p(`I opened the change: ${R(lk(L88))}. It follows ${R(lk('https://www.rfc-editor.org/rfc/rfc4180'))}; you can watch it at ${R(lk('http://localhost:8080/imports'))}.`),
+  B.p('A dry run on the November file:') + `<div class="codeblk">${R(CMD)}</div>`,
+  B.p('Two kinds of bad rows in the sample: empty <code>kg</code> and <code>n/a</code>. I\'ll validate each row, collect the rejects with the reason and line number, and write them to a rejects file next to the input.'),
+  B.chips([['doc', 'Read a file'], ['terminal', 'Ran 2 commands']]),
+];
+$('#hcol').innerHTML = [...hookBlocks, ...hookBlocks, ...hookBlocks].join('');
+const hres = [...document.querySelectorAll('#hcol .res')];
+
+// ---------- outro flock (slots as in site/static/flock.js) ----------
+const GAP = 60, NB = 11;
+const birds = Array.from({ length: NB }, (_, k) => {
+  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  g.innerHTML = '<path d="M-50 12 L0 -28 L0 -6 Z" fill="#98989d"/><path d="M0 -28 L50 12 L0 -6 Z" fill="#5e5e63"/>';
+  $('#flock').appendChild(g);
+  const d = (k + 1) >> 1, side = k % 2 ? -1 : 1;
+  return { g, sx: -d * GAP, sy: side * d * GAP * 0.55, x0: -180 - rnd() * 900, y0: -120 + rnd() * 560, k };
+});
+
+// ---------- measured geometry (window coordinates), taken once with everything laid out ----------
+const geo = {}, ZOOM = 2.5;
+function measure() {
+  const Z = ZOOM, wr = $('#win').getBoundingClientRect();
+  const c = (el) => { const r = el.getBoundingClientRect(); return { x: (r.left - wr.left + r.width / 2) / Z, y: (r.top - wr.top + r.height / 2) / Z, w: r.width / Z, h: r.height / Z, l: (r.left - wr.left) / Z, t: (r.top - wr.top) / Z }; };
+  for (const b of Object.values(blocks)) b.h = b.g.getBoundingClientRect().height / Z;
+  $('#copied').style.display = 'none';
+  geo.copied = 0;
+  geo.link = c($('#linkbtn'));
+  geo.rin = $('#rin').getBoundingClientRect().height / Z; geo.rlist = $('#rlist').getBoundingClientRect().height / Z;
+  geo.scroll = Math.max(0, geo.rin - geo.rlist);
+  geo.r84 = c($('#r84')); geo.rcmd = c($('#rcmd'));
+  geo.jump84 = c($('#r84 .ab[data-a="jump"]'));
+  // the conversation as it ends, and where the linked message is
+  geo.thrH = $('#thr').getBoundingClientRect().height / Z; geo.threadsH = $('#threads').getBoundingClientRect().height / Z;
+  geo.jmpTop = blocks.jmp.g.getBoundingClientRect().top / Z - wr.top / Z;
+  $('#copied').style.display = '';
+  geo.copiedH = $('#copied').getBoundingClientRect().height / Z;
+  $('#copied').style.display = 'none';
+  geo.hcol = $('#hcol').getBoundingClientRect().height;
+}
+
+// ---------- small helpers for the timeline ----------
+function grow(id, t, t0, d = 0.3, stream = 0) {   // a block grows in (height springs open), then its words stream
+  const b = blocks[id]; const p = clamp(spring(t - t0, d, 1));
+  b.g.style.height = t < t0 ? '0px' : p > 0.999 ? '' : (b.h * p) + 'px';
+  b.g.style.opacity = t < t0 ? 0 : clamp(pr(t, t0, d * 0.8));
+  if (b.words.length) { const n = b.words.length; b.words.forEach((w, i) => { const q = stream ? pr(t, t0 + 0.05 + (i / n) * stream, 0.16) : 1; w.style.opacity = t < t0 ? 0 : q; }); }
+}
+const show = (id) => { const b = blocks[id]; b.g.style.height = ''; b.g.style.opacity = 1; b.words.forEach(w => w.style.opacity = 1); };
+
+// The product scene's beats, relative to A
+const E = { s0: 0.5, s1: 0.85, s2: 1.05, s3: 1.25, s4: 1.5, s5: 2.0, badge: 2.25, click: 3.0, open: 3.05, rows: 3.2, scroll: 4.15, scrollD: 0.7,
+  cmdClick: 5.5, hover84: 7.3, jumpClick: 8.0, chatScroll: 8.05 };
+
+// camera keyframes (relative to A), built once the click targets are measured:
+// [time, focus x, focus y (window units), magnification, tilt (rotateX), pan (rotateY), roll, depth of field 0..1]
+let camKeys = [];
+function buildCam() {
+  const P = geo, sc = P.scroll;
+  const cmdY = P.rcmd.y - sc, y84 = P.r84.y - sc;
+  camKeys = [
+    [0.0, 735, 470, 0.92, 0, 0, 0, 0], [0.45, 735, 480, 0.95, 0, 0, 0, 0],
+    [1.0, 640, 690, 1.95, 20, -8, -1, 1], [1.9, 700, 745, 1.95, 18, -6, -1, 1],             // macro: the links as the agent writes them
+    [2.4, P.link.x - 40, 150, 2.4, 16, 10, 1, 0.9], [2.95, P.link.x - 30, 150, 2.5, 16, 10, 1, 0.9], // rack up to the Resources button and its badge
+    [3.55, 1180, 210, 1.75, 14, -12, -1, 0.7],                                                  // the window opens beside the chat
+    [4.15, 1290, 330, 2.05, 18, -14, -1.5, 0.9], [4.85, 1290, 470, 2.05, 18, -14, -1.5, 0.9],    // down the groups as the list scrolls
+    [5.25, P.rcmd.x - 10, cmdY + 6, 2.6, 18, -12, -1, 1], [6.6, P.rcmd.x, cmdY + 14, 2.6, 18, -12, -1, 1],  // macro: the command row, Copied.
+    [7.25, P.r84.x + 10, y84, 2.4, 16, -12, -1, 1], [7.95, P.r84.x + 30, y84 + 4, 2.45, 16, -12, -1, 1],      // the issue row, its actions
+    [8.65, 760, 200, 1.75, 14, 10, 1, 0.8], [9.35, 760, 225, 1.8, 14, 10, 1, 0.8],             // over to the chat: the message it came from
+    [9.85, 735, 470, 0.95, 0, 0, 0, 0], [10.0, 735, 470, 0.95, 0, 0, 0, 0],
+  ];
+}
+function camAt(r) {
+  let i = 0; while (i < camKeys.length - 2 && r >= camKeys[i + 1][0]) i++;
+  const a = camKeys[i], b = camKeys[i + 1], p = eio(pr(r, a[0], b[0] - a[0])), o = [];
+  for (let k = 1; k < 8; k++) o.push(k === 3 ? Math.exp(lerp(Math.log(a[3]), Math.log(b[3]), p)) : lerp(a[k], b[k], p));   // zoom in log space
+  // gentle angles (owner: keep tilts small so the action and its result can be followed)
+  o[2] = o[2] > 1.6 ? 1.6 + (o[2] - 1.6) * 0.62 : o[2]; o[3] *= 0.58; o[4] *= 0.55; o[5] *= 0.5; o[6] *= 0.7;
+  return o;
+}
+// pointer path: [time, x, y] relative to A; eased; clicks listed separately
+let ptrKeys = [], clicks = [];
+function ptrAt(r) {
+  let i = 0; while (i < ptrKeys.length - 2 && r >= ptrKeys[i + 1][0]) i++;
+  const a = ptrKeys[i], b = ptrKeys[i + 1], p = eio(pr(r, a[0], b[0] - a[0]));
+  const arc = Math.sin(p * Math.PI) * Math.min(30, Math.hypot(b[1] - a[1], b[2] - a[2]) * 0.12);
+  return [lerp(a[1], b[1], p), lerp(a[2], b[2], p) - arc];
+}
+
+const scenes = { hook: $('#hook'), reveal: $('#reveal'), app: $('#app'), outro: $('#outro') };
+
+window.seek = function (t) {
+  const cur = t < T.reveal ? 'hook' : t < T.app ? 'reveal' : t < T.outro ? 'app' : 'outro';
+  for (const k in scenes) scenes[k].style.display = k === cur ? 'block' : 'none';
+
+  if (cur === 'hook') {
+    // the conversation scrolls back from its end, fast, then slows; what it points to stays lit
+    const travel = geo.hcol - 1080 * 1.3, p = eo(pr(t, 0, 3.9));
+    $("#hcol").style.transform = `translateY(${(-travel * (1 - p) - 40) / 1.85}px)`;
+    const focus = eio(pr(t, 1.85, 0.35));
+    $('#hcol').style.filter = `blur(${lerp(1.2, 0, eo(pr(t, 0, 0.5))) + focus * 0.6}px)`;
+    // the rest of the text dims (its colour, so the items inside a paragraph stay lit)
+    const dimc = `rgba(237,237,237,${lerp(1, 0.2, focus)})`;
+    document.querySelectorAll('#hcol .p, #hcol .codeblk').forEach(el => el.style.color = dimc);
+    document.querySelectorAll('#hcol .chips, #hcol .when, #hcol .p > code').forEach(el => el.style.opacity = lerp(1, 0.2, focus));
+    hres.forEach(el => { el.style.color = '#fff'; });
+    $('#hscrim').style.background = t < 1.85
+      ? 'radial-gradient(ellipse 60% 34% at 50% 50%, rgba(32,32,32,.97) 0%, rgba(32,32,32,.9) 52%, rgba(32,32,32,0) 100%)'
+      : 'radial-gradient(ellipse 44% 22% at 50% 50%, rgba(32,32,32,.97) 0%, rgba(32,32,32,.88) 52%, rgba(32,32,32,0) 100%)';
+    riseWords([...$('#hl1').children], t, 0.12); $('#hl1').style.opacity = 1 - pr(t, 1.75, 0.18);
+    riseWords([...$('#hl2').children], t, 2.0); $('#hl2').style.opacity = t < 2 ? 0 : 1;
+    const out = eio(pr(t, 3.65, 0.35));
+    scenes.hook.style.opacity = 1 - out; scenes.hook.style.filter = out ? `blur(${out * 12}px)` : 'none';
+    scenes.hook.style.transform = `scale(${lerp(1, 0.94, out)})`;
+  }
+
+  if (cur === 'reveal') {
+    // the icon's parts rise straight up from below (owner: one axis, no diagonal fly-in)
+    const a = (id, t0, y, s) => { const p = clamp(spring(t - t0, 0.5, 0.78), 0, 1.5); const el = $(id);
+      el.style.opacity = clamp((t - t0) / 0.12); el.style.transform = `translate(0px, ${y * (1 - p)}px) scale(${lerp(s, 1, p)})`; el.style.transformOrigin = '512px 512px'; };
+    a('#ic-bg', 4.0, 0, 0.8); a('#ic-big', 4.1, 620, 1); a('#ic-s1', 4.26, 420, 1); a('#ic-s2', 4.33, 420, 1);
+    $('#rglow').style.opacity = eo(pr(t, 4.0, 0.8));
+    const wp = eo5(pr(t, 4.3, 0.5)); $('#wordmark').style.opacity = wp; $('#wordmark').style.transform = `translateY(${(1 - wp) * 36}px)`;
+    riseWords([...$('#sub').children], t, 4.55, 0.04, 0.45, 22);
+    const pp = clamp(spring(t - 5.5, 0.42, 0.8), 0, 1.3);
+    $('#newpill').style.opacity = clamp((t - 5.5) / 0.15); $('#newpill').style.transform = `translateX(-50%) translateY(${(1 - pp) * 40}px) scale(${lerp(0.92, 1, clamp(pp))})`;
+    const out = eio(pr(t, 7.7, 0.3));
+    scenes.reveal.style.transform = `scale(${1 + 0.025 * pr(t, 4, 4) + out * 0.06})`; scenes.reveal.style.opacity = 1 - out; scenes.reveal.style.filter = out ? `blur(${out * 10}px)` : 'none';
+  }
+
+  if (cur === 'app') {
+    const r = t - A, P = geo;
+    // ---- the agent's last turn streams in; the earlier ones are there ----
+    imp.forEach(([id]) => { if (id[0] === 'e' || id === 'jmp') show(id); });
+    grow('s0', r, E.s0, 0.28, 0.3); grow('s1', r, E.s1, 0.24, 0.15); grow('s2', r, E.s2, 0.24, 0.15); grow('s3', r, E.s3, 0.24, 0.15);
+    grow('s4', r, E.s4, 0.3, 0.2); grow('s5', r, E.s5, 0.25);
+    document.querySelectorAll('.st .spin svg').forEach(el => el.style.transform = `rotate(${(t * 420) % 360}deg)`);
+    // ---- Show in chat: the message that named the issue comes to the top of the list ----
+    const js = eio(pr(r, E.chatScroll, 0.6));
+    const target = 70 - P.jmpTop;   // the message's top to just under the bar
+    $('#thr').style.transform = `translateY(${Math.max(0, target) * js}px)`;
+    // ---- the Resources button: a badge with the count of new ones, after the turn ----
+    const open = r >= E.open, bshow = r >= E.badge && r < E.click;
+    const bp = clamp(spring(r - E.badge, 0.3, 0.6), 0, 1.4);
+    $('#rbadge').style.display = bshow ? 'flex' : 'none'; $('#rbadge').style.transform = `scale(${bp})`;
+    $('#linkbtn').style.background = open ? 'var(--selected)' : (r >= E.click - 0.25 && r < E.click) ? 'var(--hover)' : '';
+    $('#linkbtn').style.color = open ? 'var(--accent)' : '';
+    $('#linkbtn').style.transform = `scale(${r >= E.click && r < E.click + 0.12 ? 0.9 : 1})`;
+    // ---- the window: placed right of the chat, which does not move ----
+    const rp = clamp(spring(r - E.open, 0.36, 0.85), 0, 1.2);
+    $('#res').style.display = open ? 'flex' : 'none'; $('#res').style.opacity = clamp((r - E.open) / 0.16);
+    $('#res').style.transform = `translateY(${(1 - rp) * -14}px) scale(${lerp(0.97, 1, clamp(rp))})`; $('#res').style.transformOrigin = '70% 0';
+    resRows.forEach((el, i) => { const q = eo5(pr(r, E.rows + i * 0.04, 0.3)); el.style.opacity = q; el.style.transform = `translateY(${(1 - q) * 8}px)`; });
+    $('#rin').style.transform = `translateY(${-P.scroll * eio(pr(r, E.scroll, E.scrollD))}px)`;
+    // a command's click copies it: "Copied." under it
+    const rc = $('#rcmd'), cdown = r >= E.cmdClick && r < E.cmdClick + 0.12;
+    rc.style.background = (r >= E.cmdClick - 0.4 && r < E.hover84 - 0.15) ? 'var(--hover)' : '';
+    rc.style.transform = cdown ? 'scale(0.985)' : '';
+    const cp = clamp(spring(r - (E.cmdClick + 0.05), 0.3, 1));
+    $('#copied').style.display = r >= E.cmdClick + 0.05 ? 'block' : 'none'; $('#copied').style.height = (P.copiedH * cp) + 'px'; $('#copied').style.opacity = cp;
+    // the issue row: hover shows its actions; Show in chat pressed
+    const h84 = r >= E.hover84 && r < E.jumpClick + 0.9, r84 = $('#r84');
+    r84.style.background = h84 ? 'var(--hover)' : '';
+    r84.querySelector('.acts').style.display = h84 ? 'flex' : 'none';
+    const jb = r84.querySelector('.ab[data-a="jump"]'), onJ = r >= E.jumpClick - 0.3 && r < E.jumpClick + 0.9;
+    jb.style.background = onJ ? 'var(--selected)' : ''; jb.style.color = onJ ? 'var(--fg)' : ''; jb.style.transform = r >= E.jumpClick && r < E.jumpClick + 0.12 ? 'scale(0.88)' : '';
+
+    // ---- pointer ----
+    const sc = P.scroll;
+    ptrKeys = [[2.25, P.link.x - 120, 150], [2.45, P.link.x - 120, 150], [2.85, P.link.x + 2, P.link.y + 3], [3.4, P.link.x + 2, P.link.y + 3],
+      [3.9, P.link.x + 140, 260], [4.9, P.link.x + 150, 300],
+      [5.35, P.rcmd.x - 40, P.rcmd.y - sc - 6], [6.0, P.rcmd.x - 40, P.rcmd.y - sc - 6], [6.6, P.rcmd.x - 30, P.rcmd.y - sc + 10],
+      [7.3, P.r84.x - 50, P.r84.y - sc - 2], [7.5, P.r84.x - 46, P.r84.y - sc - 2], [7.95, P.jump84.x + 1, P.jump84.y - sc + 2], [8.6, P.jump84.x + 1, P.jump84.y - sc + 2]];
+    clicks = [E.click, E.cmdClick, E.jumpClick];
+    const [px, py] = ptrAt(r); let pdown = false, rip = -1; for (const c of clicks) { if (r >= c && r < c + 0.12) pdown = true; if (r >= c) rip = c; }
+    const pvis = r >= 2.25 && r < 8.9;
+    const pfade = Math.min(pr(r, 2.25, 0.15), 1 - pr(r, 8.7, 0.2));
+    $('#ptr').style.opacity = pvis ? pfade : 0; $('#ptr').style.transform = `translate(${px - 5}px, ${py - 3}px) scale(${pdown ? 0.86 : 1})`;
+    const rpz = rip < 0 ? 1 : pr(r, rip, 0.38);
+    const [rx, ry] = rip < 0 ? [0, 0] : ptrAt(rip); $('#ripple').style.opacity = rip < 0 ? 0 : (1 - rpz) * 0.85;
+    $('#ripple').style.transform = `translate(${rx}px, ${ry}px) scale(${0.25 + eo(rpz) * 0.95})`;
+
+    // ---- camera ----
+    const [cx, cy, S, tiltX, panY, rz, dof] = camAt(r);
+    const inn = clamp(spring(r, 0.6, 0.86), 0, 1.2);
+    const rise = (1 - inn) * 150, tilt = tiltX + (1 - clamp(inn)) * 14;
+    const breathe = Math.sin(t * 0.9) * 0.35;   // a hand-held drift, a fraction of a degree
+    $('#cam').style.transform = `translate(960px, ${445 + rise}px) rotateX(${tilt}deg) rotateY(${panY + breathe}deg) rotateZ(${rz}deg) scale(${S / ZOOM}) translate(${-cx * ZOOM}px, ${-cy * ZOOM}px)`;
+    $('#cam').style.opacity = clamp(r / 0.25);
+    [[1.6, 120], [4.5, 215], [10, 320]].forEach(([rr, w], i) => { const el = $('#dof' + i);
+      if (dof < 0.02) { el.style.display = 'none'; return; }
+      el.style.display = 'block'; el.style.backdropFilter = `blur(${rr * dof}px)`;
+      const m = `linear-gradient(to bottom, #000 0, #000 ${445 - w - 110}px, transparent ${445 - w}px, transparent ${445 + w}px, #000 ${445 + w + 110}px, #000 100%)`;
+      el.style.webkitMaskImage = m; el.style.maskImage = m; });
+    const outp = eio(pr(r, 9.75, 0.25)); $('#world').style.opacity = 1 - outp; $('#world').style.transform = `translateY(${outp * -24}px)`;
+
+    // ---- captions, brand ----
+    for (const c of caps) { const on = t >= c.t0 && t < c.t1; c.el.style.display = on ? 'flex' : 'none'; if (!on) continue;
+      riseWords(c.ws, t, c.t0 + 0.02, 0.04, 0.4, 26); c.el.style.opacity = c.t1 === T.outro ? 1 - pr(t, c.t1 - 0.25, 0.2) : 1;
+      if (c.tagEl) { const q = clamp(spring(t - (c.t0 + 0.35), 0.34, 0.75), 0, 1.3); c.tagEl.style.opacity = clamp((t - c.t0 - 0.35) / 0.12); c.tagEl.style.transform = `translateY(${(1 - q) * 20}px)`; } }
+    $('#brand').style.opacity = eo(pr(r, 0.05, 0.4)) * (1 - pr(r, 9.75, 0.2));
+  }
+
+  if (cur === 'outro') {
+    const o = t - T.outro;
+    const cx = 960 + 2.5 * GAP + o * 10, cy = 250 + Math.sin(o * 1.4) * 5;
+    for (const b of birds) {
+      const p = eo5(pr(o, 0.02 + b.k * 0.04, 1.25));
+      const tx = cx + b.sx, ty = cy + b.sy, x = lerp(b.x0, tx, p), y = lerp(b.y0, ty, p) - Math.sin(p * Math.PI) * 30 * (b.k % 2 ? 1 : -1);
+      const h = Math.atan2(ty - b.y0, tx - b.x0) * (1 - p);
+      b.g.setAttribute('transform', `translate(${x} ${y}) rotate(${h * 180 / Math.PI + 90}) scale(${b.k ? 0.62 : 0.84})`);
+      b.g.style.opacity = clamp(p * 3);
+    }
+    riseWords([...$('#o-h').children], t, T.outro + 0.35, 0.05, 0.5, 34);
+    const a = (id, t0, y) => { const p = eo5(pr(o, t0, 0.45)); $(id).style.opacity = p; $(id).style.transform = `translateY(${(1 - p) * y}px)`; };
+    a('#o-row', 0.85, 22); a('#o-meta', 1.15, 16);
+    scenes.outro.style.transform = `scale(${1 + 0.02 * pr(o, 0, 3.5)})`;
+    scenes.outro.style.opacity = 1 - pr(t, T.end - 0.4, 0.4);
+  }
+};
+window.ready = Promise.all([document.fonts.ready, ...[...document.images].map(i => i.decode().catch(() => {}))]).then(() => {
+  // lay the scenes out once, untransformed, to measure blocks and click targets
+  scenes.app.style.display = 'block'; $('#cam').style.transform = 'none'; $('#res').style.display = 'flex'; measure(); buildCam();
+  scenes.app.style.display = 'none'; scenes.hook.style.display = 'block'; geo.hcol = $('#hcol').getBoundingClientRect().height;
+  window.seek(0); return true;
+});
+</script>
+</body>
+</html>
