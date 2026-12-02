@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const here = path.dirname(fileURLToPath(import.meta.url));
 // SCALE maps video time to the composition's own timeline (written at 120 BPM): SCALE = track BPM / 120.
-const FPS = 30, SCALE = Number(process.env.SCALE || 1), DUR = Number(process.env.DUR || 33);
+const FPS = 30, SCALE = Number(process.env.SCALE || 1), DUR = Number(process.env.DUR || 32.245);
 const [mode, ...rest] = process.argv.slice(2);
 // TIMEMAP=timemap.json: video seconds -> composition seconds through beat-aligned points (see the file); else SCALE.
 import { readFileSync } from 'node:fs';

@@ -1,2 +1,2 @@
-{"bpm": 120, "note": "video beat -> composition time (the composition is written at 120 BPM, 0.5 s a beat; the track, The Abstract, is 120 BPM too). Hook and end card at normal speed; the product scenes slower so each interaction can be followed. Every scene change is on a video beat; the window rises on the bass entry and the end card on the track's last bar.",
- "points": [[0,0],[10,5],[18,7.5],[26,10],[34,12.5],[42,15],[48,17],[58,19.5],[66,23.5]]}
+{"bpm": 147, "note": "video beat -> composition time (the composition is written in seconds; the track, Electronic by sub_clair, is 147 BPM, a beat 0.408 s). Hook and end card about at normal speed; the product scenes slower so each interaction can be followed. Every scene change is on a beat of the track; the window rises on its drop and the end card on its last bar.",
+ "points": [[0,0],[12,5],[21,7.5],[30,10],[40,12.5],[50,15],[57,17],[68,19.5],[79,23.5]]}
