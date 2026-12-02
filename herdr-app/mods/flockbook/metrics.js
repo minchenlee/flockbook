@@ -18,6 +18,17 @@ export const BUBBLE_GAP = 4;
 export const IMAGES_FS = 11.5;
 export const IMAGES_LINE_H = Math.ceil(IMAGES_FS * 1.618);   // 19
 
+// Pictures (pictures.js lays them out): a thumbnail at most PIC_H high and PIC_W wide, never larger than its
+// pixels; a tool group's while it is folded at most PIC_FOLDED_H. At most PIC_MAX a strip, the rest on a "+N"
+// tile MORE_W wide. PIC_GAP between them, across and down.
+export const PIC_H = 120;
+export const PIC_W = 480;
+export const PIC_FOLDED_H = 48;
+export const PIC_GAP = 6;
+export const PIC_MAX = 8;
+export const MORE_W = 56;
+export const MORE_MIN_H = 24;
+
 // A row of chips (tool calls, a note from another agent): the chip and the row's padding above and below.
 export const CHIP_H = 28;
 export const CHIP_PAD_Y = 6;

@@ -3,6 +3,7 @@
 //!   flockbook-modfeed version
 //!   flockbook-modfeed feed   --terminal <addr> [--cursor <c>] [--cache <file>]
 //!   flockbook-modfeed feed   --terminal <addr> --before <start> --path <log>   (older rows; no cache change)
+//!   flockbook-modfeed feed   --terminal <addr> --after <start> [--until <end>] --path <log>   (newer rows from start; no cache change)
 //!   flockbook-modfeed status --terminal <addr> [--cache <file>]
 //!   flockbook-modfeed card   --terminal <addr> [--all] [--answers <json>] [--cache <file>]   (--all: load every question; sends keys;
 //!                            --answers: the answers so far, for the `blocked` line)
@@ -12,7 +13,12 @@
 //!   flockbook-modfeed glance [--cache <file>]   (every agent on this machine: one `glance` line each; read only)
 //!   flockbook-modfeed summary --terminal <addr> [--cache <file>]   (two lines by the agent's small model; only with summaries on)
 //!   flockbook-modfeed paste-image --dir <folder>   (copied files, else the clipboard's image as a PNG there; path null when none)
+//!   flockbook-modfeed picture --log <file> --pic <json> --dir <folder> (--box <w>x<h> | --view | --full)   (one row
+//!                            picture as a file: a PNG thumbnail that fits the box, the viewer's size (2048), or the
+//!                            picture as it is; one `picture` line)
 //!   flockbook-modfeed resources --terminal <addr> [--since <cursor>]   (what the agent pointed to: one `res` line each; read only)
+//!   flockbook-modfeed search --terminal <addr> --q <text> [--before <offset> --path <log>] [--bytes <n>] [--limit <n>]
+//!                            (messages that hold the text, newest first, one part per call; read only)
 //!   flockbook-modfeed open-check --path <file>   (the real file a doc opens, links followed; one `openable` line; read only)
 //!   flockbook-modfeed send   --terminal <addr> --text <s> [--file <path>]... [--expect-kind <k>] [--expect-path <log>]
 //!   flockbook-modfeed helper install --machine <m> --sha256 <hex>   (the helper on another machine; after the user's yes)
@@ -60,13 +66,26 @@ impl Run {
     }
 }
 
+/// Where a search text is (the value after `--q`, `search` only): never taken for an option, so "find --before"
+/// is a text. Other commands parse as before (a `send` text that says "--q" must not hide `--expect-kind`).
+fn text_slot(cmd: &str, args: &[String]) -> Option<usize> {
+    if cmd != "search" {
+        return None;
+    }
+    args.iter().position(|a| a == "--q").map(|i| i + 1)
+}
+
+/// The value after the first `name` that is not at `text`.
+fn opt_in(args: &[String], name: &str, text: Option<usize>) -> Option<String> {
+    let i = args.iter().enumerate().position(|(j, a)| a == name && Some(j) != text)?;
+    args.get(i + 1).cloned()
+}
+
 pub fn run(argv: &[String]) -> String {
     let cmd = argv.first().cloned().unwrap_or_default();
     let args: Vec<String> = argv.iter().skip(1).cloned().collect();
-    let opt = |name: &str| -> Option<String> {
-        let i = args.iter().position(|a| a == name)?;
-        args.get(i + 1).cloned()
-    };
+    let text = text_slot(&cmd, &args);
+    let opt = |name: &str| opt_in(&args, name, text);
     let has = |name: &str| args.iter().any(|a| a == name);
     // The mod puts --home last; the last one counts, so a text that says "--home" is not taken for it.
     let home = || args.iter().rposition(|a| a == "--home").and_then(|i| args.get(i + 1).cloned());
@@ -74,7 +93,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -86,6 +105,31 @@ pub fn run(argv: &[String]) -> String {
                     None => r.out.emit_value(json!({"type": "openable", "ok": false, "why": "The file name is not plain text."})),
                 },
                 Err(why) => r.out.emit_value(json!({"type": "openable", "ok": false, "why": why})),
+            }
+            r.finish(true)
+        }
+        "picture" => {
+            let (Some(log), Some(pic), Some(dir)) = (opt("--log"), opt("--pic"), opt("--dir")) else {
+                return r.fail("usage", "picture needs --log <file>, --pic <json> and --dir <folder>");
+            };
+            let Some(re) = serde_json::from_str::<serde_json::Value>(&pic).ok().as_ref().and_then(crate::picture::pic_ref) else {
+                return r.fail("usage", "picture: --pic is not a row picture");
+            };
+            let full = has("--full");
+            let view = has("--view");
+            let (bw, bh) = match opt("--box").as_deref().and_then(|b| b.split_once('x')).and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))) {
+                Some(b) => b,
+                None if full || view => (0, 0),
+                None => return r.fail("usage", "picture needs --box <w>x<h>, --view or --full"),
+            };
+            let made = if view && !full {
+                crate::picture::make_view(&re, Path::new(&log), Path::new(&dir))
+            } else {
+                crate::picture::make(&re, Path::new(&log), bw, bh, full, Path::new(&dir))
+            };
+            match made {
+                Ok(m) => r.out.emit_value(json!({"type": "picture", "ok": true, "path": m.path.to_string_lossy(), "width": m.width, "height": m.height})),
+                Err(why) => r.out.emit_value(json!({"type": "picture", "ok": false, "why": why})),
             }
             r.finish(true)
         }
@@ -195,7 +239,7 @@ pub fn run(argv: &[String]) -> String {
             }
             r.finish(true)
         }
-        "feed" | "status" | "card" | "approve" | "answer" | "send" | "queue" | "commands" | "summary" | "resources" => {
+        "feed" | "status" | "card" | "approve" | "answer" | "send" | "queue" | "commands" | "summary" | "resources" | "search" => {
             let Some(terminal) = opt("--terminal") else { return r.fail("usage", &format!("{cmd} needs --terminal <addr>")) };
             let cache_path = opt("--cache").map(PathBuf::from);
             let cache_url = cache_path.as_deref();
@@ -235,6 +279,28 @@ pub fn run(argv: &[String]) -> String {
             let url = found.path.as_ref().map(PathBuf::from);
             let log = url.as_deref();
             match cmd.as_str() {
+                "search" => {
+                    // Reads only. `--before` (from the last answer) needs `--path`: the log it was read from.
+                    let Some(q) = opt("--q").filter(|q| !q.is_empty()) else { return r.fail("usage", "search needs --q <text>") };
+                    let before = match opt("--before").map(|b| b.parse::<u64>()) {
+                        None => None,
+                        Some(Ok(b)) => Some(b),
+                        Some(Err(_)) => return r.fail("usage", "search --before needs a number"),
+                    };
+                    let Some(url) = log else {
+                        return r.finish_with(json!({"path": null, "before": 0, "size": 0, "hits": 0, "more": false, "capped": false}));
+                    };
+                    if before.is_some() && opt("--path").as_deref() != Some(&*url.to_string_lossy()) {
+                        return r.fail("moved", "the agent now writes another log");
+                    }
+                    let bytes = opt("--bytes").and_then(|b| b.parse().ok()).unwrap_or(crate::search::BYTES);
+                    let limit = opt("--limit").and_then(|b| b.parse().ok()).unwrap_or(crate::search::LIMIT).max(1);
+                    let whole = !crate::resources::in_parts(&kind);
+                    return match crate::search::run(url, &q, before, bytes, limit, whole, &mut r.out) {
+                        Ok(d) => r.finish_with(json!({"path": url.to_string_lossy(), "before": d.before, "size": d.size, "hits": d.hits, "more": d.before > 0 && !d.capped, "capped": d.capped})),
+                        Err(e) => r.fail("read", &format!("cannot read the log: {e}")),
+                    };
+                }
                 "summary" => {
                     let cfg = config::load(config::dir(home().as_deref()).as_deref());
                     return match summary::run(&client, &found.pane.terminal_id, &kind, &cfg.summary_by, cfg.summary_model.as_deref(), log, cache_url, &live) {
@@ -361,6 +427,21 @@ pub fn run(argv: &[String]) -> String {
             }
             let tz = chrono::Local;
             let now = chrono::Utc::now();
+            if let Some(a) = opt("--after") {
+                let until = match opt("--until").map(|u| u.parse::<u64>()) {
+                    None => None,
+                    Some(Ok(u)) => Some(u),
+                    Some(Err(_)) => return r.fail("usage", "feed --until needs a number"),
+                };
+                let (Ok(after), Some(want)) = (a.parse::<u64>(), opt("--path")) else {
+                    return r.fail("usage", "feed --after needs a number and --path <log>");
+                };
+                let Some(url) = log.filter(|u| u.to_string_lossy() == want) else { return r.fail("moved", "the agent now writes another log") };
+                return match feed::newer(url, after, until, has("--pictures"), &mut r.out, &now, &tz) {
+                    Ok(()) => r.finish(true),
+                    Err(e) => r.fail("read", &format!("cannot read the log: {e}")),
+                };
+            }
             if let Some(b) = opt("--before") {
                 let (Ok(before), Some(want)) = (b.parse::<u64>(), opt("--path")) else {
                     return r.fail("usage", "feed --before needs a number and --path <log>");
@@ -388,7 +469,7 @@ pub fn run(argv: &[String]) -> String {
             }
         }
         // `queue` is serve's own, not offered to the mod.
-        _ => r.fail("usage", "commands: version, feed, status, card, approve, answer, send, resources, open-check"),
+        _ => r.fail("usage", "commands: version, feed, status, card, approve, answer, send, resources, open-check, search"),
     }
 }
 
@@ -509,4 +590,22 @@ pub fn pull(terminal: &str, cache: Option<&Path>, keep: &mut dyn FnMut(&str) -> 
     let log = queue::log_at(found.path.as_deref().map(Path::new));
     let mut io = queue::Live { client: &client, pane_id: found.pane.id.clone() };
     Ok(queue::run(&agent, &log, &mut io, keep))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn only_a_search_text_is_skipped() {
+        let a = v(&["--q", "--before", "--before", "9"]);
+        assert_eq!(opt_in(&a, "--before", text_slot("search", &a)).as_deref(), Some("9"));
+        // A send text "--q": the option after it is still read.
+        let s = v(&["--text", "--q", "--expect-kind", "claude"]);
+        assert_eq!(opt_in(&s, "--expect-kind", text_slot("send", &s)).as_deref(), Some("claude"));
+    }
 }

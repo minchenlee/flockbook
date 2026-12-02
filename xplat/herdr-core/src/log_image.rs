@@ -179,7 +179,20 @@ pub fn found_in(o: &Obj) -> Vec<Found<'_>> {
     if let Some(m) = json::obj(o.get("message")) {
         return found_message(m);
     }
+    if let Some(u) = json::obj(o.get("params")).and_then(|p| json::obj(p.get("update"))) {
+        if json::str_(o.get("method")).is_some_and(|m| m == "session/update" || m == "_x.ai/session/update") {
+            return found_grok(u);
+        }
+    }
     vec![]
+}
+
+/// Grok Build: a `user_message_chunk` whose `content` is one `image` block (`data` + `mimeType`).
+pub fn found_grok(u: &Obj) -> Vec<Found<'_>> {
+    if json::str_(u.get("sessionUpdate")) != Some("user_message_chunk") {
+        return vec![];
+    }
+    json::obj(u.get("content")).and_then(base64_of).map(|s| vec![Found { base64: s, call: None }]).unwrap_or_default()
 }
 
 pub fn found_codex(p: &Obj) -> Vec<Found<'_>> {
@@ -244,10 +257,71 @@ pub fn refs(found: &[Found<'_>], offset: Option<u64>) -> Vec<(Option<String>, Re
         .enumerate()
         .filter_map(|(i, f)| {
             header_base64(f.base64).map(|(format, width, height)| {
-                (f.call.map(str::to_string), Ref { format, width, height, offset, index: i, digest: fingerprint(f.base64) })
+                (f.call.map(str::to_string), Ref { format, width, height, offset, index: i, digest: fingerprint(f.base64), file: None })
             })
         })
         .collect()
+}
+
+// MARK: pictures kept as files
+
+/// Bytes `file_ref` reads for the size (a JPEG frame can sit after a long EXIF block).
+const FILE_HEAD: usize = 64 * 1024;
+/// Largest picture file `read_file` reads.
+pub const MAX_FILE: u64 = 32 * 1024 * 1024;
+
+/// A `file://` URL's local path, percent-decoded; nil for another scheme or host, or a path that is not UTF-8.
+pub fn file_url_path(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    let path = if rest.starts_with('/') { rest } else { rest.strip_prefix("localhost")? };
+    let b = path.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = b.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    let p = String::from_utf8(out).ok()?;
+    (p.starts_with('/') && !p.split('/').any(|c| c == "..")).then_some(p)
+}
+
+/// A picture file the log points at (`file://` URL): its size from the file's start. Nil when it cannot be read.
+pub fn file_ref(uri: &str, index: usize) -> Option<Ref> {
+    let path = file_url_path(uri)?;
+    // A plain file only: opening a FIFO or a device would block the feed.
+    let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+    let f = std::fs::File::open(&path).ok()?;
+    let mut head = Vec::with_capacity(FILE_HEAD);
+    f.take(FILE_HEAD as u64).read_to_end(&mut head).ok()?;
+    let (format, width, height) = header(&head)?;
+    // The path with the file's length and time: a new picture written over the same path gets a new digest
+    // (and so a new thumbnail).
+    let at = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let digest = fingerprint(&format!("{path}\0{}\0{at}", meta.len()));
+    Some(Ref { format, width, height, offset: None, index, digest, file: Some(path) })
+}
+
+/// The picture file `r` points at, when it still has the ref's format and size.
+pub fn read_file(r: &Ref) -> Option<Vec<u8>> {
+    let path = r.file.as_deref()?;
+    std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let f = std::fs::File::open(path).ok()?;
+    if f.metadata().ok()?.len() > MAX_FILE {
+        return None;
+    }
+    let mut d = Vec::new();
+    f.take(MAX_FILE).read_to_end(&mut d).ok()?;
+    let (format, width, height) = header(&d)?;
+    (format == r.format && width == r.width && height == r.height).then_some(d)
 }
 
 // MARK: reading back

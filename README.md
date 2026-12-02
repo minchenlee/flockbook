@@ -90,7 +90,7 @@ There is no uninstall command. Remove the files by hand. The paths below are in 
 
 A native macOS app (macOS 15 or later) with the same reading view, outside the Herdr app. It also has remote access from your phone over Tailscale, phone notifications, queued messages and an embedded terminal. It has the "Since you left" card, Summaries and the Resources panel too.
 
-**[Download for macOS](https://github.com/minchenlee/flockbook/releases/tag/v0.15.0)** · [Website](https://flockbook.mclee.dev) · [Features, remote access and build](docs/mac-app.md)
+**[Download for macOS](https://github.com/minchenlee/flockbook/releases/tag/v0.15.1)** · [Website](https://flockbook.mclee.dev) · [Features, remote access and build](docs/mac-app.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/conversation-dark.png">
@@ -144,6 +144,7 @@ Thanks to everyone who has contributed to Flockbook:
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/choru-k"><img src="https://github.com/choru-k.png?s=100" width="100px;" alt="Cheol Kang"/><br /><sub><b>Cheol Kang</b></sub></a><br /><a href="https://github.com/minchenlee/flockbook/commits?author=choru-k" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/OMKE"><img src="https://github.com/OMKE.png?s=100" width="100px;" alt="Omar Iriskic"/><br /><sub><b>Omar Iriskic</b></sub></a><br /><a href="https://github.com/minchenlee/flockbook/commits?author=OMKE" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/MisterSands"><img src="https://github.com/MisterSands.png?s=100" width="100px;" alt="Christopher Sands"/><br /><sub><b>Christopher Sands</b></sub></a><br /><a href="https://github.com/minchenlee/flockbook/commits?author=MisterSands" title="Code">💻</a> <a href="#platform-MisterSands" title="Packaging/porting to new platform">📦</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/gavbaa"><img src="https://github.com/gavbaa.png?s=100" width="100px;" alt="George Vilches"/><br /><sub><b>George Vilches</b></sub></a><br /><a href="https://github.com/minchenlee/flockbook/commits?author=gavbaa" title="Code">💻</a> <a href="#bug-gavbaa" title="Bug reports">🐛</a></td>
     </tr>
   </tbody>
 </table>

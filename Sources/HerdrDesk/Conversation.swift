@@ -31,6 +31,19 @@ struct ConversationView: View {
     var session: String? = nil
     /// Reads an older part of the log, distinguishing the start from a failed read. nil hides the button.
     var onLoadEarlier: (() async -> EarlierLoadResult)? = nil
+    /// The find bar searches this chat: where the chat is now is kept, and each new `findRestore` goes back there.
+    var findOn = false
+    var findRestore = 0
+    /// The rows are the find bar's jump window (a part of the log away from the newest): a bar on top says so, with
+    /// "Back to newest"; the view does not follow the bottom; "Show later messages" at the end reads on down.
+    var windowed = false
+    var onBackToNewest: () -> Void = {}
+    var onLoadLater: (() async -> Void)? = nil
+    /// The find marks of a row (`FindModel.marks`); none without the bar.
+    var marksFor: (String) -> [FindMark] = { _ in [] }
+    @State private var loadingLater = false
+    /// Where the chat was when the find bar opened: following the newest (nil row), or the row on top.
+    @State private var findOrigin: (follow: Bool, row: String?)?
     @State private var moreEarlier = true
     @State private var loadingEarlier = false
     @State private var earlierFailed = false
@@ -246,7 +259,7 @@ struct ConversationView: View {
                     // SwiftUI skips it (an index in the inputs re-rendered every row of the window on each page).
                     ForEach(Self.placed(entries), id: \.entry.key) { p in
                         EntryRow(entry: p.entry, foldable: p.entry.item?.id != lastReply, size: size, liveCard: liveCard, agentName: agentName,
-                                 onAllow: onAllow, onDeny: onDeny, onOpenTerminal: onOpenTerminal)
+                                 marks: p.entry.item.map { marksFor($0.id) } ?? [], onAllow: onAllow, onDeny: onDeny, onOpenTerminal: onOpenTerminal)
                             .equatable()
                             // The row's own top, without the gap above it (the first row has none; it gets one when older rows come in).
                             // The anchor row moved: older rows came in above (also when as many newer rows left, same height).
@@ -256,6 +269,19 @@ struct ConversationView: View {
                             }
                             .background { if tracker.anchor?.key == p.entry.key { AnchorProbe(tracker: tracker, key: p.entry.key) } }
                             .padding(.top, p.gap)
+                    }
+                    if windowed, !window.detached, let later = onLoadLater {
+                        Button {
+                            guard !loadingLater else { return }
+                            loadingLater = true
+                            Task { @MainActor in await later(); loadingLater = false }
+                        } label: {
+                            Label(loadingLater ? "Loading later messages…" : "Show later messages", systemImage: "arrow.down")
+                        }
+                        .buttonStyle(.bordered).controlSize(.small).disabled(loadingLater)
+                        .frame(maxWidth: .infinity).padding(.top, 24).help("Read the part of the conversation after these messages")
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if FindProbe.on { FindProbe.later = $0 } }
+                        .onDisappear { if FindProbe.on { FindProbe.later = .zero } }
                     }
                     if window.detached {
                         Button { jumpToLatest() } label: {
@@ -276,9 +302,15 @@ struct ConversationView: View {
             // Over the rows, not among them: it moves none of them. Its fade is its own: on the scroll view, the fade also
             // animated a scroll to hold the row on top that happened in the same update, and the rows came in mid-way.
             .overlay(alignment: .top) {
-                ZStack {
-                    if notice != nil {
-                        EarlierNotice().padding(.top, 8).transition(.opacity)
+                VStack(spacing: 6) {
+                    if windowed {
+                        // Clear of the find bar on the right (320 wide, 12 from the edge).
+                        WindowBar { backToNewest() }.padding(.top, 8).padding(.trailing, findOn ? 344 : 0)
+                    }
+                    ZStack {
+                        if notice != nil {
+                            EarlierNotice().padding(.top, windowed ? 0 : 8).transition(.opacity)
+                        }
                     }
                 }
                 .animation(.easeOut(duration: 0.15), value: notice != nil)
@@ -294,7 +326,7 @@ struct ConversationView: View {
                 tracker.inset = new.top
                 tracker.viewBottom = new.offset + new.top + new.container - Self.listPadding
                 if abs(new.content - old.content) > 0.5 || abs(new.container - old.container) > 0.5 || abs(new.insets - old.insets) > 0.5 {
-                    if tracker.atBottom {
+                    if tracker.atBottom, !windowed {
                         // Next turn of the run loop: scrolling inside the update pass makes SwiftUI report "multiple times per frame".
                         Task { @MainActor in position.scrollTo(edge: .bottom) }
                     } else {
@@ -322,6 +354,12 @@ struct ConversationView: View {
             .onScrollPhaseChange { _, phase in tracker.scrolling = phase != .idle }
             .onChange(of: scrollToken) { _, _ in jumpToLatest() }
             .onChange(of: jump) { _, j in if let j { reveal(j.id) } }
+            .onChange(of: findOn) { _, on in if on { findOrigin = (tracker.atBottom, topRow()) } }
+            .onChange(of: findRestore) { _, _ in
+                guard let o = findOrigin else { return }
+                findOrigin = nil
+                if !o.follow, let row = o.row, items.contains(where: { $0.id == row }) { reveal(row) } else { jumpToLatest() }
+            }
             .onChange(of: items.first?.id) { _, _ in
                 // Older rows arrived in front after "Show earlier" read the log: the window takes a page of them.
                 // A few at a time, like rows at hand (all at once is one long layout pass).
@@ -499,9 +537,46 @@ struct ConversationView: View {
         Task { @MainActor in
             for _ in 0..<20 {
                 try? await Task.sleep(for: .milliseconds(50))   // the rows that came in report their tops first
-                if let top = tracker.tops[key] { position.scrollTo(y: max(0, top + Self.listPadding - 12)); return }
+                if let top = tracker.tops[key] {
+                    position.scrollTo(y: max(0, top + Self.listPadding - 12))
+                    if findOn { await showMark() }
+                    return
+                }
             }
         }
+    }
+
+    /// The find bar's current mark, deep in a tall row: once the row is at the top, the mark a third of the way down
+    /// the view (when it is not in view already). The rect is the laid-out text's own, not an estimate.
+    private func showMark() async {
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let v = MessageTextView.withCurrentMark, let r = v.currentMarkRect(), let sv = v.enclosingScrollView,
+                  let doc = sv.documentView else { continue }
+            var m = v.convert(r, to: doc)
+            if !doc.isFlipped { m.origin.y = doc.bounds.height - m.maxY }
+            var vis = sv.documentVisibleRect
+            if !doc.isFlipped { vis.origin.y = doc.bounds.height - vis.maxY }
+            if m.minY >= vis.minY + 8, m.maxY <= vis.maxY - 8 { return }
+            tracker.atBottom = false
+            tracker.anchor = nil
+            position.scrollTo(y: max(0, tracker.offset + tracker.inset + m.midY - vis.minY - vis.height / 3))
+            return
+        }
+    }
+
+    /// The row at the top of the view (the last one whose top is above the view's top), as last reported.
+    private func topRow() -> String? {
+        let top = tracker.offset + tracker.inset - Self.listPadding
+        let rows = tracker.tops.filter { $0.key.hasPrefix("r-") }
+        let above = rows.filter { $0.value <= top + 1 }.max { $0.value < $1.value }
+        return (above ?? rows.min { $0.value < $1.value }).map { String($0.key.dropFirst(2)) }
+    }
+
+    /// Back to newest: the jump window closes, the newest page at the bottom.
+    private func backToNewest() {
+        onBackToNewest()
+        jumpToLatest()
     }
 
     /// The newest page, at the bottom, following again.
@@ -642,12 +717,14 @@ private struct EntryRow: View, Equatable {
     let size: ReadingSize
     let liveCard: String?
     let agentName: String
+    /// Find marks in this row's text (empty without the find bar).
+    var marks: [FindMark] = []
     let onAllow: (PermissionRequest) -> Void
     let onDeny: (PermissionRequest) -> Void
     let onOpenTerminal: () -> Void
 
     nonisolated static func == (a: EntryRow, b: EntryRow) -> Bool {
-        guard a.entry.key == b.entry.key, a.foldable == b.foldable, a.size == b.size, a.liveCard == b.liveCard, a.agentName == b.agentName else { return false }
+        guard a.entry.key == b.entry.key, a.foldable == b.foldable, a.size == b.size, a.liveCard == b.liveCard, a.agentName == b.agentName, a.marks == b.marks else { return false }
         switch (a.entry.kind, b.entry.kind) {
         case (.row(let x), .row(let y)):
             if case .permissionRequest = x.kind { return false }
@@ -679,15 +756,15 @@ private struct EntryRow: View, Equatable {
         switch item.kind {
         case .userText(let t):
             if let note = ConversationParser.hcNote(t) {
-                NoteRow(from: note.from, text: note.text, foldable: foldable)
+                NoteRow(from: note.from, text: note.text, foldable: foldable, marks: marks)
             } else {
                 HStack {
                     Spacer(minLength: min(size.column * 0.2, 120))
-                    UserBubble(text: t, size: size, images: item.images)
+                    UserBubble(text: t, size: size, images: item.images, marks: marks)
                 }
             }
         case .assistantText(let t):
-            MarkdownView(text: t, foldable: foldable)
+            MarkdownView(text: t, foldable: foldable, marks: marks)
         case .toolChips(let chips):
             ChipGroup(chips: chips, maxWidth: size.column)
         case .permissionRequest(let r):
@@ -822,9 +899,10 @@ struct UserBubble: View {
     let text: String
     let size: ReadingSize
     var images: [LogImage.Ref] = []
+    var marks: [FindMark] = []
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            if !text.isEmpty || images.isEmpty { MessageText(content: .bubble(text, size: size), fit: true) }
+            if !text.isEmpty || images.isEmpty { MessageText(content: .bubble(text, size: size), fit: true, marks: marks) }
             if !images.isEmpty { PictureStrip(refs: images, maxWidth: size.column * 0.8 - 28) }
         }
             .padding(.horizontal, 14).padding(.vertical, 10)
@@ -839,8 +917,11 @@ struct NoteRow: View {
     let from: String
     let text: String
     var foldable = false
+    /// Find marks in `text`: the note with the current one is shown open.
+    var marks: [FindMark] = []
     @State private var open = false
     @State private var hover = false
+    private var shown: Bool { open || marks.contains(where: \.current) }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.snappy(duration: 0.15)) { open.toggle() } } label: {
@@ -848,7 +929,7 @@ struct NoteRow: View {
                     Text(ConversationParser.noteLine(from: from, text: text)).font(.callout.weight(.medium)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.tail)
                     Image(systemName: "chevron.right").font(.caption2).imageScale(.small).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .rotationEffect(.degrees(shown ? 90 : 0))
                 }
                 .padding(.horizontal, 10).frame(height: 26)
                 .background(Color.primary.opacity(hover ? 0.12 : 0.07), in: Capsule())
@@ -857,7 +938,7 @@ struct NoteRow: View {
             }
             .buttonStyle(.plain)
             .help(open ? "Hide the note" : "Show the note")
-            if open { MarkdownView(text: text, foldable: foldable).padding(.leading, 10) }
+            if shown { MarkdownView(text: text, foldable: foldable, marks: marks).padding(.leading, 10) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -919,7 +1000,8 @@ struct ChipGroup: View {
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: Radius.card))
             }
             let pictures = chips.flatMap(\.calls).flatMap(\.images)
-            if !pictures.isEmpty { PictureStrip(refs: pictures, single: maxWidth, maxWidth: maxWidth) }
+            // Folded (no chip open): small thumbnails, as the mod (A2).
+            if !pictures.isEmpty { PictureStrip(refs: pictures, maxWidth: maxWidth, folded: open == nil) }
         }
     }
 

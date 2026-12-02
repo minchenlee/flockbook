@@ -25,6 +25,8 @@ OFFLINE=(
     "snapshot-statusline|snapshot-statusline: PASS|--snapshot-statusline $OUT/snapshot-statusline"
     "snapshot-since|snapshot-since: PASS|--snapshot-since $OUT/snapshot-since"
     "snapshot-resources|snapshot-resources: PASS|--snapshot-resources $OUT/snapshot-resources"
+    "snapshot-find|snapshot-find: PASS|--snapshot-find $OUT/snapshot-find"
+    "snapshot-viewer|snapshot-viewer: PASS|--snapshot-viewer $OUT/snapshot-viewer"
     "hittest|hittest: overflow check PASS|--hittest"
     "chrome|chrome-test: PASS|--test-chrome"
     "table|table-test: PASS|--test-table"
@@ -105,7 +107,7 @@ estimate() {
         snapshot) echo 44 ;; settings-page) echo 44 ;; snapshot-statusline) echo 41 ;; snapshot-remote) echo 36 ;;
         snapshot-settings) echo 33 ;; chrome) echo 25 ;; root-width) echo 23 ;; screencolumn) echo 22 ;;
         shortcuts|tabdrag|menus|glyph|pictures) echo 16 ;; composer|termtheme|nerdglyph|scrolltop) echo 10 ;;
-        dragroute) echo 4 ;;
+        dragroute|snapshot-viewer) echo 4 ;;
         bottom|sidebar|search|busy-tab|textsize) echo 8 ;;
         snapshot-reading|panebars|tabkeys|loadstate|island-height|legacy-look|sendfail|table) echo 5 ;;
         closetab|termfail|surfaces|sidebar-layout|panemenu|settings-migration) echo 2 ;;

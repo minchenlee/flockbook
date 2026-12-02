@@ -5,6 +5,8 @@ import { v_flex, h_flex } from "gpui-base";
 import { theme, props, run, openOverlay, closeOverlay, agents, shared, setShared } from "herdr";
 import { openTerminal, showScreen, shownScreen, showAgent, openTab, showSettings, KEY_SCREEN, KEY_REMOVE, machineOf } from "./state.js";
 import { setting } from "./config.js";
+import { openPicture } from "./sidecar.js";
+import { notify } from "herdr";
 
 const ROW_H = 28, PAD = 6, WIDTH = 220;
 
@@ -33,8 +35,25 @@ export function act(item) {
     case "remove-helper": setShared(KEY_REMOVE, a.machine); return showScreen("chat");
     case "settings": return showSettings();
     case "copy": return null;   // handled in the view: the clipboard needs cx
+    // A chat picture at full size (chat.js rowMenu): the chat view opens it (takeOpenPicture).
+    case "open-picture": setShared(KEY_OPEN_PIC, { log: a.log, pic: a.pic, at: Date.now() }); return null;
   }
   return null;
+}
+
+// "Open picture" asks the chat view: this popup is another copy of the mod, and it ends when the popup
+// closes, before the helper and `open` answer (the owner's check: nothing opened, no notice either).
+export const KEY_OPEN_PIC = "flockbook.picture.open";
+// Called by the chat view on each tick with the last ask it took. Opens a new ask once and resolves nothing;
+// returns the ask's time (the view keeps it), or null when there is none. An old ask (kept over a restart) does nothing.
+export function takeOpenPicture(seen, open = openPicture) {
+  const o = shared(KEY_OPEN_PIC);
+  if (!o?.at || o.at === seen) return null;
+  setShared(KEY_OPEN_PIC, null);
+  if (Date.now() - o.at < 10000) {
+    Promise.resolve(open(o.log, o.pic)).then((r) => { if (r?.why) notify({ title: "Could not open the picture", body: r.why, level: "info", timeout: 4000 }); });
+  }
+  return o.at;
 }
 
 // The items for a tab pill or an Overview card.

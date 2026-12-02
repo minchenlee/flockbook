@@ -5,7 +5,8 @@
 //! `ask_user_question` is a question card (`questions::grok`), answered by its final update.
 
 use crate::util::json::{self, Obj};
-use super::{cut, label, pretty_json, questions, summary, text, ConversationParser};
+use super::{cut, label, pretty_json_cut, questions, summary, text, ConversationParser};
+use crate::log_image;
 use crate::model::{ConversationItem, ItemKind, QuestionState, ToolCall};
 
 #[derive(Clone, Debug, Default)]
@@ -112,6 +113,28 @@ impl ConversationParser {
         match kind {
             "user_message_chunk" | "agent_message_chunk" => {
                 let content = json::obj(u.get("content"));
+                if json::str_(content.and_then(|c| c.get("type"))) == Some("image") {
+                    // The owner's picture: on the prompt it comes with (before or after its text chunks).
+                    let pics: Vec<_> = log_image::refs(&log_image::found_grok(u), offset).into_iter().map(|p| p.1).collect();
+                    if pics.is_empty() {
+                        return;
+                    }
+                    if let Some((okind, at, _)) = &self.grok.open {
+                        if okind == kind && self.run.is_empty() && at + 1 == self.done.len() {
+                            self.done[*at].images.extend(pics);
+                            return;
+                        }
+                    }
+                    if kind != "user_message_chunk" {
+                        return;
+                    }
+                    self.flush();
+                    let mut it = ConversationItem::new(&bid, grok_text(kind, ""), self.line_ts);
+                    it.images = pics;
+                    self.done.push(it);
+                    self.grok.open = Some((kind.into(), self.done.len() - 1, String::new()));
+                    return;
+                }
                 if json::str_(content.and_then(|c| c.get("type"))) != Some("text") {
                     return;
                 }
@@ -152,7 +175,7 @@ impl ConversationParser {
                 if self.run.is_empty() {
                     self.run_key = bid.clone();
                 }
-                let call = ToolCall::new(id, &name, &sum, &cut(&pretty_json(input)));
+                let call = ToolCall::new(id, &name, &sum, &pretty_json_cut(input));
                 self.open_call(id, &name, label(&name), Some(sum), call);
             }
             "tool_call_update" => {

@@ -249,18 +249,9 @@ pub fn item(row: &Value) -> Option<Value> {
     Some(o)
 }
 
-/// The log ref a row's `pics` entry names (`rows::FeedPic`).
+/// The log ref a row's `pics` entry names (`rows::FeedPic`; `picture::pic_ref`).
 fn pic_ref(p: &Value) -> Option<herdr_core::log_image::Ref> {
-    use herdr_core::log_image::Format;
-    let format = match p["format"].as_str()? {
-        "png" => Format::Png,
-        "jpeg" => Format::Jpeg,
-        "webp" => Format::Webp,
-        "gif" => Format::Gif,
-        _ => return None,
-    };
-    let digest = u64::from_str_radix(p["digest"].as_str()?, 16).ok()?;
-    Some(herdr_core::log_image::Ref { format, width: p["width"].as_i64()?, height: p["height"].as_i64()?, offset: Some(p["offset"].as_u64()?), index: p["index"].as_u64()? as usize, digest })
+    crate::picture::pic_ref(p)
 }
 
 /// A picture's mime type and size when it may be sent as it is; else why not.
@@ -797,7 +788,7 @@ impl Session {
         if !picture_room(&mut SENT_PICTURES.lock().unwrap_or_else(|e| e.into_inner()), now) {
             return vec![fail(re, "rateLimited", "Too many pictures at once. Try again soon.")];
         }
-        let Some(bytes) = herdr_core::log_image::read(&r, std::path::Path::new(&path)) else { return gone() };
+        let Some(bytes) = crate::picture::load(&r, std::path::Path::new(&path)) else { return gone() };
         let (mime, width, height) = match offered(&bytes) {
             Ok(x) => x,
             Err(why) => return vec![fail(re, "failed", why)],

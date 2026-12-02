@@ -1009,6 +1009,48 @@ fn log_image_items() {
     let off2 = (lines[0].len() + lines[1].len() + 2) as u64;
     let refs: Vec<String> = chip_calls(&p.items()).first().map(|c| c.images.iter().map(ref_desc).collect()).unwrap_or_default();
     check!(refs == [format!("gif 64x48 @{off2}#0")], "pi images: tool result picture, offset kept after the rebuild {refs:?} {:?}", describe(&p.items()));
+
+    // Grok Build: the owner's picture is its own `user_message_chunk` (an `image` block), before or after the text.
+    let gk = |n: u32, u: serde_json::Value| line(json!({"timestamp": 1, "method": "session/update", "params": {"sessionId": "s", "update": u, "_meta": {"eventId": format!("e{n}")}}}));
+    let shot = b64(&png(30, 20));
+    let pic = |n| gk(n, json!({"sessionUpdate": "user_message_chunk", "content": {"type": "image", "data": shot, "mimeType": "image/png", "uri": "file:///x/images/a.png"}}));
+    let text = |n, k: &str, t: &str| gk(n, json!({"sessionUpdate": k, "content": {"type": "text", "text": t}}));
+    for (order, lines) in [("after", vec![text(1, "user_message_chunk", "Look"), pic(2), text(3, "agent_message_chunk", "Seen.")]),
+                           ("before", vec![pic(1), text(2, "user_message_chunk", "Look"), text(3, "agent_message_chunk", "Seen.")])] {
+        let mut p = ConversationParser::new();
+        let mut off = 0u64;
+        let mut at = vec![];
+        for l in &lines {
+            at.push(off);
+            p.feed_at(l, Some(off));
+            off += l.len() as u64 + 1;
+        }
+        let items = p.items();
+        let pic_at = if order == "after" { at[1] } else { at[0] };
+        let user: Vec<String> = items.iter().filter(|i| matches!(i.kind, ItemKind::UserText(_))).flat_map(|i| i.images.iter().map(ref_desc)).collect();
+        check!(describe(&items) == ["user:Look", "asst:Seen."] && user == [format!("png 30x20 @{pic_at}#0")], "grok images: on the prompt, picture {order} the text {user:?} {:?}", describe(&items));
+        check!(log_image::data(&lines[if order == "after" { 1 } else { 0 }], 0) == Some(png(30, 20)), "grok images: read back from the line");
+    }
+
+    // agy: file:// paths are read as Unix paths only (no file pictures on Windows yet).
+    #[cfg(unix)]
+    {
+        // agy: a result step's `media` are files beside the log; a file that cannot be read is left out.
+        let dir = tempfile::tempdir().unwrap();
+        let media = dir.path().join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("step_2_media_0.png"), png(64, 32)).unwrap();
+        let uri = format!("file://{}/step_2_media_0.png", media.display()).replace(' ', "%20");
+        let ag = [
+            line(json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "<USER_REQUEST>Shot</USER_REQUEST>"})),
+            line(json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "", "tool_calls": [{"name": "read_file", "args": {"AbsolutePath": "/x/s.png"}}]})),
+            line(json!({"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "ok", "media": [
+                {"mime_type": "image/png", "uri": uri}, {"mime_type": "image/jpeg", "uri": "file:///nonexistent/step_2_media_1.jpg"}]})),
+        ];
+        let calls = chip_calls(&parse(&ag));
+        let got: Vec<(i64, i64, Option<u64>, bool)> = calls.first().map(|c| c.images.iter().map(|r| (r.width, r.height, r.offset, r.file.as_deref().is_some_and(|f| f.ends_with("media/step_2_media_0.png")))).collect()).unwrap_or_default();
+        check!(got == [(64, 32, None, true)], "agy images: step media as file pictures on the call {got:?}");
+    }
 }
 
 #[test]
@@ -1040,11 +1082,11 @@ fn log_image_read_back() {
     let file = dir.path().join("s.jsonl");
     let head = r#"{"type":"user","uuid":"h","message":{"content":"hi"}}"#;
     std::fs::write(&file, format!("{head}\n{l}\n")).unwrap();
-    let r = Ref { format: Format::Jpeg, width: 640, height: 480, offset: Some(head.len() as u64 + 1), index: 1, digest: log_image::fingerprint(&shot_b) };
+    let r = Ref { format: Format::Jpeg, width: 640, height: 480, offset: Some(head.len() as u64 + 1), index: 1, digest: log_image::fingerprint(&shot_b), file: None };
     check!(log_image::read(&r, &file) == Some(jpeg(640, 480, 600, 0xc0)), "image read back: from the log file at the line's offset");
     check!(
-        log_image::read(&Ref { format: Format::Png, width: 1, height: 1, offset: Some(3), index: 0, digest: 0 }, &file).is_none()
-            && log_image::read(&Ref { format: Format::Png, width: 1, height: 1, offset: None, index: 0, digest: 0 }, &file).is_none(),
+        log_image::read(&Ref { format: Format::Png, width: 1, height: 1, offset: Some(3), index: 0, digest: 0, file: None }, &file).is_none()
+            && log_image::read(&Ref { format: Format::Png, width: 1, height: 1, offset: None, index: 0, digest: 0, file: None }, &file).is_none(),
         "image read back: an offset mid-line or none reads nothing"
     );
 
@@ -1061,7 +1103,7 @@ fn log_image_read_back() {
             && log_image::fingerprint(&shot_a) == log_image::fingerprint(&shot_a.clone()),
         "image fingerprint: on the ref, differs for other bytes {fref:?}"
     );
-    let ref_a = Ref { format: Format::Png, width: 1440, height: 900, offset: Some(head.len() as u64 + 1), index: 0, digest: log_image::fingerprint(&shot_a) };
+    let ref_a = Ref { format: Format::Png, width: 1440, height: 900, offset: Some(head.len() as u64 + 1), index: 0, digest: log_image::fingerprint(&shot_a), file: None };
     let before = log_image::read(&ref_a, &file);
     std::fs::write(&file, format!("{head}\n{}\n", l.replace(&shot_a, &other_a))).unwrap();
     check!(

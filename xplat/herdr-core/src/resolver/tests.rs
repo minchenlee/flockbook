@@ -1164,6 +1164,131 @@ fn codex_open_subagent_rollout_is_not_the_pane() {
     assert_eq!(got, Some(lead), "the lead's open rollout, not its guardian's");
 }
 
+
+/// Issue #17: Codex 0.172 TUIs that connect to a shared `codex app-server` keep no rollout open (the daemon does), so
+/// panes fall back to cwd + start time. Two Codex in one cwd (a parent and its children): the earlier one saw the later
+/// one's rollout too and got none. Each one's start splits the rollouts between them, as for pi.
+#[test]
+fn codex_siblings_in_one_cwd_split_rollouts_by_start() {
+    let (_t, root) = tmp();
+    let s = Utc::now() - Duration::seconds(600);
+    let write = |dt: i64, id: &str| {
+        let t = s + Duration::seconds(dt);
+        let day = day_folder(&root, local_naive(t).date()); // its own day: s + 130 s can be past midnight
+        fs::create_dir_all(&day).unwrap();
+        let p = format!("{day}/{}", rollout_name(t, id));
+        let meta = format!(
+            r#"{{"timestamp":"x","type":"session_meta","payload":{{"id":"{id}","timestamp":"{}","cwd":"/w/kids","source":"vscode"}}}}"#,
+            iso(t)
+        ) + "\n";
+        fs::write(&p, meta).unwrap();
+        p
+    };
+    let a = write(65, "child-a");
+    let b = write(130, "child-b");
+    let procs = vec![
+        proc_(910_001, 1, s, "node /opt/bin/codex HC_TERMINAL_ID=t1"),
+        proc_(910_002, 1, s + Duration::seconds(60), "node /opt/bin/codex HC_TERMINAL_ID=t2"),
+        proc_(910_003, 1, s + Duration::seconds(120), "node /opt/bin/codex HC_TERMINAL_ID=t3"),
+    ];
+    let needs = vec![
+        Need::new("hc:t1", "codex", "/w/kids", vec![910_001]),
+        Need::new("hc:t2", "codex", "/w/kids", vec![910_002]),
+        Need::new("hc:t3", "codex", "/w/kids/", vec![910_003]),
+    ];
+    let mut r = resolver(|r| r.codex_dir = root.clone());
+    let got = r.resolve_with(&needs, &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t2"), Some(&a), "the earlier child gets its own rollout, not none");
+    assert_eq!(got.get("hc:t3"), Some(&b), "the later child gets its own rollout");
+    assert_eq!(got.get("hc:t1"), None, "the parent with no rollout of its own gets none, not a child's");
+
+    // Alone in the cwd, the earlier child still sees both rollouts and takes neither.
+    let mut r = resolver(|r| r.codex_dir = root.clone());
+    let got = r.resolve_with(&needs[1..2], &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t2"), None, "without the rival in the pass, two candidates stay ambiguous");
+
+    // A Codex in another cwd is no rival.
+    let other = vec![needs[1].clone(), Need::new("hc:t3", "codex", "/w/elsewhere", vec![910_003])];
+    let mut r = resolver(|r| r.codex_dir = root.clone());
+    let got = r.resolve_with(&other, &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t2"), None, "a Codex in another cwd does not split this cwd's rollouts");
+
+    // Started in the same second (lstart has whole seconds), only the child has a rollout: neither can tell whose it is.
+    let (_o, one) = tmp();
+    let t = s + Duration::seconds(65);
+    let one_day = day_folder(&one, local_naive(t).date());
+    fs::create_dir_all(&one_day).unwrap();
+    let only = format!("{one_day}/{}", rollout_name(t, "child-only"));
+    fs::write(&only, format!(r#"{{"timestamp":"x","type":"session_meta","payload":{{"id":"child-only","timestamp":"{}","cwd":"/w/kids"}}}}"#, iso(t)) + "\n").unwrap();
+    let same = vec![proc_(910_001, 1, s + Duration::seconds(60), "node /opt/bin/codex HC_TERMINAL_ID=t1"), procs[1].clone()];
+    let mut r = resolver(|r| r.codex_dir = one.clone());
+    let got = r.resolve_with(&needs[..2], &set(&[]), &HashMap::new(), Some(&same));
+    assert_eq!(got.get("hc:t1"), None, "a Codex started in the same second does not take the other's rollout");
+
+    // A Codex that keeps its own (older) rollout open resolves by it and is no rival.
+    let (_h, home) = tmp();
+    let old_day = day_folder(&format!("{home}/.codex/sessions"), local_naive(s).date());
+    fs::create_dir_all(&old_day).unwrap();
+    let old = format!("{old_day}/{}", rollout_name(s - Duration::seconds(3600), "resumed"));
+    // t2's rollout is written after t3 started (s + 130 s), and t2's is the only one in the folder.
+    let (_l, late) = tmp();
+    let t = s + Duration::seconds(130);
+    let late_day = day_folder(&late, local_naive(t).date());
+    fs::create_dir_all(&late_day).unwrap();
+    let mine = format!("{late_day}/{}", rollout_name(t, "child-late"));
+    fs::write(&mine, format!(r#"{{"timestamp":"x","type":"session_meta","payload":{{"id":"child-late","timestamp":"{}","cwd":"/w/kids"}}}}"#, iso(t)) + "\n").unwrap();
+    fs::write(&old, r#"{"timestamp":"x","type":"session_meta","payload":{"id":"resumed","timestamp":"2026-01-01T00:00:00Z","cwd":"/w/kids"}}"#.to_string() + "\n").unwrap();
+    let open = old.clone();
+    let mut r = resolver(|r| {
+        r.codex_dir = late.clone();
+        r.home = home.clone();
+        r.open_files = Box::new(move |pids| if pids.contains(&910_003) { vec![open.clone()] } else { vec![] });
+    });
+    let got = r.resolve_with(&needs[1..], &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t3"), Some(&old), "the later Codex resolves by its open rollout");
+    assert_eq!(got.get("hc:t2"), Some(&mine), "it does not split the rollouts: the earlier one still finds its own");
+}
+
+
+/// Review: a Codex that resolves by its own open rollout is no rival, but its rollout is taken: an earlier Codex in
+/// the cwd must not take it through the cwd + start match.
+#[test]
+fn codex_open_rival_keeps_its_rollout() {
+    let (_t, home) = tmp();
+    let root = format!("{home}/.codex/sessions");
+    let s = Utc::now() - Duration::seconds(600);
+    let write = |dt: i64, id: &str| {
+        let t = s + Duration::seconds(dt);
+        let day = day_folder(&root, local_naive(t).date());
+        fs::create_dir_all(&day).unwrap();
+        let p = format!("{day}/{}", rollout_name(t, id));
+        fs::write(&p, format!(r#"{{"timestamp":"x","type":"session_meta","payload":{{"id":"{id}","timestamp":"{}","cwd":"/w/kids"}}}}"#, iso(t)) + "\n").unwrap();
+        p
+    };
+    let b = write(65, "b-open");
+    let c = write(130, "c-daemon");
+    let procs = vec![
+        proc_(920_001, 1, s, "node /opt/bin/codex HC_TERMINAL_ID=t1"),
+        proc_(920_002, 1, s + Duration::seconds(60), "node /opt/bin/codex HC_TERMINAL_ID=t2"),
+        proc_(920_003, 1, s + Duration::seconds(120), "node /opt/bin/codex HC_TERMINAL_ID=t3"),
+    ];
+    let needs = vec![
+        Need::new("hc:t1", "codex", "/w/kids", vec![920_001]),
+        Need::new("hc:t2", "codex", "/w/kids", vec![920_002]),
+        Need::new("hc:t3", "codex", "/w/kids", vec![920_003]),
+    ];
+    let open = b.clone();
+    let mut r = resolver(|r| {
+        r.codex_dir = root.clone();
+        r.home = home.clone();
+        r.open_files = Box::new(move |pids| if pids.contains(&920_002) { vec![open.clone()] } else { vec![] });
+    });
+    let got = r.resolve_with(&needs, &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:t2"), Some(&b), "the open-file Codex keeps its own rollout");
+    assert_eq!(got.get("hc:t1"), None, "the earlier Codex does not take the open-file one's rollout");
+    assert_eq!(got.get("hc:t3"), Some(&c), "the later Codex gets its own rollout");
+}
+
 #[test]
 fn hc_wrapper_feed_and_stale_shell() {
     let (_t, dir) = tmp();

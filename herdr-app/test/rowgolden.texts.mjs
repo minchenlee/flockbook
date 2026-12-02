@@ -35,6 +35,7 @@ export const TEXTS = {
 export const KNOWN_MISMATCH = new Set();
 
 export const WIDTHS = [748, 400];
+const PICS = [{ digest: "a", offset: 1, width: 400, height: 200 }, { digest: "b", offset: 2, width: 100, height: 300 }];
 
 // Rows of every kind, closed and open where a row opens. [name, row, open]
 export const ROWS = [
@@ -42,6 +43,11 @@ export const ROWS = [
   ["user short", { k: "user", text: TEXTS.short }, false],
   ["user images", { k: "user", text: TEXTS.short, images: 2 }, false],
   ["user only images", { k: "user", text: "", images: 1 }, false],
+  // Pictures (feed --pictures): the strip instead of the "N images" line; a tool group's under its chips or calls.
+  ["user pictures", { k: "user", text: TEXTS.short, images: 2, pics: PICS }, false],
+  ["user only pictures", { k: "user", text: "", images: 1, pics: [PICS[0]] }, false],
+  ["tools pictures", { k: "tools", chips: [{ calls: [{}, {}] }, { calls: [{}] }], pics: PICS }, false],
+  ["tools pictures open", { k: "tools", chips: [{ calls: [{}, {}] }, { calls: [{}] }], pics: PICS }, true],
   ["note", { k: "user", from: "t2 docs-worker", text: TEXTS.latinParas }, false],
   ["note open", { k: "user", from: "t2 docs-worker", text: TEXTS.latinParas }, true],
   ["assistant", { k: "assistant", text: TEXTS.code }, false],

@@ -97,9 +97,10 @@ struct PaneView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let agent = pane.agent {
+                let win = model.findWindow(pane)
                 // Label and composer are system bars over the conversation: text scrolls under them and fades at the
                 // scroll edges, instead of being cut by a hard rectangle.
-                ConversationView(items: model.store.conversation(for: agent.sessionId), agentName: agent.name,
+                ConversationView(items: win?.items ?? model.store.conversation(for: agent.sessionId), agentName: agent.name,
                                  liveCard: model.liveCardInConversation(pane),
                                  onAllow: { approve(true, $0) },
                                  onDeny: { approve(false, $0) },
@@ -111,8 +112,17 @@ struct PaneView: View {
                                  hostSetup: SessionResolver.hostSetup(kind: agent.kind, sessionId: agent.sessionId, remote: pane.composerRemote(model.store.session.remote)),
                                  scrollToken: model.sendTokens[pane.id] ?? 0,
                                  jump: jump,
-                                 session: agent.sessionId,
-                                 onLoadEarlier: { await model.store.loadEarlier(paneId: pane.id) })
+                                 // A jump window is another run of rows: its own "Show earlier" state.
+                                 session: win == nil ? agent.sessionId : "\(agent.sessionId ?? "")#w\(model.find.win?.gen ?? 0)",
+                                 onLoadEarlier: win == nil ? { await model.store.loadEarlier(paneId: pane.id) } : { await model.findWindowOlder(pane) },
+                                 findOn: model.find.open && model.find.pane == pane.id,
+                                 findRestore: model.find.restore?.pane == pane.id ? model.find.restore?.token ?? 0 : 0,
+                                 windowed: win != nil,
+                                 onBackToNewest: { model.find.closeWindow() },
+                                 onLoadLater: win == nil || win?.stuck == true ? nil : {
+                                     if let row = await model.findWindowNewer(pane) { jump = SinceJump(id: row, token: (jump?.token ?? 0) + 1) }
+                                 },
+                                 marksFor: { model.find.marks($0, pane: pane.id) })
                     .environment(\.logURL, model.store.logURL(for: agent.sessionId))
                     .paneMenu(pane, tab: tab)
                     .id(pane.id)   // a different pane is a different conversation: fresh scroll state, rests at the bottom
@@ -163,6 +173,7 @@ struct PaneView: View {
         // Resources' Show in chat: older rows are loaded until the row is there, then the conversation scrolls to it.
         .task(id: model.resources.jump) {
             guard let j = model.resources.jump, j.pane == pane.id, let sid = pane.agent?.sessionId else { return }
+            if model.find.win?.pane == pane.id { model.find.closeWindow() }
             var tries = 0
             while !model.store.conversation(for: sid).contains(where: { $0.id == j.row }), tries < 200 {
                 tries += 1
@@ -170,6 +181,13 @@ struct PaneView: View {
             }
             jump = SinceJump(id: j.row, token: (jump?.token ?? 0) + 1)
         }
+        // The find bar's match: its row scrolls into view; a row not loaded opens a jump window around it.
+        .task(id: model.find.show) {
+            guard let s = model.find.show, s.pane == pane.id, let row = await model.findReveal(s, pane: pane) else { return }
+            jump = SinceJump(id: row, token: (jump?.token ?? 0) + 1)
+        }
+        // A send: the newest again.
+        .onChange(of: model.sendTokens[pane.id] ?? 0) { _, _ in if model.find.win?.pane == pane.id { model.find.closeWindow() } }
         // Since you left: on the way in, the time away; then a mark of what this conversation shows, while it shows.
         .task(id: "\(pane.id)|\(pane.agent?.sessionId ?? "")|\(sinceOnScreen)") { await model.since.watch(pane, onScreen: sinceOnScreen, model: model) }
         .task(id: "\(pane.agent?.status.rawValue ?? "")-\(focused)") {

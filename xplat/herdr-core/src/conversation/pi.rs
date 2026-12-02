@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::util::json::{self, Obj};
-use super::{command_text, cut, label, pretty_json, result_text, summary, text, ConversationParser};
+use super::{command_text, cut, label, pretty_json_cut, result_text, result_text_cut, summary, text, ConversationParser};
 use crate::log_image;
 use crate::model::{ConversationItem, ItemKind, ToolCall};
 
@@ -109,6 +109,13 @@ impl ConversationParser {
             self.pi.offsets.insert(id.into(), offset);
         }
         self.render_pi(o, id);
+    }
+
+    /// The offset of the pi line an item came from (its id, or the entry id before `-<n>`): where the message is in
+    /// the file, also when a later line switched to its branch. None for other logs.
+    pub fn pi_offset(&self, item_id: &str) -> Option<u64> {
+        let e = self.pi.offsets.get(item_id).or_else(|| item_id.rsplit_once('-').and_then(|(e, _)| self.pi.offsets.get(e)));
+        e.copied().flatten()
     }
 
     /// omp cleared the leaf: nothing is shown, the tree stays for a later branch.
@@ -245,7 +252,7 @@ impl ConversationParser {
                 let Some(call) = json::str_(m.get("toolCallId")) else { return };
                 let offset = self.line_offset;
                 if let Some(c) = self.call_by_id.get_mut(call) {
-                    c.output = Some(cut(&result_text(m.get("content"))));
+                    c.output = Some(result_text_cut(m.get("content")));
                     c.is_error = json::bool_(m.get("isError")).unwrap_or(false);
                     c.images = log_image::refs(&log_image::found_message(m), offset).into_iter().map(|p| p.1).collect();
                 }
@@ -271,7 +278,7 @@ impl ConversationParser {
         if self.run.is_empty() {
             self.run_key = key.into();
         }
-        let call = ToolCall::new(id, name, &summary(name, input), &cut(&pretty_json(input)));
+        let call = ToolCall::new(id, name, &summary(name, input), &pretty_json_cut(input));
         self.open_call(id, name, label(name), Some(command_text(name, input)), call);
     }
 }

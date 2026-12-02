@@ -253,6 +253,6 @@ fn pictures_only_when_asked() {
     assert_eq!((plain[0].images, plain[0].pics.as_ref()), (Some(1), None));
     let at = rows::rows(&tail::items_at(&range), &now(), &Utc);
     let p = &at[0].pics.as_ref().unwrap()[0];
-    assert_eq!((p.format, p.width, p.height, p.offset, p.index), ("png", 3, 4, pre.len() as u64 + 2, 0), "the line after an empty one");
+    assert_eq!((p.format, p.width, p.height, p.offset, p.index), ("png", 3, 4, Some(pre.len() as u64 + 2), 0), "the line after an empty one");
     assert_eq!(p.digest.len(), 16);
 }

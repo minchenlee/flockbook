@@ -142,6 +142,32 @@ pub fn older<Tz: chrono::TimeZone>(path: &Path, before: u64, pictures: bool, out
     Ok(())
 }
 
+/// `feed --after <start>`: the rows of the 2 MB from `start` (a line start) on, to `until` at most (the start of
+/// the range the chat holds below, so the two meet). A range with no rows takes the 2 MB after it too, up to
+/// `tail::SEARCH_MAX`. Keeps no state. `end`: where the next `--after` goes on; `more`: lines are left before
+/// `until` (or the log's end).
+#[allow(clippy::too_many_arguments)]
+pub fn newer<Tz: chrono::TimeZone>(path: &Path, start: u64, until: Option<u64>, pictures: bool, out: &mut JsonLines, now: &Date, tz: &Tz) -> std::io::Result<()> {
+    let (mut range, mut end) = tail::read_after(path, start, tail::BYTES, until)?;
+    let mut rs = rows::rows(&parsed(&range, pictures), now, tz);
+    let stop = until.unwrap_or(range.size).min(range.size);
+    while rs.is_empty() && end < stop && end - start < tail::SEARCH_MAX {
+        let (more, next) = tail::read_after(path, end, tail::BYTES, until)?;
+        if next <= end {
+            break;
+        }
+        range.lines.extend(more.lines);
+        range.offsets.extend(more.offsets);
+        end = next;
+        rs = rows::rows(&parsed(&range, pictures), now, tz);
+    }
+    out.emit_value(json!({"type": "newer", "path": path.to_string_lossy(), "start": range.start, "end": end, "more": end < stop, "count": rs.len()}));
+    for r in &rs {
+        out.emit(r);
+    }
+    Ok(())
+}
+
 fn parsed(range: &tail::Range, pictures: bool) -> Vec<herdr_core::ConversationItem> {
     if pictures {
         tail::items_at(range)

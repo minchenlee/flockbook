@@ -6,8 +6,9 @@
 // letters are counted per character a little wide, and END_PAD px go on the end.
 // No percentage on top: on a long pasted message 8% of the height was many lines of empty space.
 import { splitBlocks, tableCells } from "./blocks.js";
-import { ROW_PAD_Y, BUBBLE_PAD_Y, bubbleTextWidth, BUBBLE_GAP, IMAGES_LINE_H, CHIP_ROW, CHIP_GAP, OPEN_INDENT, CALL_H, CALLS_PAD,
+import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, bubbleTextWidth, BUBBLE_GAP, IMAGES_LINE_H, CHIP_ROW, CHIP_H, CHIP_PAD_Y, CHIP_GAP, OPEN_INDENT, CALL_H, CALLS_PAD,
   SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H } from "./metrics.js";
+import { showsPictures, stripLayout } from "./pictures.js";
 
 export const READ_W = 760;  // the reading column's width at most
 export const GUTTER = 24;   // each side of the column
@@ -246,24 +247,69 @@ export function colWidths(width, rows, n, k = 1) {
 
 export const columnWidth = (paneWidth) => Math.max(240, Math.min(READ_W, (paneWidth || 800) - GUTTER * 2));
 
+const callCount = (row) => (row.chips || []).reduce((n, c) => n + (c.calls || []).length, 0);
+
+// Where a row's pictures are (pictures.js stripLayout), against the row's content box `width` wide (the reading
+// column, the row's padding included): { x, y, layout }, or null for a row that shows none. A user row's strip
+// sits at the bubble's right, under its text; a tools row's under the chips (and under the calls when open).
+export function pictureBox(row, width, open = false, k = 1, zoom = 1) {
+  if (!showsPictures(row) || row.from != null) return null;
+  if (row.k === "user") {
+    const tw = bubbleTextWidth(width), layout = stripLayout(row.pics, tw);
+    const y = ROW_PAD_Y + BUBBLE_PAD_Y + markdownHeight(row.text || "", tw, null, k, zoom) + BUBBLE_GAP;
+    return { x: width - BUBBLE_PAD_X - layout.w, y, layout };
+  }
+  if (row.k === "tools") {
+    const layout = stripLayout(row.pics, width, !open);
+    return { x: 0, y: CHIP_PAD_Y + CHIP_H + CHIP_GAP + (open ? callCount(row) * CALL_H + CHIP_GAP : 0), layout };
+  }
+  return null;
+}
+
 // The height of a row. `open`: its tool chip shows the calls, or its note from another agent the whole text.
 // The sizes are the drawing's (metrics.js).
 export function rowHeight(row, width, open = false, k = 1, zoom = 1) {
   switch (row.k) {
     case "user":
       if (row.from != null) return CHIP_ROW + (open ? markdownHeight(row.text || "", width - OPEN_INDENT, null, k, zoom) + CHIP_GAP : 0);
-      return markdownHeight(row.text || "", bubbleTextWidth(width), null, k, zoom) + (row.images ? BUBBLE_GAP + IMAGES_LINE_H : 0)
+      // Pictures (a terminal on this machine, `feed --pictures`): their strip; else "N images", one line.
+      return markdownHeight(row.text || "", bubbleTextWidth(width), null, k, zoom)
+        + (showsPictures(row) ? BUBBLE_GAP + stripLayout(row.pics, bubbleTextWidth(width)).h : row.images ? BUBBLE_GAP + IMAGES_LINE_H : 0)
         + 2 * BUBBLE_PAD_Y + 2 * ROW_PAD_Y;
     case "assistant": return markdownHeight(row.text || "", width, null, k, zoom) + 2 * ROW_PAD_Y;
     case "tools": {
-      const calls = (row.chips || []).reduce((n, c) => n + (c.calls || []).length, 0);
-      return CHIP_ROW + (open ? calls * CALL_H + CALLS_PAD : 0);
+      // The pictures: CHIP_GAP under the chips (folded) or under the calls (open), then the strip.
+      const pics = showsPictures(row) ? CHIP_GAP + stripLayout(row.pics, width, !open).h : 0;
+      return CHIP_ROW + (open ? callCount(row) * CALL_H + CALLS_PAD : 0) + pics;
     }
     case "sep": return SEP_H;
     case "footer": return FOOTER_H;
     case "status": return STATUS_H;
     case "perm": case "question": return CARD_ROW_H;
     default: return OTHER_H;
+  }
+}
+
+// Where the line with offset `at` (UTF-16, in the row's text) starts, from the top of the row, as rowHeight counts
+// it: the text before that line, measured. A line in a table counts the table's rows above it.
+export function textY(row, width, at, k = 1, zoom = 1) {
+  const text = row.text || "";
+  const from = at > 0 ? text.lastIndexOf("\n", at - 1) + 1 : 0;
+  const pre = text.slice(0, from);
+  // A long paragraph or list item is one source line that wraps to many: measure up to the match itself, less
+  // one line (the match's own). A table row does not wrap that way: its start is the place.
+  const inLine = at > from && !text.slice(from, at).trimStart().startsWith("|");
+  const lh = lineHeight(FS * k, zoom);
+  const above = (w) => {
+    const y = pre ? markdownHeight(pre, w, null, k, zoom) : 0;
+    return inLine ? Math.max(y, markdownHeight(text.slice(0, at), w, null, k, zoom) - lh) : y;
+  };
+  switch (row.k) {
+    case "user":
+      if (row.from != null) return CHIP_ROW + CHIP_GAP + above(width - OPEN_INDENT);
+      return ROW_PAD_Y + BUBBLE_PAD_Y + above(bubbleTextWidth(width));
+    case "assistant": return ROW_PAD_Y + above(width);
+    default: return 0;
   }
 }
 
