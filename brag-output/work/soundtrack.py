@@ -110,7 +110,7 @@ for k in range(3): sfx('stack',A+8.55+k*.1,.1,(-1)**k*.2)
 sfx('thock',A+9.55,.3,-.2); sfx('swish',A+9.6,.22)      # closed
 sfx('thock',A+10.5,.42,.2); sfx('check',A+10.55,.5,.2)  # a command: Copied.
 sfx('tab',A+12.2,.2,.2)                                # hover: the row's actions
-sfx('thock',A+12.75,.42,.2); sfx('glide',A+12.9,.2); sfx('swish',A+13.15,.3,-.2)  # Show in chat, the chat scrolls
+sfx('thock',A+12.75,.42,.2); sfx('glide',A+12.9,.2); sfx('swish',A+13.05,.3,-.2)  # Show in chat, the chat scrolls
 sfx('swish',A+14.5,.35); sfx('arrive',A+14.85,.5)       # end card
 
 mix=np.stack([L,R],1)

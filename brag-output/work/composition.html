@@ -277,6 +277,18 @@ const imp = [
   ['jmp', B.p(`Bad rows stop the whole import: that is ${lk(L84)}. CI failed on the same file: ${lk(L2291)}`)],
   ['e1', B.chips([['doc', 'Read 2 files'], ['terminal', 'Ran a command']])],
   ['e2', B.p('The format is in <code>docs/import/harvest-csv-format.md</code>, and <code>malformed-rows.md</code> lists the cases we have seen.')],
+  ['ea', B.when('Yesterday 11:40')],
+  ['eb', B.p('I\'ll start with the validator: one function per rule, so each reject says which rule it broke.')],
+  ['ec', B.chips([['doc', 'Edited 2 files'], ['terminal', 'Ran 3 commands']])],
+  ['ed', B.p('First pass on the October file: 1,187 rows, no rejects. The bad rows only show up in the November export.') + B.code('atlas import samples/harvest-2026-10.csv --dry-run')],
+  ['ee', B.p('The scale app writes <code>n/a</code> when the sensor times out, and leaves the field empty when the operator skips a weighing. Both should be skipped, not stop the batch.')],
+  ['ef', B.table([['Rule', 'Reason in the rejects file'], ['empty <code>kg</code>', '<code>empty_weight</code>'], ['<code>n/a</code>', '<code>not_a_number</code>'], ['<code>kg</code> below 0', '<code>negative_weight</code>']])],
+  ['eg', B.when('Yesterday 15:02')],
+  ['eh', B.p('Tests for each rule are in <code>tests/test_import.py</code>. Running them now.')],
+  ['ei', B.chips([['terminal', 'Ran a command']])],
+  ['ej', B.p('12 passed. One more case from the field notes: weights written with a comma, like <code>412,5</code>. Those parse as two columns, so the row has one field too many.')],
+  ['ek', B.chips([['doc', 'Read a file'], ['doc', 'Edited a file'], ['terminal', 'Ran 2 commands']])],
+  ['el', B.p('Rows with the wrong number of fields are now rejected too, with reason <code>field_count</code>. 15 tests pass.')],
   ['e3', B.when('Yesterday 20:53')],
   ['e4', B.p('Two kinds of bad rows in the sample: empty <code>kg</code> and <code>n/a</code>. I\'ll validate each row, collect the rejects with the reason and line number, and write them to a rejects file next to the input.')],
   ['e5', B.chips([['doc', 'Edited a file'], ['terminal', 'Ran 3 commands']])],
@@ -408,7 +420,7 @@ const show = (id) => { const b = blocks[id]; b.g.style.height = ''; b.g.style.op
 // The product scene's beats, relative to A
 const E = { s0: 0.5, s1: 0.85, s2: 1.05, s3: 1.25, s4: 1.5, s5: 2.0, badge: 2.25, click: 2.9, open: 2.95, rows: 3.1,
   mdClick: 5.4, mdOpen: 5.45, mdClose: 7.05, scroll: 7.5, scrollD: 0.6, locClick: 8.4, brOpen: 8.45, brClose: 9.6,
-  cmdClick: 10.5, hover84: 12.2, jumpClick: 12.75, chatScroll: 13.15 };
+  cmdClick: 10.5, hover84: 12.2, jumpClick: 12.75, chatScroll: 13.05 };
 
 // camera keyframes (relative to A), built once the click targets are measured:
 // [time, focus x, focus y (window units), magnification, tilt (rotateX), pan (rotateY), roll, depth of field 0..1]
@@ -486,7 +498,7 @@ window.seek = function (t) {
     grow('s4', r, E.s4, 0.3, 0.2); grow('s5', r, E.s5, 0.25);
     document.querySelectorAll('.st .spin svg').forEach(el => el.style.transform = `rotate(${(t * 420) % 360}deg)`);
     // ---- Show in chat: the message that named the issue comes to the top of the list ----
-    const js = eio(pr(r, E.chatScroll, 0.75));
+    const js = eio(pr(r, E.chatScroll, 0.95));
     const target = 70 - P.jmpTop;   // the message's top to just under the bar
     $('#thr').style.transform = `translateY(${Math.max(0, target) * js}px)`;
     // ---- the Resources button: a badge with the count of new ones, after the turn ----
