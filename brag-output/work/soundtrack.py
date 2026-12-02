@@ -81,37 +81,40 @@ def to_video(t):
     while i<len(p)-2 and t>=p[i+1][1]: i+=1
     return (p[i][0]+(t-p[i][1])*(p[i+1][0]-p[i][0])/(p[i+1][1]-p[i][1]))*60/TM['bpm']
 def sample(name):
+    # cleaned up: rumble below 150 Hz out, the tail faded where it falls 40 dB under the peak, peak set to 0.5
     w=_w.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'sfx44',name+'.wav')); x=np.frombuffer(w.readframes(w.getnframes()),'<i2').astype(float)/32768; w.close()
-    return x.reshape(-1,2)
-PEAK={'swoop':.25,'drawer':.17,'swish':.07,'arrive':.25,'emblem':.05,'glide':.03}
+    x=x.reshape(-1,2).copy()
+    a=np.exp(-2*np.pi*150/SR)
+    for ch in range(2):
+        y=x[:,ch]; lo=0.0; out=np.empty_like(y)
+        for k in range(len(y)): lo=a*lo+(1-a)*y[k]; out[k]=y[k]-lo
+        x[:,ch]=out
+    hop=int(.005*SR); e=np.array([np.sqrt(np.mean(x[k:k+hop]**2)) for k in range(0,len(x)-hop,hop)])+1e-9
+    keep=np.where(20*np.log10(e/e.max())>-40)[0]; n=min(len(x),(keep[-1]+1)*hop+int(.03*SR))
+    x=x[:n]; f=min(n,int(.04*SR)); x[-f:]*=np.linspace(1,0,f)[:,None]
+    return x/np.max(np.abs(x))*0.5, int(np.argmax(e))*hop/SR
 def sfx(name,t,gain=1.0,pan=0.0):
     if os.environ.get('NOSFX'): return
-    if 5.0<=t<19.5: gain*=2.2   # the product scene's clicks must read over the groove (measured 7-18 dB under it at 1x)
-    x=sample(name); i=int(round((to_video(t)-PEAK.get(name,0.0))*SR))
+    x,peak=sample(name); i=int(round((to_video(t)-peak)*SR))
     if i<0: x=x[-i:]; i=0
     x=x[:N-i]
     L[i:i+len(x)]+=x[:,0]*gain*(1-max(pan,0)*0.5); R[i:i+len(x)]+=x[:,1]*gain*(1+min(pan,0)*0.5)
 A=5.0
-sfx('hint',2.2,.5)                                     # "Resources keeps them in one list."
-sfx('popover',2.65,.3)                                 # "New in Flockbook v0.15"
-sfx('swoop',A-0.2,.35); sfx('swish',A,.40)             # into the window
-sfx('appear',A+.5,.25)
-for k,tt in enumerate([.85,1.05,1.25]): sfx('tab',A+tt,.14,(-1)**k*.3)   # the links arrive
-sfx('appear',A+1.5,.14)
-sfx('dot',A+2.25,.45,.2)                                # the badge: 4 new
-sfx('thock',A+2.9,.42,.2); sfx('drawer',A+2.95,.5,.3)   # click, the window opens
-sfx('tally',A+3.15,.25,.3)
-for k in range(4): sfx('stack',A+3.2+k*.125,.12,(-1)**k*.2)   # rows fill in
-sfx('thock',A+5.4,.42,.2); sfx('popover',A+5.45,.45)    # a doc: its app opens
-sfx('thock',A+7.0,.3,-.2); sfx('swish',A+7.05,.22)      # closed
-sfx('glide',A+7.5,.22,.2)                               # the list scrolls
-sfx('thock',A+8.4,.42,.2); sfx('popover',A+8.45,.45)    # a link: the browser opens
-for k in range(3): sfx('stack',A+8.55+k*.1,.1,(-1)**k*.2)
-sfx('thock',A+9.55,.3,-.2); sfx('swish',A+9.6,.22)      # closed
-sfx('thock',A+10.5,.42,.2); sfx('check',A+10.55,.5,.2)  # a command: Copied.
-sfx('tab',A+12.2,.2,.2)                                # hover: the row's actions
-sfx('thock',A+12.75,.42,.2); sfx('glide',A+12.9,.2); sfx('swish',A+13.05,.3,-.2)  # Show in chat, the chat scrolls
-sfx('swish',A+14.5,.35); sfx('arrive',A+14.85,.5)       # end card
+# One small palette: short tonal sounds near the music's key (A minor), no whooshes or mechanical clicks.
+# click: notch (G5) · opens: hover (E6) · closes: dew (D5) · copied: dot (A5) · badge: spark (A6)
+# transitions: pulse (a soft swell) · titles: ping (A5), chime
+CLICK, OPEN, CLOSE = .55, .7, .45
+sfx('ping',2.2,.5)                                      # "Resources keeps them in one list."
+sfx('pulse',A,.55)                                      # into the window
+sfx('spark',A+2.25,.45,.2)                              # the badge: 4 new
+sfx('notch',A+2.9,CLICK,.2); sfx('hover',A+2.95,OPEN,.3)    # click, the Resources window opens
+sfx('notch',A+5.4,CLICK,-.1); sfx('hover',A+5.45,OPEN)      # a doc: its app opens
+sfx('notch',A+7.0,CLICK*.8,-.2); sfx('dew',A+7.05,CLOSE,-.2)  # closed
+sfx('notch',A+8.4,CLICK,.2); sfx('hover',A+8.45,OPEN)       # a link: the browser opens
+sfx('notch',A+9.55,CLICK*.8,-.2); sfx('dew',A+9.6,CLOSE,-.2)  # closed
+sfx('notch',A+10.5,CLICK,.2); sfx('dot',A+10.55,.65,.2)     # a command: Copied.
+sfx('notch',A+12.75,CLICK,.2); sfx('pulse',A+13.2,.4)       # Show in chat; the view pulls back and the chat scrolls
+sfx('chime',A+14.6,.55)                                 # end card
 
 mix=np.stack([L,R],1)
 mix=np.tanh(mix*1.5)/np.tanh(1.5)
