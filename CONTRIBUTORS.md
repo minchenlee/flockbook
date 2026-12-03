@@ -25,3 +25,4 @@ We appreciate all contributions, big and small. Thank you to the following peopl
 - **Cheol Kang** ([@choru-k](https://github.com/choru-k)) - A text size for the chat in the Herdr app mod (Small, Default, Large) ([#8](https://github.com/minchenlee/flockbook/pull/8))
 - **Cheol Kang** ([@choru-k](https://github.com/choru-k)) - A reply whose lines end in hard breaks shows whole ([#9](https://github.com/minchenlee/flockbook/pull/9))
 - **Cheol Kang** ([@choru-k](https://github.com/choru-k)) - Sends to Codex work under its newer footer with no "% left" ([#10](https://github.com/minchenlee/flockbook/pull/10))
+- **LexingtonStanley** ([@LexingtonStanley](https://github.com/LexingtonStanley)) - Views off screen ask the helper nothing: from about 62 helper calls a minute to 1 ([#37](https://github.com/minchenlee/flockbook/pull/37))
