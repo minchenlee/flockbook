@@ -186,6 +186,39 @@ jobs:
         working-directory: herdr-app
         run: npm test
 
+  # A pull request that changes what a person sees or runs adds a line to docs/release-notes/next.md
+  # (scripts/release-notes-check.mjs says which paths count). The labels are read when the job runs: after adding the
+  # label no-release-note, re-run this job.
+  notes:
+    name: Release notes line
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unit tests of the check
+        run: node --test scripts/release-notes-check.test.mjs
+      - name: Check the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # A moved file counts by its old path too (a release renames next.md).
+          gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' > files.txt
+          LABELS=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '[.[].name] | join(",")')
+          export LABELS
+          node scripts/release-notes-check.mjs < files.txt
+
   # The offline checks in 3 groups at once (SHARD in scripts/ui-checks.sh); one group when `only` names checks.
   # 3 groups here and 2 on macOS 15: 5 macOS jobs, the most that run at the same time.
   ui:
@@ -401,7 +434,7 @@ jobs:
   # A job left out of needs is not checked: add each new job here.
   result:
     name: CI result
-    needs: [gate, build, mod, ui, build-macos15, bundle-macos15, kit-macos15, test-macos15]
+    needs: [gate, build, mod, notes, ui, build-macos15, bundle-macos15, kit-macos15, test-macos15]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
