@@ -17,6 +17,7 @@ const walk = (dir, base = dir) => !existsSync(dir) ? [] : readdirSync(dir).flatM
 });
 const mine = (root) => walk(join(root, "mods/flockbook")).map((f) => "mods/flockbook/" + f).filter(installed);
 const src = mine("herdr-app");
+if (!src.includes("mods/flockbook/mod.json")) { console.error("herdr-app/mods/flockbook/mod.json is missing: nothing synced"); process.exit(1); }
 for (const card of readdirSync("herdr-mods").map((c) => join("herdr-mods", c)).filter((c) => statSync(c).isDirectory())) {
   let n = 0;
   for (const f of src) {

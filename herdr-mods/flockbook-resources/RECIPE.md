@@ -38,7 +38,7 @@ The block takes its colors from your theme.
 - Hovering a row shows **Copy** (not on a command), **Remove from list** and, when your layout also has a
   Flockbook Chat block, **Show in chat** (the chat scrolls to the reply that mentioned it).
 - The block does not take the keyboard, and Esc does nothing in it.
-- It asks the helper only while its block is on screen, at most every few seconds.
+- It asks the helper at most every few seconds while the block is open.
 
 ## Add it
 
@@ -62,10 +62,12 @@ Put it in place by hand; this changes no layout and no keys:
 B=https://github.com/minchenlee/flockbook/releases/latest/download
 F=flockbook-modfeed-universal-apple-darwin   # Linux: flockbook-modfeed-x86_64-unknown-linux-musl or -aarch64-unknown-linux-musl
 curl -fsSLO "$B/$F" && curl -fsSLO "$B/SHA256SUMS"
-grep " $F\$" SHA256SUMS | shasum -a 256 -c -  # must print "<file>: OK"; on Linux: sha256sum -c -
 H="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/flockbook/bin"
-mkdir -p "$H" && mv "$F" "$H/flockbook-modfeed" && chmod 755 "$H/flockbook-modfeed"
-"$H/flockbook-modfeed" version   # one JSON line with "protocol"
+# Installs only when the sum matches ("<file>: OK"); on Linux use sha256sum -c - in place of shasum -a 256 -c -.
+if grep " $F\$" SHA256SUMS | shasum -a 256 -c -; then
+  mkdir -p "$H" && mv "$F" "$H/flockbook-modfeed" && chmod 755 "$H/flockbook-modfeed" &&
+  "$H/flockbook-modfeed" version   # one JSON line with "protocol"
+else echo "Checksum failed: nothing installed."; fi
 ```
 
 Do not run the release's `install.sh` for this: it installs the whole Flockbook layout, keys and themes too.
