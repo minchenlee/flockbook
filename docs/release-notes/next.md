@@ -9,6 +9,7 @@ One short line: what this release is about.
 - Search a chat: ⌘F finds a word in the whole conversation (your messages, replies and notes, case-insensitive), jumps to each match and marks it. ↑ / Enter go to the older match, ↓ / ⇧Enter to the newer; "3 / 120" counts from the top; Esc goes back to where you were.
 - Mac app: chat search as in the Herdr mod. ⌘F opens a find bar at the top of the Resources column; ↑ / Enter / ⌘G go to the older match, ↓ / ⇧Enter / ⇧⌘G to the newer; a match far up opens it in place with "Back to newest". On another machine it searches the part of the chat read so far ("Searching the loaded part").
 - Mac app: chat pictures as in the Herdr mod. Thumbnails under a folded tool group are small (48 pt high) and grow when it opens; a click opens a picture in the app over a dark backdrop (← → for the others in the message, "2 / 5", Esc or a click beside it to close). Right-click "Open picture" opens the original in your default app. It replaces Quick Look.
+- Herdr mod: the Chat and Resources screens can go into a layout of your own as single blocks (`{"mod": "flockbook", "props": {"view": "chat"}}` or `"resources"`), each a card in the Herdr gallery. They follow the tab you show; Resources says when the helper is missing.
 
 ### 🔒 Security
 
