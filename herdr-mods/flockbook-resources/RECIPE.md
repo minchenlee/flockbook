@@ -40,7 +40,9 @@ The block takes its colors from your theme.
 - The block does not take the keyboard, and Esc does nothing in it.
 - It asks the helper at most every few seconds while the block is open.
 
-## Add it
+## Built from
+
+**Add it to your layout.**
 
 1. Copy `mods/flockbook/` to `<herdr-app home>/mods/flockbook/` (see Watch out).
 2. In your own layout (`<herdr-app home>/layouts/<name>.json`), put a block where the list goes, for
@@ -53,9 +55,7 @@ The block takes its colors from your theme.
 3. Get the helper (below). The block says when it is missing.
 4. The card has no `keys.json` and changes none of your keys.
 
-## Get the helper
-
-The gallery copies only `mods/`. The views read agents through a helper program, which you get on its own.
+**The helper, on its own.** The gallery copies only `mods/`. The views read agents through a helper program, which you get on its own.
 Put it in place by hand; this changes no layout and no keys:
 
 ```sh
@@ -72,7 +72,7 @@ else echo "Checksum failed: nothing installed."; fi
 
 Do not run the release's `install.sh` for this: it installs the whole Flockbook layout, keys and themes too.
 
-## Built from
+**Parts.**
 
 - **Mod** `mods/flockbook/`, one mod with many views; `props.view` picks one. This card uses
   `resources` (`resources.js`). In the full Flockbook layout the same view is a window (⌘⇧R), with a

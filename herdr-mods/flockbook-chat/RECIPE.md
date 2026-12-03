@@ -38,7 +38,9 @@ The block takes its colors from your theme.
   on or sends.
 - It asks the helper only while its block is on screen.
 
-## Add it
+## Built from
+
+**Add it to your layout.**
 
 1. Copy `mods/flockbook/` to `<herdr-app home>/mods/flockbook/` (see Watch out).
 2. In your own layout (`<herdr-app home>/layouts/<name>.json`), put a block where the chat goes, for
@@ -55,9 +57,7 @@ The block takes its colors from your theme.
    `"cmd-alt-=": "flockbook.text-larger"`, `"cmd-alt-0": "flockbook.text-default"`. The card has no
    `keys.json`, so it changes none of your keys.
 
-## Get the helper
-
-The gallery copies only `mods/`. The views read agents through a helper program, which you get on its own.
+**The helper, on its own.** The gallery copies only `mods/`. The views read agents through a helper program, which you get on its own.
 Put it in place by hand; this changes no layout and no keys:
 
 ```sh
@@ -74,7 +74,7 @@ else echo "Checksum failed: nothing installed."; fi
 
 Do not run the release's `install.sh` for this: it installs the whole Flockbook layout, keys and themes too.
 
-## Built from
+**Parts.**
 
 - **Mod** `mods/flockbook/`, one mod with many views; `props.view` picks one. This card uses `chat`
   (`chat.js`). The other views (`top`, `side`, `needs`, `overview`, `resources`, ...) are the
@@ -86,7 +86,7 @@ Do not run the release's `install.sh` for this: it installs the whole Flockbook 
 - **herdr functions**: `spaces`, `agents`, `panes`, `focused`, `layout`, `props`, `shared`,
   `setShared`, `nextCommand`, `exec`, `appHome`, `openOverlay`, `run`.
 - **Commands it runs**: `layout.select {stack: "screen"}` only in a layout that has a stack `screen`
-  (the full Flockbook layout); in yours it selects nothing.
+  (the full Flockbook layout); in a layout with no node `screen` it selects nothing.
 
 ## Watch out
 
@@ -103,6 +103,7 @@ Do not run the release's `install.sh` for this: it installs the whole Flockbook 
   key; it reads files outside its folder (the agents' session logs). Once a day the helper asks
   `api.github.com` for the latest Flockbook release; `{"check_updates": false}` in
   `<herdr-app home>/flockbook/config.json` turns that off.
+- Do not give a node of your own layout the id `screen`: the full Flockbook layout's stack has that id, and the chat selects its child `chat` there when you show another tab.
 - Keys go out only on a press or a key, never on a timer. A reply goes only to the agent and
   conversation the chat showed.
 - Built and tried on macOS. As a block in another layout it is checked by the mod's unit tests.

@@ -40,7 +40,7 @@ for (const card of cards) {
     assert.match(parts[0], /^# \S/, "a title");
     assert.ok(parts[1].length <= 500, `first paragraph ${parts[1].length} characters`);
     assert.match(recipe, /!\[[^\]]+\]\(preview\.png\)/);
-    for (const h of ["What you see", "How it behaves", "Built from", "Watch out", "Done when"]) assert.match(recipe, new RegExp(`^## ${h}$`, "m"), h);
+    assert.deepEqual(recipe.match(/^## .*$/gm), ["## What you see", "## How it behaves", "## Built from", "## Watch out", "## Done when"], "Herdr's sections, in order, and no others");
     const view = card.replace("flockbook-", "");
     assert.ok(recipe.includes(`"view": "${view}"`), "the block it adds");
     const png = readFileSync(join(dir, "preview.png"));
