@@ -145,6 +145,7 @@ Thanks to everyone who has contributed to Flockbook:
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/OMKE"><img src="https://github.com/OMKE.png?s=100" width="100px;" alt="Omar Iriskic"/><br /><sub><b>Omar Iriskic</b></sub></a><br /><a href="https://github.com/minchenlee/flockbook/commits?author=OMKE" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/MisterSands"><img src="https://github.com/MisterSands.png?s=100" width="100px;" alt="Christopher Sands"/><br /><sub><b>Christopher Sands</b></sub></a><br /><a href="https://github.com/minchenlee/flockbook/commits?author=MisterSands" title="Code">💻</a> <a href="#platform-MisterSands" title="Packaging/porting to new platform">📦</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/gavbaa"><img src="https://github.com/gavbaa.png?s=100" width="100px;" alt="George Vilches"/><br /><sub><b>George Vilches</b></sub></a><br /><a href="https://github.com/minchenlee/flockbook/commits?author=gavbaa" title="Code">💻</a> <a href="#bug-gavbaa" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/LexingtonStanley"><img src="https://github.com/LexingtonStanley.png?s=100" width="100px;" alt="LexingtonStanley"/><br /><sub><b>LexingtonStanley</b></sub></a><br /><a href="https://github.com/minchenlee/flockbook/commits?author=LexingtonStanley" title="Code">💻</a></td>
     </tr>
   </tbody>
 </table>
