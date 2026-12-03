@@ -238,7 +238,7 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   `flockbook.config` (the settings file, parsed), `flockbook.update` and `flockbook.update.at` (the
   last update line, and when the mod asked). Resources: `flockbook.res.data` ({terminal, cursor, count, at, error, v}: small, what
   changed last; `v` goes up at each change so every copy draws again; `error` "old"/"missing": the helper on its machine
-  cannot list them, "nolog"/"unreadable": no log, or one that cannot be read; the entry in memory has `loading`
+  cannot list them, "nohelper": no helper on this computer, "nolog"/"unreadable": no log, or one that cannot be read; the entry in memory has `loading`
   {read, size} while a load in parts goes on); the lists themselves are in memory, the last 8 agents, not persisted, so after a restart the first ask
   is a full read), `flockbook.res.collapsed` (the ids of the folded groups), `flockbook.res.on` (the helper has the command), `flockbook.res.open`
   and `flockbook.res.run` (the open window and the app run it was opened in: an id left from before a restart is not open),

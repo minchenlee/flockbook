@@ -24,7 +24,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, shared, setShared, openOverlay, closeOverlay, exec, window } from "herdr";
-import { currentAgent, machineOf, icon, showScreen, sidebarShown, SPIN_MS } from "./state.js";
+import { currentAgent, machineOf, icon, showScreen, sidebarShown, viewOnScreen, SPIN_MS } from "./state.js";
 import * as sidecar from "./sidecar.js";
 import { GUTTER, columnWidth } from "./estimate.js";
 
@@ -279,6 +279,18 @@ export function dataFor(address) {
   return address ? cache.get(term(address)) ?? null : null;
 }
 
+// The helper cannot list resources: none there ("nohelper", the chat's own helper is missing) or one too old for the
+// command ("old"). Written only when there is no list yet, so the window says so instead of "Reading this chat…";
+// a list read before stays.
+function noHelper(t, cx) {
+  const p = sidecar.helperProblem();
+  const error = p && p !== "protocol" ? "nohelper" : "old";
+  const was = cache.get(t);
+  if (was && (was.items.length || was.error === error)) return;
+  putData({ terminal: t, cursor: null, items: [], at: Date.now(), error });
+  cx?.notify?.();
+}
+
 // The bar's badge for the shown agent.
 export function badgeFor(address) {
   const d = dataFor(address);
@@ -322,7 +334,7 @@ export async function pollResources(cx, force = false, full = false) {
     const on = await sidecar.hasCommand("resources");
     if (busy !== mine) return;
     if (shared(KEY_ON) !== on) { setShared(KEY_ON, on); cx?.notify?.(); }
-    if (!on) return;
+    if (!on) { noHelper(t, cx); return; }
     let since = was && (!full || was.loading) ? was.cursor : null;
     for (;;) {
       // A part of a load: PART_MS (a first read keeps BUSY_MS, so a dropped one does not hold the next asks long). Asked
@@ -450,6 +462,7 @@ export function emptyText(address, error = null, d = undefined) {
   const m = machineOf(address) ?? "this machine";
   if (!address) return ["No agent here", "Open an agent's tab to see what it pointed you to."];
   if (error === "old") return ["Helper too old", `The Flockbook helper on ${m} is too old to list resources. Update it to see them here.`];
+  if (error === "nohelper") return ["No Flockbook helper", "Install the Flockbook helper to see resources here. Get it from github.com/minchenlee/flockbook/releases."];
   if (error === "missing") return ["No helper there", `${m} has no Flockbook helper yet. Install it from the chat to see resources here.`];
   if (error === "nolog") return ["Can't find this chat's log", "Resources show up here once the agent's conversation has a log."];
   if (error === "unreadable") return ["Can't read this chat's log", "Flockbook could not open the agent's log. It tries again in a moment."];
@@ -460,6 +473,10 @@ export function emptyText(address, error = null, d = undefined) {
 
 // How far a load in parts is: "Loading earlier… 35%" (bytes read of the log, rounded down).
 export const loadingText = (loading) => `Loading earlier… ${Math.min(99, Math.floor((loading.read * 100) / loading.size))}%`;
+
+// The Resources window (Herdr gives an overlay its `overlay` id; openPanel gives it `drawer`), not a block a person put in a layout of their own. Only the
+// window has a close button and Esc, and takes the keyboard when it opens; a block leaves the keyboard where it was.
+const isWindow = () => props()?.overlay != null || typeof props()?.drawer === "boolean";
 
 export class ResourcesView {
   constructor(cx) {
@@ -476,7 +493,7 @@ export class ResourcesView {
     cx?.spawn?.((cx) => (p.refit ? pollResources(cx) : pollResources(cx, true, true)));
     cx?.timer?.every?.(1000, (cx) => this.tick(cx));
     // A window does not take the keyboard when it opens: focus it, after the first frame, so Esc reaches it.
-    if (!p.refit || p.focus) cx?.timer?.after?.(16, () => this.h?.focus?.());
+    if (isWindow() && (!p.refit || p.focus)) cx?.timer?.after?.(16, () => this.h?.focus?.());
   }
 
   tick(cx) {
@@ -495,7 +512,7 @@ export class ResourcesView {
   // The window's size changed (the list does not change it: one height): open it again at its new size (no way to
   // resize an open window). At most once a tick.
   refit() {
-    if (!panelOpen()) return;
+    if (!isWindow() || !panelOpen()) return;
     const p = placeNow([...this.expanded]);
     if (!needsRefit(shared(KEY_FRAME), p, this.inside || this.hover !== null)) return;
     openPanel(p, { refit: true, focus: Boolean(this.h?.is_focused?.()), seenAtOpen: this.seenAtOpen, expanded: [...this.expanded] }, props()?.overlay ?? shared(KEY_OPEN));
@@ -527,6 +544,9 @@ export class ResourcesView {
     const items = d ? visible(d.items, removed) : [];
     const hidden = d ? d.items.length - items.length : 0;
     const now = Date.now();
+    const win = isWindow();
+    // "Show in chat" needs a chat: the window's layout has one; a block, only when its layout holds a chat block.
+    const canJump = win || viewOnScreen("chat") !== null;
     const iconBtn = (id, name, tip, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6)
       .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
       .on_mouse_down("left", stop).on_click((e, cx) => { cx?.stop_propagation?.(); action(e, cx); }).child(svg(icon(name)).size(13));
@@ -538,7 +558,7 @@ export class ResourcesView {
       // The count (owner 11-25: here, not in a footer, so the list has the room).
       .child(div().id("res-count").flex_none().text_size(11.5).text_color(t.muted)
         .child(`${items.length} item${items.length === 1 ? "" : "s"}${hidden ? ` · ${hidden} removed` : ""}`))
-      .child(iconBtn("res-close", "close", "Close (Esc)", () => this.closeSelf()));
+      .when(win, (el) => el.child(iconBtn("res-close", "close", "Close (Esc)", () => this.closeSelf())));
 
     const row = (it) => {
       const gone = it.kind === "doc" && it.exists !== true;
@@ -564,7 +584,7 @@ export class ResourcesView {
           .child(div().truncate().text_size(11.5).text_color(t.muted).when(it.kind === "doc" || it.kind === "cmd", (el) => el.font_family("mono")).child(sub || it.target))
           .when(this.note?.id === it.id, (el) => el.child(div().text_size(11.5).text_color(this.note.ok ? t.muted : t.blocked).child(this.note.text))))
         .when(this.hover === it.id, (el) => el.child(h_flex().id(`res-acts-${it.id}`).gap(2).flex_none()
-          .child(iconBtn(`res-jump-${it.id}`, ACT_ICONS.jump, "Show in chat", () => jumpTo(it, tk)))
+          .when(canJump, (a) => a.child(iconBtn(`res-jump-${it.id}`, ACT_ICONS.jump, "Show in chat", () => jumpTo(it, tk))))
           // A command's click copies it already.
           .when(it.kind !== "cmd", (a) => a.child(iconBtn(`res-copy-${it.id}`, ACT_ICONS.copy, "Copy", (_e, cx) => cx?.write_to_clipboard?.(it.target))))
           .child(iconBtn(`res-remove-${it.id}`, ACT_ICONS.remove, "Remove from list", (_e, cx) => { removeItem(it, tk); cx?.notify?.(); }))));
@@ -601,7 +621,7 @@ export class ResourcesView {
       .on_hover((inside) => { this.inside = Boolean(inside); })
       // A press it does not stop drags the window: every press is stopped, so it stays where the chat made room.
       .on_mouse_down("left", (_e, cx) => { cx?.stop_propagation?.(); this.h?.focus?.(); })
-      .on_key_down((e, cx) => { if (e?.key === "escape") { cx?.stop_propagation?.(); this.closeSelf(); } });
+      .on_key_down((e, cx) => { if (win && e?.key === "escape") { cx?.stop_propagation?.(); this.closeSelf(); } });
     if (this.h) root.track_focus(this.h);
     return root.child(header).child(body);
   }

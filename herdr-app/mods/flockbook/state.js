@@ -16,8 +16,13 @@ export function machineOf(address) {
 }
 // "settings" was a screen before the settings became a dialog; a saved one shows the chat.
 export const shownScreen = () => { const s = shared(KEY_SCREEN); return s && s !== "settings" ? s : "chat"; };
+// A layout with no stack "screen" (a person's own layout with a Flockbook block in it) has nothing to select, so
+// nothing is asked of Herdr. A layout not known yet (null) is asked as before.
+const hasStack = (node, id) => Boolean(node && typeof node === "object" && (node.id === id || (Array.isArray(node.children) && node.children.some((c) => hasStack(c, id)))));
 export function showScreen(child) {
   setShared(KEY_SCREEN, child);
+  const root = layout();
+  if (root && !hasStack(root, "screen")) return;
   run("layout.select", { stack: "screen", child });
 }
 

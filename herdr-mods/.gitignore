@@ -1,0 +1,4 @@
+# herdr-app check writes these at a mod's top level (as herdr-app/.gitignore); never part of a card.
+*/mods/*/jsconfig.json
+*/mods/*/*.d.ts
+.DS_Store
