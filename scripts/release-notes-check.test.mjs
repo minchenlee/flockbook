@@ -14,8 +14,12 @@ test("the same change with a line in next.md passes", () => {
   assert.equal(check(["Sources/HerdrKit/Feed.swift", NOTES]), null);
 });
 
-test("a release PR (next.md renamed to vX.Y.Z.md) passes", () => {
-  assert.equal(check(["Sources/HerdrDesk/App.swift", "docs/release-notes/v0.16.0.md"]), null);
+test("a release PR (next.md renamed to vX.Y.Z.md: both paths listed) passes", () => {
+  assert.equal(check(["Sources/HerdrDesk/App.swift", "docs/release-notes/v0.16.0.md", NOTES]), null);
+});
+
+test("a fix to an older release's notes is not a line for a product change", () => {
+  assert.match(check(["Sources/HerdrDesk/App.swift", "docs/release-notes/v0.15.1.md"]), /next\.md/);
 });
 
 test("the label no-release-note lets a product change through", () => {
@@ -27,7 +31,7 @@ test("tests, checks, docs, CI, scripts and the gallery copies need no line", () 
     "herdr-app/test/chat.test.mjs", "Sources/HerdrKitChecks/Main.swift", "Tests/HerdrKitTests/A.swift",
     "xplat/herdr-core/tests/t.rs", "xplat/flockbook-modfeed/Cargo.toml", "docs/mac-app.md", "README.md",
     ".github/workflows/ci.yml", "scripts/ui-checks.sh", "herdr-mods/flockbook-chat/mods/flockbook/chat.js",
-    "herdr-app/preview.png", "xplat/herdr-core/src/question/tests.rs", "herdr-app/mods/flockbook/find.test.mjs", "xplat/spike-virt/src/main.rs", "xplat/fb-ui/src/lib.rs", "herdr-app/RECIPE.md", "site/src/lib/content.js",
+    "herdr-app/preview.png", "web/deno.json", "xplat/herdr-core/src/question/tests.rs", "herdr-app/mods/flockbook/find.test.mjs", "xplat/spike-virt/src/main.rs", "xplat/fb-ui/src/lib.rs", "herdr-app/RECIPE.md", "site/src/lib/content.js",
   ]), null);
 });
 

@@ -215,6 +215,11 @@ jobs:
         run: |
           # A moved file counts by its old path too (a release renames next.md).
           gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' > files.txt
+          # The compare API lists at most 300 files: a cut list can hide a path either way, so the check stops there.
+          if [ "$(grep -c . files.txt)" -ge 300 ]; then
+            echo "::notice title=Release notes::300 or more changed files; the list may be cut, so this check is skipped. Check next.md by hand."
+            exit 0
+          fi
           LABELS=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '[.[].name] | join(",")')
           export LABELS
           node scripts/release-notes-check.mjs < files.txt

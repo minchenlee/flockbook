@@ -19,8 +19,9 @@ const PRODUCT = [
   /^web\//,
 ];
 
-// Test files kept beside the code (Rust `tests.rs` modules, `*.test.mjs`) are not product.
-const NOT_PRODUCT = [/(^|\/)tests?\.rs$/, /\/tests?\//, /\.test\.m?js$/];
+// Test files kept beside the code (Rust `tests.rs` modules, `*.test.mjs`) and the phone page's type-check config are
+// not product.
+const NOT_PRODUCT = [/^web\/deno\.json$/, /(^|\/)tests?\.rs$/, /\/tests?\//, /\.test\.m?js$/];
 
 export function productPaths(files) {
   return [...new Set(files.filter((f) => PRODUCT.some((re) => re.test(f)) && !NOT_PRODUCT.some((re) => re.test(f))))];
@@ -29,7 +30,9 @@ export function productPaths(files) {
 // Returns null when the PR is fine, else the error message.
 export function check(files, labels = []) {
   if (labels.includes(SKIP_LABEL)) return null;
-  if (files.includes(NOTES) || files.some((f) => /^docs\/release-notes\/v\d+\.\d+\.\d+\.md$/.test(f))) return null;
+  // A release PR renames next.md to vX.Y.Z.md: the old path is in the list, so it passes here too. A fix to an older
+  // vX.Y.Z.md is not a line for this change.
+  if (files.includes(NOTES)) return null;
   const hit = productPaths(files);
   if (hit.length === 0) return null;
   const shown = hit.slice(0, 3).join(", ") + (hit.length > 3 ? ` and ${hit.length - 3} more` : "");
