@@ -16,4 +16,5 @@ One short line: what this release is about.
 
 ### ⚙️ Changes
 
+- Herdr mod: the chat, Needs you and the Resources badge ask the helper only while they are on screen, also in a layout that holds them in a stack of its own. A chat behind another screen no longer reads its agent's conversation every 2 s or marks it as seen.
 - Chat search is about 1.8 times faster on a large log (60 MB), and opening a chat and approval cards about 1.3 times.

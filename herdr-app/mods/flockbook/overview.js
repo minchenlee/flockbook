@@ -52,7 +52,7 @@ export function groups(items, by) {
 export class OverviewView {
   constructor(cx) {
     this.width = 900;
-    this.top = {}; startTop(cx, this.top);
+    this.top = {}; startTop(cx, this.top, "overview");
     // The "13m" labels age; redraw twice a minute.
     cx?.timer?.every?.(30000, (cx) => cx.notify());
   }

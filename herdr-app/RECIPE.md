@@ -312,8 +312,14 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   sees it, and a Finder copy (file names as text) came in as names. The mod binds `secondary-v` with
   `cx.bind_keys` under its own key context (`FlockbookComposer > Input`), asks `paste-image` first
   (files, then plain text, then an image), and types the text itself when nothing is attached.
-- `layout()` is the file, not the live tree. Keep the shown screen and the sidebar state in shared
-  state, and select the screen outright.
+- `layout()` is the live tree (a stack's `active`, a node's `hidden`; the file keeps what it said). The
+  mod still keeps the shown screen and the sidebar state in shared state, and selects the screen outright.
+- A view asks the helper only while it is on screen: the window up, and its block on the layout's
+  shown path, in whatever layout holds it (state.js `viewOnScreen`). The chat's feed, status, cards and
+  glance and the Needs you card wait; the Resources badge is asked by the bar (`top`) alone. Coming back
+  to the chat reads at once and opens at the end; the window brought back reads at once too, keeps the
+  place you were reading, and counts for Since you left. Show in chat is taken once the chat is on screen
+  and has read since.
 - A mouse move carries no button state and arrives only over the element under the pointer, so
   a release outside the bar is never seen. The tab drag ends when the pointer leaves the bar.
 - Each screen draws its own top bar, so each copy runs the bar's work. Two copies can get one key
