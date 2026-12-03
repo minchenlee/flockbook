@@ -1,11 +1,10 @@
 # Flockbook
 
-A reading view for coding agents. Each tab with an agent shows as a conversation instead of a
-terminal: user messages in bubbles, the agent's replies as markdown with rounded code boxes and
-tables, tool calls folded into chips, and a reply box under it. A floating bar at the top has one
-capsule per tab with a status mark. When an agent asks for permission or asks a question, a card
-above the reply box answers it. Needs you lists every agent that waits; Overview shows every tab as
-a card. The sidebar is hidden and slides out from the window's left edge.
+Each agent tab shows as a conversation instead of a noisy terminal: your messages in bubbles, the
+agent's replies as markdown with tables and rounded code boxes, and tool calls folded into chips.
+When an agent asks for permission or asks a question, a card above the reply box answers it. Needs
+you lists every agent that waits. Resources lists the docs, links and PRs the session touched. A
+floating bar at the top has one capsule per tab with a status mark.
 
 ![Flockbook](preview.png)
 
