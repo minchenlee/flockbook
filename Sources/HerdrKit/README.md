@@ -171,8 +171,10 @@ herdr can report an agent pane with `agent_session: null` (seen with Codex on he
 Codex's SessionStart hook, and that report can be missing). `HerdrStore` then asks `SessionResolver` (read-only, off the
 main actor, the snapshot never waits) and fills `agent.sessionId` with the log's absolute path:
 
-1. The pane's process: `ps -xE` env with `HERDR_PANE_ID=<pane>` and `HERDR_SOCKET_PATH=<this session's socket>`. The
-   agent is the newest child of the pane's shell. Panes of other herdr sessions never match.
+1. The pane's process. hc panes give their pids (foreground first). TUI panes give none: `HerdrEnvLocator` reads the
+   `ps -xE` env for `HERDR_PANE_ID=<pane>` and `HERDR_SOCKET_PATH=<this session's socket>`, and the agent is the newest
+   child of the pane's shell. Panes of other herdr sessions never match. This is the only host-specific step
+   (`PaneLocator`): the steps below need only pid, cwd and kind, so a host that gives pids uses `PidsOnlyLocator`.
 2. A log the agent's process tree holds open (`lsof`). Exactly one, or none. (Codex does not keep its rollout open.)
 3. Codex: the rollout whose `session_meta` cwd is the pane's cwd and whose start is at or after the agent's start.
    Exactly one match that no other pane uses, or none: it never guesses between two.

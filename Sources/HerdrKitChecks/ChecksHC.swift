@@ -304,6 +304,15 @@ func fakeHCPath() -> String { NSTemporaryDirectory() + "fhc-\(UInt32.random(in: 
     check(got["hc:t1"] == "sid-501", "resolver: hc need resolved by pid")
     let taken = await SessionResolver(socketPath: "/nonexistent", claudeDir: dir).resolve([need], claimed: ["sid-501"], procs: procs)
     check(taken["hc:t1"] == nil, "resolver: a claimed session is not handed out twice")
+
+    // Host-neutral core: a host that gives pids needs no herdr env (Rust: pids_without_herdr_env_resolve).
+    check(procs.allSatisfy { !$0.line.contains("HERDR_") }, "host-neutral: no HERDR_* env in the fixture")
+    let neutral = SessionResolver(socketPath: "/nonexistent", claudeDir: dir, locator: PidsOnlyLocator())
+    let bare = SessionResolver.Need(paneId: "block-x", kind: "claude", cwd: "/tmp")
+    let viaPids = await neutral.resolve([need, bare], claimed: [], procs: procs)
+    check(viaPids["hc:t1"] == "sid-501", "host-neutral: pids resolve through PidsOnlyLocator")
+    check(viaPids["block-x"] == nil, "host-neutral: PidsOnlyLocator, no pids: no agent")
+    check(R.needAgent(need, locator: PidsOnlyLocator(), procs: procs)?.pid == 501, "needAgent: pids given, the locator is not asked")
 }
 
 // Step 4: reply (send/keys) and the terminal sheet over attach, against FakeHC.
