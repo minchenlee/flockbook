@@ -932,6 +932,67 @@ fn tui_pane_open_log() {
     assert!(r2.resolve_with(&[need], &set(&[]), &HashMap::new(), Some(&procs)).is_empty(), "another herdr session's socket: no match");
 }
 
+// MARK: host-neutral core: pids in, log out (no HERDR_* env anywhere)
+
+/// A host other than herdr that knows each pane's foreground pid (a block, a tab) resolves through the same core:
+/// processes without any `HERDR_*` env, a [`PidsOnly`] locator, needs that carry pids.
+#[test]
+fn pids_without_herdr_env_resolve() {
+    let h = home_dir();
+    let ro = format!("{h}/.codex/sessions/2026/10/10/rollout-2026-10-10T13-55-04-abc.jsonl");
+    let procs = parse_ps(
+        "  800     1 Sat Oct 10 13:50:00 2026 -zsh TERM=xterm-256color
+  801   800 Sat Oct 10 13:55:02 2026 codex TERM=xterm-256color
+  900     1 Sat Oct 10 13:50:00 2026 -zsh TERM=xterm-256color
+  901   900 Sat Oct 10 13:56:00 2026 claude TERM=xterm-256color
+  902   901 Sat Oct 10 13:57:00 2026 /bin/zsh -c ls",
+    );
+    assert!(procs.iter().all(|p| !p.line.contains("HERDR_")), "no herdr env in the fixture");
+    let (_t, dir) = tmp();
+    let start901 = procs.iter().find(|p| p.pid == 901).unwrap().start;
+    write_pid_file(&dir, 901, "sid-901", start901);
+    let ro2 = ro.clone();
+    let mut r = SessionResolver::with_locator(Arc::new(PidsOnly));
+    r.claude_dir = dir.clone();
+    r.open_files = Box::new(move |pids| if pids.contains(&801) { vec![ro2.clone()] } else { vec![] });
+    let needs = [
+        Need::new("block-1", "codex", "/w", vec![801]),
+        // the foreground is a tool the agent runs: its tree still leads to claude's own pid file
+        Need::new("block-2", "claude", "/w", vec![902, 900]),
+        // no pids and no host locator: nothing to start from
+        Need::new("block-3", "codex", "/w", vec![]),
+    ];
+    let out = r.resolve_with(&needs, &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(out.get("block-1"), Some(&ro), "open rollout of the given pid");
+    assert_eq!(out.get("block-2"), Some(&"sid-901".to_string()), "claude <pid>.json of the agent in the given pids' trees");
+    assert!(!out.contains_key("block-3"), "PidsOnly: a need without pids has no agent");
+
+    // The same needs through herdr's locator give the same logs: the locator is only asked when pids are missing.
+    let ro3 = ro.clone();
+    let mut herdr = SessionResolver::new("/s.sock");
+    herdr.claude_dir = dir.clone();
+    herdr.open_files = Box::new(move |pids| if pids.contains(&801) { vec![ro3.clone()] } else { vec![] });
+    assert_eq!(herdr.resolve_with(&needs, &set(&[]), &HashMap::new(), Some(&procs)), out);
+}
+
+/// Step 1 is the only host-specific part: a locator decides which process a pid-less need is.
+#[test]
+fn need_agent_asks_the_locator_only_without_pids() {
+    struct Fixed(i32);
+    impl PaneLocator for Fixed {
+        fn agent_process(&self, _: &str, procs: &[Proc]) -> Option<Proc> {
+            procs.iter().find(|p| p.pid == self.0).cloned()
+        }
+    }
+    let t = Utc::now();
+    let procs = vec![proc_(10, 1, t, "-zsh"), proc_(11, 10, t, "codex"), proc_(20, 1, t, "codex")];
+    assert_eq!(need_agent(&Need::new("a", "codex", "/w", vec![]), &Fixed(20), &procs).map(|p| p.pid), Some(20));
+    assert_eq!(need_agent(&Need::new("a", "codex", "/w", vec![10]), &Fixed(20), &procs).map(|p| p.pid), Some(11));
+    assert!(need_agent(&Need::new("a", "codex", "/w", vec![]), &PidsOnly, &procs).is_none());
+    let env = vec![proc_(30, 1, t, "-zsh HERDR_PANE_ID=w1:p1 HERDR_SOCKET_PATH=/s.sock"), proc_(31, 30, t, "codex HERDR_PANE_ID=w1:p1 HERDR_SOCKET_PATH=/s.sock")];
+    assert_eq!(need_agent(&Need::new("w1:p1", "codex", "/w", vec![]), &HerdrEnvLocator::new("/s.sock"), &env).map(|p| p.pid), Some(31));
+}
+
 // MARK: the platform process listing
 
 #[cfg(target_os = "linux")]
