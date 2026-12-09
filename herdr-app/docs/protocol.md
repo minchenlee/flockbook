@@ -496,16 +496,19 @@ asked again, and so is an answer kept by a helper that asked for other lines.
 
 Each run of a model adds one line to `summary-usage.jsonl` beside `--cache`: the time, the program, the model, the
 characters that went (the stdin, and the fixed text when it goes apart) and came, the time it took, and whether it
-worked. No word of the turn or of the answer is in it. A kept answer is not a run.
+worked. Claude Code runs with `--output-format json`: its answer is the JSON's `result` (`is_error` true is a failed
+run), and the line also holds `tokens_in` (input, cache read and cache write tokens), `tokens_out` and `cost_usd`
+(the cost Claude Code counts at API prices). No word of the turn or of the answer is in it. A kept answer is not a run.
 
 `summary-usage --cache <file> [--since <ms>]…`: one line for each `--since` (0 with none), from that count:
 
 ```json
-{"failed":1,"got":5149,"ms":412000,"runs":42,"sent":96321,"since":1793635200000,"type":"summary-usage"}
+{"cost_usd":0.42,"failed":1,"got":5149,"ms":412000,"runs":42,"sent":96321,"since":1793635200000,"tokens_in":61000,"tokens_out":2100,"type":"summary-usage"}
 ```
 
-`runs`: the runs of a model from `since` on; `failed`: those that gave no summary; `sent`, `got`: characters, not
-tokens (the programs do not all say their tokens); `ms`: the time they took together. The command only reads the
+`runs`: the runs of a model from `since` on; `failed`: those that gave no summary; `sent`, `got`: characters (the
+programs do not all say their tokens); `ms`: the time they took together; `tokens_in`, `tokens_out`, `cost_usd`: of the
+Claude Code runs only (0 when none ran). The command only reads the
 count. When the file is over 512 KB, lines older than 35 days are dropped (the file is written whole through a temp file).
 
 Errors: `summaries-off`; `summary-unsupported` (with `own`, an agent whose program writes none; or a terminal on another machine);

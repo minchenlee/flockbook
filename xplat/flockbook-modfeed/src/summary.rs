@@ -46,7 +46,8 @@ pub fn argv(by: &str, program: Option<&str>, model: Option<&str>) -> Option<(Vec
         "claude" => {
             let m = model.unwrap_or(CLAUDE_MODEL);
             put(&[program.unwrap_or("claude"), "-p", "--model", m, "--no-session-persistence", "--tools", "", "--disable-slash-commands"]);
-            put(&["--strict-mcp-config", "--setting-sources", "", "--system-prompt", SYSTEM]);
+            // JSON: the answer is `result`, and the run says its tokens and cost (`usage`, `total_cost_usd`).
+            put(&["--strict-mcp-config", "--setting-sources", "", "--output-format", "json", "--system-prompt", SYSTEM]);
             m.to_string()
         }
         // Codex cannot run without its tools: a sandbox that only reads, an empty folder, no rules, no config file,
@@ -127,6 +128,32 @@ pub fn input(items: &[ConversationItem], agent: &str) -> Option<(String, String)
     Some((f.id?, text))
 }
 
+/// What Claude Code's `--output-format json` gave: the answer's text, whether it is an error, and what the run
+/// spent (tokens in, with the cache, and out; the cost Claude Code counts at API prices). None: not that JSON (an
+/// older program, or a wrapper that prints text): the output is then the answer as it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeReply {
+    pub text: String,
+    pub error: bool,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cost_usd: f64,
+}
+
+pub fn claude_reply(out: &str) -> Option<ClaudeReply> {
+    let v: Value = serde_json::from_str(out.trim()).ok()?;
+    let text = v.get("result")?.as_str()?.to_string();
+    let u = &v["usage"];
+    let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
+    Some(ClaudeReply {
+        text,
+        error: v.get("is_error").and_then(Value::as_bool) == Some(true),
+        tokens_in: n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens"),
+        tokens_out: n("output_tokens"),
+        cost_usd: v.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0),
+    })
+}
+
 /// The two lines of an answer: (state, needs). None: no `STATE:` line with words. `NEEDS: nothing` is no needs.
 /// Other lines are dropped.
 pub fn parse(out: &str) -> Option<(String, Option<String>)> {
@@ -190,26 +217,38 @@ pub fn run(client: &HcClient, terminal: &str, kind: &str, by: &str, model: Optio
     let p = json!({"argv": argv, "input": b64.encode(sent.as_bytes()), "timeout": TIMEOUT_S, "cwd": cwd});
     let began = std::time::Instant::now();
     // One line for each run of a model, for the count in the settings: how much went and came, not the words.
-    let used = |got: usize, ok: bool| note(cache, &json!({"at": now_ms(), "by": by, "model": model, "sent": sent.chars().count() + if by == "codex" { 0 } else { SYSTEM.chars().count() }, "got": got, "ms": began.elapsed().as_millis() as u64, "ok": ok}));
+    // Claude Code also says its tokens and cost; the other programs do not.
+    let used = |got: usize, ok: bool, spent: Option<&ClaudeReply>| {
+        let mut l = json!({"at": now_ms(), "by": by, "model": model, "sent": sent.chars().count() + if by == "codex" { 0 } else { SYSTEM.chars().count() }, "got": got, "ms": began.elapsed().as_millis() as u64, "ok": ok});
+        if let Some(c) = spent {
+            l["tokens_in"] = json!(c.tokens_in);
+            l["tokens_out"] = json!(c.tokens_out);
+            l["cost_usd"] = json!(c.cost_usd);
+        }
+        note(cache, &l)
+    };
     let r = match client.call("machine.exec", p, Some(Duration::from_secs(TIMEOUT_S + 5))) {
         Ok(r) => r,
         Err(HerdrError::Server { code, .. }) if code == "spawn_failed" => return Err(("summary-failed", format!("The program {} was not found.", argv[0]))),
         Err(e) => return Err(("summary-failed", format!("herdr-core: {e}"))),
     };
     if r.get("timed_out").and_then(Value::as_bool) == Some(true) {
-        used(0, false);
+        used(0, false, None);
         return Err(("summary-failed", format!("The model did not answer in {TIMEOUT_S} s.")));
     }
     let out = b64.decode(r.get("stdout").and_then(Value::as_str).unwrap_or("")).unwrap_or_default();
-    let out = String::from_utf8_lossy(&out);
-    if r.get("code").and_then(Value::as_i64) != Some(0) {
-        used(out.chars().count(), false);
+    let raw = String::from_utf8_lossy(&out);
+    let reply = if by == "claude" { claude_reply(&raw) } else { None };
+    let out = reply.as_ref().map_or_else(|| raw.to_string(), |c| c.text.clone());
+    let spent = reply.as_ref();
+    if r.get("code").and_then(Value::as_i64) != Some(0) || spent.is_some_and(|c| c.error) {
+        used(out.chars().count(), false, spent);
         let err = b64.decode(r.get("stderr").and_then(Value::as_str).unwrap_or("")).unwrap_or_default();
         let why = String::from_utf8_lossy(&err).lines().chain(out.lines()).map(str::trim).find(|l| !l.is_empty()).map(|l| rows::cut(l, LINE_CAP)).unwrap_or_default();
         return Err(("summary-failed", format!("The model's program failed. {why}").trim().to_string()));
     }
     let Some((state, needs)) = parse(&out) else {
-        used(out.chars().count(), false);
+        used(out.chars().count(), false, spent);
         return Err(("summary-failed", "The model's answer had no STATE line.".into()));
     };
     let k = Kept { path: path_s, id, state, needs, model: model.clone(), by: by.into(), v: KEPT_VERSION };
@@ -219,7 +258,7 @@ pub fn run(client: &HcClient, terminal: &str, kind: &str, by: &str, model: Optio
     kept.retain(|t, _| t == terminal || live.contains(t));
     kept.insert(terminal.into(), k.clone());
     locate::write_json(&kept, kept_at.as_deref());
-    used(out.chars().count(), true);
+    used(out.chars().count(), true, spent);
     Ok(line(terminal, &k, false))
 }
 
@@ -246,7 +285,8 @@ const USAGE_DAYS: i64 = 35;
 const USAGE_BYTES: u64 = 512 * 1024;
 
 /// `summary-usage`: for each time in `since` (ms since 1970), the runs of a model from then on: how many, how many
-/// failed, the characters that went and came, and the time they took. It reads the count only; no model runs.
+/// failed, the characters that went and came, and the time they took; for Claude Code runs also the tokens and the
+/// cost at API prices. It reads the count only; no model runs.
 pub fn usage(cache: Option<&Path>, since: &[i64]) -> Vec<Value> {
     let p = usage_at(cache);
     let text = p.as_deref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
@@ -261,13 +301,15 @@ pub fn usage(cache: Option<&Path>, since: &[i64]) -> Vec<Value> {
     since.iter().map(|&s| {
         let part: Vec<&Value> = rows.iter().filter(|r| n(r, "at") >= s).collect();
         json!({"type": "summary-usage", "since": s, "runs": part.len(), "failed": part.iter().filter(|r| r.get("ok").and_then(Value::as_bool) != Some(true)).count(),
-            "sent": part.iter().map(|r| n(r, "sent")).sum::<i64>(), "got": part.iter().map(|r| n(r, "got")).sum::<i64>(), "ms": part.iter().map(|r| n(r, "ms")).sum::<i64>()})
+            "sent": part.iter().map(|r| n(r, "sent")).sum::<i64>(), "got": part.iter().map(|r| n(r, "got")).sum::<i64>(), "ms": part.iter().map(|r| n(r, "ms")).sum::<i64>(),
+            "tokens_in": part.iter().map(|r| n(r, "tokens_in")).sum::<i64>(), "tokens_out": part.iter().map(|r| n(r, "tokens_out")).sum::<i64>(),
+            "cost_usd": part.iter().map(|r| r.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0)).sum::<f64>()})
     }).collect()
 }
 
 /// The models Claude Code takes for a summary. It has no command that lists models, so this list is kept here;
 /// any other name it takes can be typed.
-pub const CLAUDE_MODELS: [(&str, &str); 3] = [("claude-haiku-5-5", "small and fast: the default"), ("claude-sonnet-5-5", "larger"), ("claude-opus-5-5", "largest")];
+pub const CLAUDE_MODELS: [(&str, &str); 3] = [("claude-haiku-5-5", "small and fast: the default"), ("claude-sonnet-5-5", "larger"), ("claude-opus-5-5", "larger still")];
 
 /// The rows of `pi --list-models` (a table: provider, model, context, …) as (id, note); the id is `provider/model`.
 pub fn pi_models(table: &str) -> Vec<(String, String)> {
@@ -338,6 +380,17 @@ mod tests {
     }
 
     #[test]
+    fn claude_json_gives_the_answer_and_what_it_spent() {
+        let out = r#"{"type":"result","subtype":"success","is_error":false,"result":"STATE: Done.\nNEEDS: nothing","total_cost_usd":0.0015,"usage":{"input_tokens":2,"cache_creation_input_tokens":735,"cache_read_input_tokens":100,"output_tokens":40}}"#;
+        let c = claude_reply(out).unwrap();
+        assert_eq!((c.text.as_str(), c.error, c.tokens_in, c.tokens_out, c.cost_usd), ("STATE: Done.\nNEEDS: nothing", false, 837, 40, 0.0015));
+        assert_eq!(parse(&c.text), Some(("Done.".into(), None)));
+        assert!(claude_reply(r#"{"is_error":true,"result":"Credit balance is too low"}"#).unwrap().error);
+        assert_eq!(claude_reply("STATE: Done.\nNEEDS: nothing"), None, "text: the answer as it is");
+        assert_eq!(claude_reply(r#"{"type":"x"}"#), None);
+    }
+
+    #[test]
     fn claude_runs_with_no_tools_and_no_saved_session() {
         let (a, model) = argv("claude", None, None).unwrap();
         assert_eq!((a[0].as_str(), model.as_str()), ("claude", CLAUDE_MODEL));
@@ -345,7 +398,7 @@ mod tests {
             assert!(a.iter().any(|x| x == flag), "{flag}");
         }
         let at = |f: &str| a.iter().position(|x| x == f).map(|i| a[i + 1].as_str());
-        assert_eq!((at("--tools"), at("--setting-sources"), at("--model")), (Some(""), Some(""), Some(CLAUDE_MODEL)));
+        assert_eq!((at("--tools"), at("--setting-sources"), at("--model"), at("--output-format")), (Some(""), Some(""), Some(CLAUDE_MODEL), Some("json")));
         assert!(!a.iter().any(|x| x == "--bare"), "--bare reads no login: an account without an API key would fail");
         assert_eq!(argv("claude", Some("/x/fake"), None).unwrap().0[0], "/x/fake");
         let (a, model) = argv("claude", None, Some("claude-sonnet-5-5")).unwrap();

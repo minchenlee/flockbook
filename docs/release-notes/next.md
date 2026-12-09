@@ -10,3 +10,4 @@ One short line: what this release is about.
 ### 🐛 Bug Fixes
 
 ### ⚙️ Changes
+- Summaries: the settings now show what the Claude Code runs cost (at API prices), and the helper keeps their tokens.

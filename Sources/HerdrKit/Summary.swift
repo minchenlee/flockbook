@@ -67,7 +67,7 @@ public enum Summary {
         case "claude":
             let m = model ?? claudeModel
             return ([program ?? "claude", "-p", "--model", m, "--no-session-persistence", "--tools", "", "--disable-slash-commands",
-                     "--strict-mcp-config", "--setting-sources", "", "--system-prompt", system], m)
+                     "--strict-mcp-config", "--setting-sources", "", "--output-format", "json", "--system-prompt", system], m)
         case "codex":
             // Codex cannot run without its tools: a sandbox that only reads, an empty folder, no rules, no config file,
             // no hooks, no session file. It has no system prompt option: the instructions lead the text (`stdin`).
@@ -127,6 +127,27 @@ public enum Summary {
         return (id, "OWNER ASKED:\n\(asked)\n\nAGENT WROTE:\n\(endOf(wrote.joined(separator: "\n\n"), wroteCap))\n\nFROM THE LOG: \(log.joined(separator: "; "))\n")
     }
 
+    /// What Claude Code's `--output-format json` gave (summary.rs `claude_reply`): the answer's text, whether it is an
+    /// error, and what the run spent (tokens in, with the cache, and out; the cost Claude Code counts at API prices).
+    /// Nil: not that JSON (an older program, or a wrapper that prints text): the output is then the answer as it is.
+    public struct ClaudeReply: Sendable, Hashable {
+        public var text: String
+        public var error: Bool
+        public var tokensIn: Int
+        public var tokensOut: Int
+        public var costUSD: Double
+    }
+
+    public static func claudeReply(_ out: String) -> ClaudeReply? {
+        guard let o = try? JSONSerialization.jsonObject(with: Data(out.trimmingCharacters(in: .whitespacesAndNewlines).utf8)) as? [String: Any],
+              let text = o["result"] as? String else { return nil }
+        let u = o["usage"] as? [String: Any] ?? [:]
+        func n(_ k: String) -> Int { (u[k] as? NSNumber)?.intValue ?? 0 }
+        return ClaudeReply(text: text, error: (o["is_error"] as? Bool) == true,
+                           tokensIn: n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens"),
+                           tokensOut: n("output_tokens"), costUSD: (o["total_cost_usd"] as? NSNumber)?.doubleValue ?? 0)
+    }
+
     /// The two lines of an answer: (state, needs). Nil: no `STATE:` line with words. `NEEDS: nothing` is no needs.
     /// Other lines are dropped.
     public static func parse(_ out: String) -> (state: String, needs: String?)? {
@@ -151,7 +172,7 @@ public enum Summary {
 
     /// The models Claude Code takes for a summary. It has no command that lists models, so this list is kept here;
     /// any other name it takes can be typed.
-    public static let claudeModels: [(id: String, note: String)] = [("claude-haiku-5-5", "small and fast: the default"), ("claude-sonnet-5-5", "larger"), ("claude-opus-5-5", "largest")]
+    public static let claudeModels: [(id: String, note: String)] = [("claude-haiku-5-5", "small and fast: the default"), ("claude-sonnet-5-5", "larger"), ("claude-opus-5-5", "larger still")]
 
     /// The rows of `pi --list-models` (a table: provider, model, context, …) as (id, note); the id is `provider/model`.
     public static func piModels(_ table: String) -> [(id: String, note: String)] {
@@ -179,17 +200,24 @@ public enum Summary {
     }
 
     /// The runs of a model from some time on (`SinceStore.usage`).
+    /// `tokensIn`, `tokensOut`, `costUSD`: Claude Code runs only (the other programs do not say them).
     public struct Usage: Sendable, Hashable {
-        public var runs = 0, failed = 0, sent = 0, got = 0, ms = 0
-        public init(runs: Int = 0, failed: Int = 0, sent: Int = 0, got: Int = 0, ms: Int = 0) {
+        public var runs = 0, failed = 0, sent = 0, got = 0, ms = 0, tokensIn = 0, tokensOut = 0
+        public var costUSD = 0.0
+        public init(runs: Int = 0, failed: Int = 0, sent: Int = 0, got: Int = 0, ms: Int = 0, tokensIn: Int = 0, tokensOut: Int = 0, costUSD: Double = 0) {
             self.runs = runs; self.failed = failed; self.sent = sent; self.got = got; self.ms = ms
+            self.tokensIn = tokensIn; self.tokensOut = tokensOut; self.costUSD = costUSD
         }
     }
 
-    /// "Today: 42 runs of a model, about 96,000 characters sent and 5,100 back.\nLast 7 days: …"; characters, not tokens.
+    /// "about $0.42", or "less than $0.01" (settings.js `cost`).
+    static func cost(_ usd: Double) -> String { usd < 0.01 ? "less than $0.01" : "about $" + String(format: "%.2f", usd) }
+
+    /// "Today: 42 runs of a model, about 96,000 characters sent and 5,100 back; Claude Code: about $0.42 at API prices.\nLast
+    /// 7 days: …"; characters, as not every program says its tokens. The cost only when Claude Code ran.
     public static func usageText(today: Usage, week: Usage) -> String {
         func about(_ n: Int) -> String { SinceLeft.grouped(n >= 10000 ? Int(SinceLeft.round(Double(n) / 1000)) * 1000 : n >= 1000 ? Int(SinceLeft.round(Double(n) / 100)) * 100 : n) }
-        func part(_ x: Usage) -> String { "\(x.runs) \(x.runs == 1 ? "run" : "runs") of a model\(x.failed > 0 ? " (\(x.failed) failed)" : ""), about \(about(x.sent)) characters sent and \(about(x.got)) back" }
+        func part(_ x: Usage) -> String { "\(x.runs) \(x.runs == 1 ? "run" : "runs") of a model\(x.failed > 0 ? " (\(x.failed) failed)" : ""), about \(about(x.sent)) characters sent and \(about(x.got)) back\(x.costUSD > 0 ? "; Claude Code: \(cost(x.costUSD)) at API prices" : "")" }
         if week.runs == 0 { return "No model ran for a summary in the last 7 days." }
         return "Today: \(part(today)).\nLast 7 days: \(part(week))."
     }

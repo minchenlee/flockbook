@@ -755,6 +755,25 @@
     }
    },
    "Today: 42 runs of a model (1 failed), about 96,000 characters sent and 5,100 back.\nLast 7 days: 210 runs of a model, about 512,000 characters sent and 1 back."
+  ],
+  [
+   {
+    "today": {
+     "runs": 3,
+     "failed": 0,
+     "sent": 4200,
+     "got": 300,
+     "cost_usd": 0.004
+    },
+    "week": {
+     "runs": 40,
+     "failed": 2,
+     "sent": 56000,
+     "got": 4100,
+     "cost_usd": 0.4213
+    }
+   },
+   "Today: 3 runs of a model, about 4,200 characters sent and 300 back; Claude Code: less than $0.01 at API prices.\nLast 7 days: 40 runs of a model (2 failed), about 56,000 characters sent and 4,100 back; Claude Code: about $0.42 at API prices."
   ]
  ],
  "summary_batch": 3
