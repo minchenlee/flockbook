@@ -130,6 +130,8 @@ public enum Summary {
     /// What Claude Code's `--output-format json` gave (summary.rs `claude_reply`): the answer's text, whether it is an
     /// error, and what the run spent (tokens in, with the cache, and out; the cost Claude Code counts at API prices).
     /// Nil: not that JSON (an older program, or a wrapper that prints text): the output is then the answer as it is.
+    /// The JSON is the whole output or its last line (a wrapper may print lines before it). An error result may have no
+    /// `result`: its `errors` are the text.
     public struct ClaudeReply: Sendable, Hashable {
         public var text: String
         public var error: Bool
@@ -139,8 +141,11 @@ public enum Summary {
     }
 
     public static func claudeReply(_ out: String) -> ClaudeReply? {
-        guard let o = try? JSONSerialization.jsonObject(with: Data(out.trimmingCharacters(in: .whitespacesAndNewlines).utf8)) as? [String: Any],
-              let text = o["result"] as? String else { return nil }
+        func object(_ s: String) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] }
+        let all = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = all.split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        guard let o = object(all) ?? object(last), o["result"] is String || o["type"] as? String == "result" else { return nil }
+        let text = o["result"] as? String ?? ((o["errors"] as? [Any])?.compactMap { $0 as? String }.joined(separator: " ") ?? "")
         let u = o["usage"] as? [String: Any] ?? [:]
         func n(_ k: String) -> Int { (u[k] as? NSNumber)?.intValue ?? 0 }
         return ClaudeReply(text: text, error: (o["is_error"] as? Bool) == true,

@@ -130,7 +130,8 @@ pub fn input(items: &[ConversationItem], agent: &str) -> Option<(String, String)
 
 /// What Claude Code's `--output-format json` gave: the answer's text, whether it is an error, and what the run
 /// spent (tokens in, with the cache, and out; the cost Claude Code counts at API prices). None: not that JSON (an
-/// older program, or a wrapper that prints text): the output is then the answer as it is.
+/// older program, or a wrapper that prints text): the output is then the answer as it is. The JSON is the whole output
+/// or its last line (a wrapper may print lines before it). An error result may have no `result`: its `errors` are the text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClaudeReply {
     pub text: String,
@@ -141,8 +142,15 @@ pub struct ClaudeReply {
 }
 
 pub fn claude_reply(out: &str) -> Option<ClaudeReply> {
-    let v: Value = serde_json::from_str(out.trim()).ok()?;
-    let text = v.get("result")?.as_str()?.to_string();
+    let all = out.trim();
+    let last = all.lines().last().unwrap_or("").trim();
+    let v: Value = serde_json::from_str::<Value>(all).ok().filter(Value::is_object).or_else(|| serde_json::from_str::<Value>(last).ok().filter(Value::is_object))?;
+    if !(v["result"].is_string() || v["type"] == "result") {
+        return None;
+    }
+    let text = v["result"].as_str().map(str::to_string).unwrap_or_else(|| {
+        v["errors"].as_array().map(|e| e.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+    });
     let u = &v["usage"];
     let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
     Some(ClaudeReply {
@@ -388,6 +396,10 @@ mod tests {
         assert!(claude_reply(r#"{"is_error":true,"result":"Credit balance is too low"}"#).unwrap().error);
         assert_eq!(claude_reply("STATE: Done.\nNEEDS: nothing"), None, "text: the answer as it is");
         assert_eq!(claude_reply(r#"{"type":"x"}"#), None);
+        let e = claude_reply(r#"{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Too many turns"],"total_cost_usd":0.001,"usage":{"input_tokens":3,"output_tokens":1}}"#).unwrap();
+        assert_eq!((e.text.as_str(), e.error, e.tokens_in, e.tokens_out, e.cost_usd), ("Too many turns", true, 3, 1, 0.001), "an error with no result keeps its reason and what it spent");
+        let after_log = format!("starting up\n{}", r#"{"type":"result","is_error":false,"result":"STATE: Done.","usage":{}}"#);
+        assert_eq!(claude_reply(&after_log).unwrap().text, "STATE: Done.", "a line printed before the JSON");
     }
 
     #[test]

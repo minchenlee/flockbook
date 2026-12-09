@@ -168,6 +168,9 @@ func checksSummaryArgv() {
     let j = Summary.claudeReply(#"{"is_error":false,"result":"STATE: Done.\nNEEDS: nothing","total_cost_usd":0.0015,"usage":{"input_tokens":2,"cache_creation_input_tokens":735,"cache_read_input_tokens":100,"output_tokens":40}}"#)
     check(j == .init(text: "STATE: Done.\nNEEDS: nothing", error: false, tokensIn: 837, tokensOut: 40, costUSD: 0.0015), "summary: Claude Code's JSON: the text, the tokens and the cost")
     check(Summary.claudeReply(#"{"is_error":true,"result":"Credit balance is too low"}"#)?.error == true && Summary.claudeReply("STATE: Done.") == nil, "summary: an error in the JSON; text is not JSON")
+    let e = Summary.claudeReply(#"{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Too many turns"],"total_cost_usd":0.001,"usage":{"input_tokens":3,"output_tokens":1}}"#)
+    check(e == .init(text: "Too many turns", error: true, tokensIn: 3, tokensOut: 1, costUSD: 0.001), "summary: an error with no result keeps its reason and what it spent")
+    check(Summary.claudeReply("starting up\n" + #"{"type":"result","is_error":false,"result":"STATE: Done.","usage":{}}"#)?.text == "STATE: Done.", "summary: a line printed before the JSON")
     check(!a.contains("--bare"), "summary argv: no --bare (it reads no login)")
     check(Summary.argv("claude", program: "/x/fake")!.argv[0] == "/x/fake", "summary argv: another program path")
     let s = Summary.argv("claude", model: "claude-sonnet-5-5")!
@@ -267,7 +270,7 @@ func checksSummaryAsk() async {
             check(m.contains("was not found"), "summary ask: a missing program")
         } else { check(false, "summary ask: a missing program fails") }
         let runs = await MainActor.run { store.usage(since: [0], now: 10) }
-        check(runs.first?.runs == 3 && runs.first?.failed == 2, "summary ask: failed runs counted; a missing program is no run")
+        check(runs.first?.runs == 4 && runs.first?.failed == 2, "summary ask: failed runs counted; a missing program is no run")
         if case .failure(.unsupported) = await Summary.ask(items: items, kind: "agy", settings: .init(on: true), runner: ProcessRunner(), store: store, program: ok) {} else { check(false, "summary ask: own program of an agent that writes none") }
         if case .failure(.none) = await Summary.ask(items: Array(items.prefix(1)), kind: "claude", settings: .init(on: true), runner: ProcessRunner(), store: store, program: ok) {} else { check(false, "summary ask: nothing written: nothing asked") }
         // One program for every agent, with a model named: that program and model.
