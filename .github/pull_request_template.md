@@ -10,11 +10,14 @@
 
 <!-- Tick what you ran. Paste the last line of each. -->
 
+- [ ] `cd herdr-app && npm test` (if the Herdr app mod changed)
+- [ ] `cargo test` in the crate you changed (if `xplat/` changed)
 - [ ] `swift build`
 - [ ] `swift run HerdrKitChecks`
 - [ ] `node scripts/web-build.mjs --check` and `node scripts/web-test.mjs` (if `web/` or the phone page changed)
 - [ ] `scripts/ui-checks.sh offline` (if the UI changed)
 - [ ] Bug fix: a check that fails before the fix and passes after it
+- [ ] A user-visible change: one line in `docs/release-notes/next.md` (else the label `no-release-note`)
 
 ## Screenshots
 
