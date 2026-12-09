@@ -75,8 +75,11 @@ func checksSinceVectors() throws {
     check((t["by_notes"] as? [String: String])?["own"] != Summary.Texts.byNotes["own"] && Summary.Texts.byNotes.keys == (t["by_notes"] as? [String: String])?.keys,
           "since vectors: the settings' words: only the note of Each agent's own differs, on purpose")
     for c in v["usage_text"] as! [[Any]] {
-        let u = c[0] as! [String: [String: Int]]
-        func use(_ x: [String: Int]) -> Summary.Usage { .init(runs: x["runs"]!, failed: x["failed"]!, sent: x["sent"]!, got: x["got"]!) }
+        let u = c[0] as! [String: [String: Any]]
+        func use(_ x: [String: Any]) -> Summary.Usage {
+            func n(_ k: String) -> Int { (x[k] as? NSNumber)?.intValue ?? 0 }
+            return .init(runs: n("runs"), failed: n("failed"), sent: n("sent"), got: n("got"), costUSD: (x["cost_usd"] as? NSNumber)?.doubleValue ?? 0)
+        }
         check(Summary.usageText(today: use(u["today"]!), week: use(u["week"]!)) == c[1] as! String, "since vectors: usage line \(c[1])")
     }
     check(v["summary_batch"] as? Int == Summary.batch, "since vectors: three agents at a time")
@@ -146,6 +149,9 @@ func checksSinceMarks() async {
             s.noteRun(at: 9 * MIN, by: "claude", model: "claude-haiku-5-5", sent: 100, got: 0, ms: 60000, ok: false)
             let u = s.usage(since: [0, 6 * MIN], now: 10 * MIN)
             check(u == [.init(runs: 2, failed: 1, sent: 1000, got: 40, ms: 61200), .init(runs: 1, failed: 1, sent: 100, got: 0, ms: 60000)], "since marks: runs counted from each time")
+            s.noteRun(at: 9 * MIN, by: "claude", model: "claude-haiku-5-5", sent: 10, got: 5, ms: 1, ok: true, spent: .init(text: "", error: false, tokensIn: 1000, tokensOut: 30, costUSD: 0.0025))
+            let c = s.usage(since: [6 * MIN], now: 10 * MIN)[0]
+            check(c.tokensIn == 1000 && c.tokensOut == 30 && abs(c.costUSD - 0.0025) < 1e-9, "since marks: Claude Code's tokens and cost are counted")
             let line = (try? String(contentsOf: dir.appendingPathComponent("summary-usage.jsonl"), encoding: .utf8)) ?? ""
             check(line.contains("\"sent\":900") && !line.contains("Done."), "since marks: a run line holds counts only")
         }
@@ -158,6 +164,13 @@ func checksSummaryArgv() {
     for flag in ["-p", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config"] { check(a.contains(flag), "summary argv: claude \(flag)") }
     func at(_ a: [String], _ f: String) -> String? { a.firstIndex(of: f).map { a[$0 + 1] } }
     check(at(a, "--tools") == "" && at(a, "--setting-sources") == "" && at(a, "--model") == Summary.claudeModel && at(a, "--system-prompt") == Summary.system, "summary argv: claude without tools, settings; the fixed text")
+    check(at(a, "--output-format") == "json", "summary argv: claude answers in JSON (its tokens and cost)")
+    let j = Summary.claudeReply(#"{"is_error":false,"result":"STATE: Done.\nNEEDS: nothing","total_cost_usd":0.0015,"usage":{"input_tokens":2,"cache_creation_input_tokens":735,"cache_read_input_tokens":100,"output_tokens":40}}"#)
+    check(j == .init(text: "STATE: Done.\nNEEDS: nothing", error: false, tokensIn: 837, tokensOut: 40, costUSD: 0.0015), "summary: Claude Code's JSON: the text, the tokens and the cost")
+    check(Summary.claudeReply(#"{"is_error":true,"result":"Credit balance is too low"}"#)?.error == true && Summary.claudeReply("STATE: Done.") == nil, "summary: an error in the JSON; text is not JSON")
+    let e = Summary.claudeReply(#"{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Too many turns"],"total_cost_usd":0.001,"usage":{"input_tokens":3,"output_tokens":1}}"#)
+    check(e == .init(text: "Too many turns", error: true, tokensIn: 3, tokensOut: 1, costUSD: 0.001), "summary: an error with no result keeps its reason and what it spent")
+    check(Summary.claudeReply("starting up\n" + #"{"type":"result","is_error":false,"result":"STATE: Done.","usage":{}}"#)?.text == "STATE: Done.", "summary: a line printed before the JSON")
     check(!a.contains("--bare"), "summary argv: no --bare (it reads no login)")
     check(Summary.argv("claude", program: "/x/fake")!.argv[0] == "/x/fake", "summary argv: another program path")
     let s = Summary.argv("claude", model: "claude-sonnet-5-5")!
@@ -239,6 +252,12 @@ func checksSummaryAsk() async {
         check(stdin.hasPrefix("OWNER ASKED:\nFix the parser\n\nAGENT WROTE:\nFixed it. Tests pass.") && args.contains("--no-session-persistence"), "summary ask: the turn goes on stdin, with the fixed arguments")
         let u = await MainActor.run { store.usage(since: [0], now: 10) }
         check(u.first?.runs == 1 && u.first?.failed == 0 && (u.first?.sent ?? 0) > Summary.system.count, "summary ask: the run is counted")
+        let js = stub(dir, answer: #"{"is_error":false,"result":"STATE: JSON works.\nNEEDS: nothing","total_cost_usd":0.002,"usage":{"input_tokens":5,"output_tokens":7}}"#)
+        if case .success(let s) = await Summary.ask(items: items, kind: "claude", settings: .init(on: true), runner: ProcessRunner(), store: store, program: js, cwd: dir.appendingPathComponent("run").path, now: { 8 }) {
+            check(s.state == "JSON works." && s.needs == nil, "summary ask: Claude Code's JSON answer")
+        } else { check(false, "summary ask: the JSON stub answers") }
+        let spent = await MainActor.run { store.usage(since: [8], now: 10) }
+        check(spent.first?.tokensIn == 5 && spent.first?.tokensOut == 7 && abs((spent.first?.costUSD ?? 0) - 0.002) < 1e-9, "summary ask: its tokens and cost are counted")
         let bad = stub(dir, answer: "nope", code: 3)
         if case .failure(.failed(let m)) = await Summary.ask(items: items, kind: "claude", settings: .init(on: true), runner: ProcessRunner(), store: store, program: bad) {
             check(m.hasPrefix("The model's program failed."), "summary ask: a failing program")
@@ -251,7 +270,7 @@ func checksSummaryAsk() async {
             check(m.contains("was not found"), "summary ask: a missing program")
         } else { check(false, "summary ask: a missing program fails") }
         let runs = await MainActor.run { store.usage(since: [0], now: 10) }
-        check(runs.first?.runs == 3 && runs.first?.failed == 2, "summary ask: failed runs counted; a missing program is no run")
+        check(runs.first?.runs == 4 && runs.first?.failed == 2, "summary ask: failed runs counted; a missing program is no run")
         if case .failure(.unsupported) = await Summary.ask(items: items, kind: "agy", settings: .init(on: true), runner: ProcessRunner(), store: store, program: ok) {} else { check(false, "summary ask: own program of an agent that writes none") }
         if case .failure(.none) = await Summary.ask(items: Array(items.prefix(1)), kind: "claude", settings: .init(on: true), runner: ProcessRunner(), store: store, program: ok) {} else { check(false, "summary ask: nothing written: nothing asked") }
         // One program for every agent, with a model named: that program and model.
