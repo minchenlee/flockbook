@@ -10,12 +10,17 @@ public struct LeadSwap: Sendable, Hashable {
 /// Finds the log of an agent pane that herdr reports without `agent_session` (seen with Codex on herdr 0.9.1).
 /// Read-only: one `ps`, one `lsof`, and the first line of candidate logs. It never sends anything to a pane.
 ///
-/// 1. The pane's process: the env holds `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` (the session), so panes of
-///    other herdr sessions never match. The agent is the newest child of the pane's shell.
+/// 1. The pane's process (`needAgent`): from the pids the host gives (hc panes: foreground first), else from a
+///    `PaneLocator`. herdr's TUI panes give none: `HerdrEnvLocator` finds them by `HERDR_PANE_ID` and
+///    `HERDR_SOCKET_PATH` (the session) in the env, so panes of other herdr sessions never match. This step is the
+///    only one that knows the host (Rust: `PaneLocator` in `resolver.rs`, `HerdrEnvLocator` in `resolver/herdr.rs`).
 /// 2. A log file that the agent's process tree holds open (`lsof`). Exactly one, or none.
 /// 3. Grok Build only: the session `active_sessions.json` lists for the agent's pid.
 /// 4. Codex only: the rollout whose `session_meta` cwd is the pane's cwd and that started at or after the agent.
 ///    Exactly one unclaimed match, or none. It never guesses between two.
+///
+/// Steps 2 to 4 (and Claude's `<pid>.json`, pi's session folders, agy's presence lock) need only the agent's pid, cwd
+/// and kind: any host that gives pids resolves the same way, with `PidsOnlyLocator`.
 ///
 /// The result is cached per pane and kept while the agent pid stays the same.
 ///
@@ -34,11 +39,14 @@ public actor SessionResolver {
         public var line: String
     }
 
+    /// One agent whose log is wanted, as the resolver core takes it: no host in it. `paneId` is only a key (results
+    /// and the cache are by it); the resolver reads it only through the `PaneLocator` when `pids` is empty.
     public struct Need: Sendable, Hashable {
         public var paneId: String
         public var kind: String
         public var cwd: String
-        /// hc panes: process ids to start from (foreground first). Empty for TUI panes (found by `HERDR_PANE_ID`).
+        /// Process ids to start from (foreground first), when the host gives them (herdr's hc panes). Empty: the
+        /// resolver's `PaneLocator` finds the agent (herdr's TUI panes, by `HERDR_PANE_ID`).
         public var pids: [Int32]
         /// hc panes: the agent's key identity (`Agent.process`).
         public var process: String?
@@ -54,7 +62,8 @@ public actor SessionResolver {
     private struct Entry { var pid: Int32?; var path: String?; var checked: Date; var stamp: Date? = nil; var stampPid: Int32? = nil
                            var needPids: [Int32] = []; var needProcess: String? = nil }
     private var cache: [String: Entry] = [:]
-    private let socketPath: String
+    /// Step 1 for needs without pids (herdr's TUI panes: `HerdrEnvLocator`).
+    private let locator: any PaneLocator
     private let codexDir: String
     private let projectsDir: String
     /// The most bytes read of one log to judge it.
@@ -83,8 +92,8 @@ public actor SessionResolver {
                 ompSessionsDir: String = NSHomeDirectory() + "/.omp/agent/sessions",
                 agyDir: String = NSHomeDirectory() + "/.gemini/antigravity-cli", home: String = NSHomeDirectory(),
                 retry: TimeInterval = 5, recheck: TimeInterval = 30, verdictCap: Int = 8 << 20, remote: RemoteHost? = nil,
-                openFiles: (@Sendable ([Int32]) -> [String])? = nil) {
-        self.socketPath = socketPath; self.codexDir = codexDir; self.projectsDir = projectsDir; self.verdictCap = verdictCap
+                openFiles: (@Sendable ([Int32]) -> [String])? = nil, locator: (any PaneLocator)? = nil) {
+        self.locator = locator ?? HerdrEnvLocator(socketPath: socketPath); self.codexDir = codexDir; self.projectsDir = projectsDir; self.verdictCap = verdictCap
         self.claudeDir = claudeDir; self.piAgentDir = piAgentDir; self.ompSessionsDir = ompSessionsDir; self.agyDir = agyDir; self.home = home
         self.lsof = openFiles ?? { Self.openFiles(pids: $0) }
         self.retry = retry; self.recheck = recheck; self.remote = remote != nil
@@ -268,10 +277,7 @@ public actor SessionResolver {
         }
         if !due.isEmpty {
             let procs = given ?? Self.processes()
-            func agentOf(_ n: Need) -> Proc? {
-                n.pids.isEmpty ? Self.agentProcess(paneId: n.paneId, socketPath: socketPath, procs: procs)
-                               : Self.hcAgentProcess(pids: n.pids, kind: n.kind, procs: procs)
-            }
+            func agentOf(_ n: Need) -> Proc? { Self.needAgent(n, locator: locator, procs: procs) }
             // Two pi (or omp) in one cwd with one session folder: each one's start splits its files between them. Both
             // count: two cwds can name one folder (/w/a-b, /w/a/b), one cwd can have two (omp's PI_CODING_AGENT_DIR).
             let piStarts: [(pane: String, dir: String, cwd: String, start: Date)] = needs.filter { Self.piLike($0.kind) }.compactMap { n in
@@ -406,7 +412,13 @@ public actor SessionResolver {
         return out
     }
 
-    /// The agent process of a pane: the newest direct child of the pane's shell (the topmost process that carries
+    /// The agent process of a need: from its pids (`hcAgentProcess`) when it has any, else from `locator`.
+    public static func needAgent(_ n: Need, locator: any PaneLocator, procs: [Proc]) -> Proc? {
+        n.pids.isEmpty ? locator.agentProcess(paneId: n.paneId, procs: procs)
+                       : hcAgentProcess(pids: n.pids, kind: n.kind, procs: procs)
+    }
+
+    /// herdr TUI panes (`HerdrEnvLocator`): the agent process of a pane: the newest direct child of the pane's shell (the topmost process that carries
     /// the pane's env). Without a child, the topmost process itself (a pane started with the agent as its command).
     public static func agentProcess(paneId: String, socketPath: String, procs: [Proc]) -> Proc? {
         let pane = " HERDR_PANE_ID=\(paneId) ", sock = " HERDR_SOCKET_PATH=\(socketPath) "
@@ -470,7 +482,8 @@ public actor SessionResolver {
         return nil
     }
 
-    /// hc: the agent process of a terminal from its pids (foreground first, then the terminal's own process).
+    /// The agent process from the pids a host gives (foreground first, then the terminal's own process): herdr's hc
+    /// panes, or any host that knows its panes' pids. No host env is read.
     /// A pid that runs the agent itself wins; else the nearest process in their trees that does (`agentInTree`, the
     /// newest on a tie in depth), as the key gate's wrapper check picks it.
     public static func hcAgentProcess(pids: [Int32], kind: String, procs: [Proc]) -> Proc? {
@@ -891,4 +904,25 @@ public actor SessionResolver {
         p.waitUntilExit()
         return String(decoding: data, as: UTF8.self)
     }
+}
+
+/// Step 1 for a need without pids: the agent process of a pane, found the host's way. The only host-specific part of
+/// `SessionResolver` (Rust: `PaneLocator`).
+public protocol PaneLocator: Sendable {
+    func agentProcess(paneId: String, procs: [SessionResolver.Proc]) -> SessionResolver.Proc?
+}
+
+/// herdr's TUI panes: found by `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` in the env (Rust: `resolver/herdr.rs`).
+public struct HerdrEnvLocator: PaneLocator {
+    public let socketPath: String
+    public init(socketPath: String) { self.socketPath = socketPath }
+    public func agentProcess(paneId: String, procs: [SessionResolver.Proc]) -> SessionResolver.Proc? {
+        SessionResolver.agentProcess(paneId: paneId, socketPath: socketPath, procs: procs)
+    }
+}
+
+/// A host that gives every agent's pids: a need without pids has no agent (Rust: `PidsOnly`).
+public struct PidsOnlyLocator: PaneLocator {
+    public init() {}
+    public func agentProcess(paneId: String, procs: [SessionResolver.Proc]) -> SessionResolver.Proc? { nil }
 }

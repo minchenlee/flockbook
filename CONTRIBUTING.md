@@ -44,7 +44,7 @@ scripts/ui-checks.sh offline        # the app's UI checks, in offscreen windows
 - **UI change:** attach screenshots in light mode and in dark mode to the pull request.
 - Run all the checks above before you send the pull request. Say in the pull request which checks you ran.
 - To run only some UI checks, name them: `ONLY="question busy-tab" scripts/ui-checks.sh offline`.
-- **User-visible change:** add one line to `docs/release-notes/next.md`, under its section, in the same pull request.
+- **User-visible change:** add one line to `docs/release-notes/next.md`, under its section, in the same pull request. CI checks this (`scripts/release-notes-check.mjs`). A change nobody can see (a refactor, tests, CI) gets the label `no-release-note`; then re-run the "Release notes line" job.
 
 Two rules protect your own agents:
 

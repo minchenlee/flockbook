@@ -64,9 +64,11 @@ public final class SinceStore {
     var usageURL: URL { dir.appendingPathComponent("summary-usage.jsonl") }
 
     /// Adds a line for a run of a model.
-    public func noteRun(at: Int64, by: String, model: String, sent: Int, got: Int, ms: Int, ok: Bool) {
+    /// `spent`: what a Claude Code run said it spent (tokens and cost); nil for the other programs.
+    public func noteRun(at: Int64, by: String, model: String, sent: Int, got: Int, ms: Int, ok: Bool, spent: Summary.ClaudeReply? = nil) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let o: [String: Any] = ["at": at, "by": by, "model": model, "sent": sent, "got": got, "ms": ms, "ok": ok]
+        var o: [String: Any] = ["at": at, "by": by, "model": model, "sent": sent, "got": got, "ms": ms, "ok": ok]
+        if let spent { o["tokens_in"] = spent.tokensIn; o["tokens_out"] = spent.tokensOut; o["cost_usd"] = spent.costUSD }
         guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
         let line = d + Data("\n".utf8)
         if let fh = try? FileHandle(forWritingTo: usageURL) { defer { try? fh.close() }; _ = try? fh.seekToEnd(); try? fh.write(contentsOf: line) }
@@ -91,7 +93,9 @@ public final class SinceStore {
         return since.map { s in
             let part = rows.filter { Int64(n($0, "at")) >= s }
             return Summary.Usage(runs: part.count, failed: part.filter { ($0["ok"] as? Bool) != true }.count,
-                                 sent: part.reduce(0) { $0 + n($1, "sent") }, got: part.reduce(0) { $0 + n($1, "got") }, ms: part.reduce(0) { $0 + n($1, "ms") })
+                                 sent: part.reduce(0) { $0 + n($1, "sent") }, got: part.reduce(0) { $0 + n($1, "got") }, ms: part.reduce(0) { $0 + n($1, "ms") },
+                                 tokensIn: part.reduce(0) { $0 + n($1, "tokens_in") }, tokensOut: part.reduce(0) { $0 + n($1, "tokens_out") },
+                                 costUSD: part.reduce(0) { $0 + (($1["cost_usd"] as? NSNumber)?.doubleValue ?? 0) })
         }
     }
 }
@@ -307,19 +311,22 @@ extension Summary {
         let began = Date()
         let r = await runner.run(argv: args, input: sent, cwd: cwd, timeout: timeoutS, go: go)
         if !r.sent { return .failure(.notSent) }
+        // Claude Code answers in JSON: the text is `result`, and it says what it spent.
+        let reply = by == "claude" ? claudeReply(r.stdout) : nil
+        let out = reply?.text ?? r.stdout
         let used = { (got: Int, ok: Bool) in
             store.noteRun(at: now(), by: by, model: named, sent: sent.unicodeScalars.count + (by == "codex" ? 0 : system.unicodeScalars.count),
-                          got: got, ms: Int(Date().timeIntervalSince(began) * 1000), ok: ok)
+                          got: got, ms: Int(Date().timeIntervalSince(began) * 1000), ok: ok, spent: reply)
         }
         if r.missing { return .failure(.failed("The program \(args[0]) was not found.")) }
         if r.timedOut { used(0, false); return .failure(.failed("The model did not answer in \(timeoutS) s.")) }
-        guard r.code == 0 else {
-            used(r.stdout.unicodeScalars.count, false)
-            let why = (r.stderr.split(separator: "\n") + r.stdout.split(separator: "\n")).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }.map { Glance.cut($0, lineCap) } ?? ""
+        guard r.code == 0, reply?.error != true else {
+            used(out.unicodeScalars.count, false)
+            let why = (r.stderr.split(separator: "\n") + out.split(separator: "\n")).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }.map { Glance.cut($0, lineCap) } ?? ""
             return .failure(.failed("The model's program failed. \(why)".trimmingCharacters(in: .whitespaces)))
         }
-        guard let (state, needs) = parse(r.stdout) else { used(r.stdout.unicodeScalars.count, false); return .failure(.failed("The model's answer had no STATE line.")) }
-        used(r.stdout.unicodeScalars.count, true)
+        guard let (state, needs) = parse(out) else { used(out.unicodeScalars.count, false); return .failure(.failed("The model's answer had no STATE line.")) }
+        used(out.unicodeScalars.count, true)
         return .success((id, state, needs, named))
     }
 }

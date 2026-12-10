@@ -115,7 +115,7 @@ fn the_last_turn_goes_to_the_small_model_once() {
     let argv = read(w.dir.path(), "argv");
     let lines: Vec<&str> = argv.lines().collect();
     assert_eq!(&lines[..4], ["-p", "--model", "claude-haiku-5-5", "--no-session-persistence"]);
-    assert!(argv.contains("--tools\n\n--disable-slash-commands\n--strict-mcp-config\n--setting-sources\n\n--system-prompt\n"), "{argv}");
+    assert!(argv.contains("--tools\n\n--disable-slash-commands\n--strict-mcp-config\n--setting-sources\n\n--output-format\njson\n--system-prompt\n"), "{argv}");
     assert!(!argv.contains("--bare"));
     let exec = w.fake.calls("machine.exec");
     assert_eq!(exec.len(), 1);
@@ -158,6 +158,24 @@ fn the_last_turn_goes_to_the_small_model_once() {
     assert_eq!(run(&w.fake.path, &cli, &args)[1]["cached"], false);
     assert_eq!(run(&w.fake.path, &cli, &args)[1]["cached"], true);
     assert!(w.fake.keys().is_empty() && w.fake.calls("terminal.send").is_empty(), "nothing goes to the agent's terminal");
+}
+
+#[test]
+fn claude_json_is_read_and_its_tokens_and_cost_are_counted() {
+    let w = world(Some("on"), &turn());
+    let json = r#"{"type":"result","is_error":false,"result":"STATE: The parser is fixed.\nNEEDS: nothing","total_cost_usd":0.0025,"usage":{"input_tokens":10,"cache_creation_input_tokens":900,"cache_read_input_tokens":90,"output_tokens":30}}"#;
+    let cli = fake_cli(w.dir.path(), &format!("printf '%s\\n' '{json}'"));
+    let v = run(&w.fake.path, &cli, &["summary", "--terminal", "t1", "--cache", &w.cache, "--home", &w.home]);
+    assert_eq!((v[1]["state"].as_str(), &v[1]["needs"]), (Some("The parser is fixed."), &Value::Null), "{v:?}");
+    let u = run(&w.fake.path, &cli, &["summary-usage", "--cache", &w.cache, "--since", "0", "--home", &w.home])[1].clone();
+    assert_eq!((u["runs"].as_i64(), u["failed"].as_i64(), u["tokens_in"].as_i64(), u["tokens_out"].as_i64(), u["cost_usd"].as_f64()), (Some(1), Some(0), Some(1000), Some(30), Some(0.0025)), "{u}");
+    assert_eq!(u["got"].as_i64(), Some("STATE: The parser is fixed.\nNEEDS: nothing".chars().count() as i64), "the answer's characters, not the JSON's");
+    // An error in the JSON is a failed run, with its text as the reason.
+    let w = world(Some("on"), &turn());
+    let cli = fake_cli(w.dir.path(), r#"echo '{"is_error":true,"result":"Credit balance is too low","total_cost_usd":0,"usage":{}}'"#);
+    let v = run(&w.fake.path, &cli, &["summary", "--terminal", "t1", "--cache", &w.cache, "--home", &w.home]);
+    assert_eq!(v[1]["code"], "summary-failed", "{v:?}");
+    assert!(v[1]["message"].as_str().unwrap_or("").contains("Credit balance is too low"), "{v:?}");
 }
 
 #[test]

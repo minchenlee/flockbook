@@ -45,12 +45,14 @@ const MODEL_SOURCE = {
   file: "From Codex's own list on this computer.",
   program: "From pi --list-models.",
 };
-// "Today: 42 runs of a model, about 96,000 characters sent and 5,100 back.\nLast 7 days: 210 runs, …" from the
-// helper's count, a line for each time; "" when there is none. Characters, not tokens: the programs do not all say their tokens.
+// "Today: 42 runs of a model, about 96,000 characters sent and 5,100 back; Claude Code: about $0.42 at API prices.\nLast
+// 7 days: 210 runs, …" from the helper's count, a line for each time; "" when there is none. Characters, as not every
+// program says its tokens; the cost only when Claude Code ran (it says its cost, `cost_usd`).
 const about = (n) => (n >= 10000 ? Math.round(n / 1000) * 1000 : n >= 1000 ? Math.round(n / 100) * 100 : n).toLocaleString("en-US");
+const cost = (usd) => (usd < 0.01 ? "less than $0.01" : `about $${usd.toFixed(2)}`);
 export function usageText(u) {
   if (!u?.today || !u?.week) return "";
-  const part = (x) => `${x.runs} ${x.runs === 1 ? "run" : "runs"} of a model${x.failed ? ` (${x.failed} failed)` : ""}, about ${about(x.sent)} characters sent and ${about(x.got)} back`;
+  const part = (x) => `${x.runs} ${x.runs === 1 ? "run" : "runs"} of a model${x.failed ? ` (${x.failed} failed)` : ""}, about ${about(x.sent)} characters sent and ${about(x.got)} back${x.cost_usd > 0 ? `; Claude Code: ${cost(x.cost_usd)} at API prices` : ""}`;
   if (!u.week.runs) return "No model ran for a summary in the last 7 days.";
   return `Today: ${part(u.today)}.\nLast 7 days: ${part(u.week)}.`;
 }
