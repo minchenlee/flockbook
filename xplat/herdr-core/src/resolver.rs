@@ -2,11 +2,16 @@
 //! Read-only: one process listing, the open files of the agent's process tree, and the first line of candidate logs.
 //! It never sends anything to a pane. Synchronous (Swift: an actor).
 //!
-//! 1. The pane's process: TUI panes by `HERDR_PANE_ID` + `HERDR_SOCKET_PATH` in the env; hc panes by their pids.
+//! 1. The pane's process ([`need_agent`]): from the pids the host gives (hc panes: foreground first), else from a
+//!    [`PaneLocator`]. Herdr's TUI panes give none: [`HerdrEnvLocator`] finds them by `HERDR_PANE_ID` +
+//!    `HERDR_SOCKET_PATH` in the env. This step is the only one that knows the host.
 //! 2. A log file that the agent's process tree holds open. Exactly one, or none.
 //! 3. Grok Build only: the session `active_sessions.json` lists for the agent's pid.
 //! 4. Codex only: the rollout whose `session_meta` cwd is the pane's cwd and that started at or after the agent.
 //!    Exactly one unclaimed match, or none.
+//!
+//! Steps 2 to 4 (and Claude's `<pid>.json`, pi's session folders, agy's presence lock) need only the agent's pid,
+//! cwd and kind: any host that gives pids resolves the same way, with [`PidsOnly`] as its locator.
 //!
 //! Processes and open files come from a [`ProcessSource`]: macOS (and other unix) run `ps` and `lsof` as Swift does;
 //! Linux reads `/proc` (with the environ, like `ps -E`); Windows lists processes with the `sysinfo` crate but cannot
@@ -24,12 +29,14 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::{Instant, SystemTime};
 
+mod herdr;
 mod linux;
 #[cfg(all(unix, not(target_os = "linux")))]
 mod macos;
 #[cfg(windows)]
 mod windows;
 
+pub use herdr::{agent_process, HerdrEnvLocator};
 pub use linux::{parse_linux_stat, LinuxProcSource};
 #[cfg(all(unix, not(target_os = "linux")))]
 pub use macos::MacProcessSource;
@@ -49,12 +56,15 @@ pub struct Proc {
     pub argv: Vec<String>,
 }
 
+/// One agent whose log is wanted, as the resolver core takes it: no host in it. `pane_id` is only a key (results and
+/// the cache are by it); the resolver reads it only through the [`PaneLocator`] when `pids` is empty.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Need {
     pub pane_id: String,
     pub kind: String,
     pub cwd: String,
-    /// hc panes: process ids to start from (foreground first). Empty for TUI panes (found by `HERDR_PANE_ID`).
+    /// Process ids to start from (foreground first), when the host gives them (herdr's hc panes). Empty: the
+    /// resolver's [`PaneLocator`] finds the agent (herdr's TUI panes, by `HERDR_PANE_ID`).
     pub pids: Vec<i32>,
 }
 
@@ -90,6 +100,30 @@ impl LeadAsk {
 pub struct LeadPass {
     pub swaps: HashMap<String, LeadSwap>,
     pub leads: HashSet<String>,
+}
+
+/// Step 1 for a need without pids: the agent process of a pane, found the host's way. The only host-specific part of
+/// the resolver (Swift: `PaneLocator`).
+pub trait PaneLocator: Send + Sync {
+    fn agent_process(&self, pane_id: &str, procs: &[Proc]) -> Option<Proc>;
+}
+
+/// The locator of a host that gives every agent's pids: a need without pids has no agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PidsOnly;
+impl PaneLocator for PidsOnly {
+    fn agent_process(&self, _: &str, _: &[Proc]) -> Option<Proc> {
+        None
+    }
+}
+
+/// The agent process of a need: from its pids ([`hc_agent_process`]) when it has any, else from `locator`.
+pub fn need_agent(n: &Need, locator: &dyn PaneLocator, procs: &[Proc]) -> Option<Proc> {
+    if n.pids.is_empty() {
+        locator.agent_process(&n.pane_id, procs)
+    } else {
+        hc_agent_process(&n.pids, &n.kind, procs)
+    }
 }
 
 /// The open files of a process tree (injected by checks).
@@ -161,7 +195,8 @@ struct Verdict {
 }
 
 pub struct SessionResolver {
-    socket_path: String,
+    /// Step 1 for needs without pids (herdr's TUI panes: [`HerdrEnvLocator`]).
+    locator: Arc<dyn PaneLocator>,
     pub codex_dir: String,
     pub projects_dir: String,
     pub claude_dir: String,
@@ -254,13 +289,18 @@ fn file_number(_path: &str, _m: &std::fs::Metadata) -> u64 {
 impl SessionResolver {
     /// Defaults as in Swift: `~/.codex/sessions`, `~/.claude/projects`, `~/.claude/sessions`, `~/.pi/agent`,
     /// `~/.gemini/antigravity-cli`; retry 5 s, recheck 30 s, verdict cap 8 MB; the host's processes and open files
-    /// ([`default_source`]).
+    /// ([`default_source`]). Needs without pids are found as herdr's TUI panes of the session at `socket_path`.
     pub fn new(socket_path: &str) -> SessionResolver {
+        Self::with_locator(Arc::new(HerdrEnvLocator::new(socket_path)))
+    }
+
+    /// [`new`](Self::new) with another step 1 for needs without pids ([`PidsOnly`]: a host that always gives pids).
+    pub fn with_locator(locator: Arc<dyn PaneLocator>) -> SessionResolver {
         let home = home_dir();
         let source: Arc<dyn ProcessSource> = Arc::from(default_source());
         let files = source.clone();
         SessionResolver {
-            socket_path: socket_path.into(),
+            locator,
             codex_dir: session_log::default_dir("codex").to_string_lossy().into_owned(),
             projects_dir: session_log::default_dir("claude").to_string_lossy().into_owned(),
             claude_dir: home.clone() + "/.claude/sessions",
@@ -435,14 +475,8 @@ impl SessionResolver {
                     &listed
                 }
             };
-            let socket = self.socket_path.clone();
-            let agent_of = |n: &Need| -> Option<Proc> {
-                if n.pids.is_empty() {
-                    agent_process(&n.pane_id, &socket, procs)
-                } else {
-                    hc_agent_process(&n.pids, &n.kind, procs)
-                }
-            };
+            let locator = self.locator.clone();
+            let agent_of = |n: &Need| need_agent(n, locator.as_ref(), procs);
             // Two pi (or omp) in one cwd with one session folder: each one's start splits its files between them. Both
             // count: two cwds can name one folder (/w/a-b, /w/a/b), one cwd can have two (omp's PI_CODING_AGENT_DIR).
             let pi_starts: Vec<(String, (String, String), Date)> = needs
@@ -859,26 +893,6 @@ pub fn parse_lsof(text: &str) -> Vec<String> {
     text.split('\n').filter(|l| l.starts_with("n/")).map(|l| l[1..].to_string()).collect()
 }
 
-/// The agent process of a pane: the newest direct child of the pane's shell (the topmost process that carries the
-/// pane's env). Without a child, the topmost process itself.
-pub fn agent_process(pane_id: &str, socket_path: &str, procs: &[Proc]) -> Option<Proc> {
-    let pane = format!(" HERDR_PANE_ID={pane_id} ");
-    let sock = format!(" HERDR_SOCKET_PATH={socket_path} ");
-    let mine: Vec<&Proc> = procs
-        .iter()
-        .filter(|p| {
-            let l = format!("{} ", p.line);
-            l.contains(&pane) && l.contains(&sock)
-        })
-        .collect();
-    let pids: HashSet<i32> = mine.iter().map(|p| p.pid).collect();
-    let roots: Vec<&Proc> = mine.iter().copied().filter(|p| !pids.contains(&p.ppid)).collect();
-    let root_pids: HashSet<i32> = roots.iter().map(|p| p.pid).collect();
-    let kids: Vec<&Proc> = mine.iter().copied().filter(|p| root_pids.contains(&p.ppid)).collect();
-    let pool = if kids.is_empty() { roots } else { kids };
-    max_by_first(pool, |a, b| a.start < b.start).cloned()
-}
-
 /// Interpreters an agent's script runs under (`node …/codex`), with their versioned names (`node22`, `python3.12`).
 fn is_interpreter(w: &str) -> bool {
     ["node", "bun", "deno", "python"].iter().any(|i| {
@@ -1017,8 +1031,8 @@ pub fn agent_in_tree(root: i32, kind: &str, procs: &[Proc], tie_newest: bool) ->
     None
 }
 
-/// hc: the agent process of a terminal from its pids (foreground first, then the terminal's own process). A pid that
-/// runs the agent itself wins; else the nearest process in their trees that does (newest on a tie in depth).
+/// The agent process from the pids a host gives (foreground first, then the terminal's own process): herdr's hc
+/// panes, or any host that knows its panes' pids. No host env is read. A pid that runs the agent itself wins; else the nearest process in their trees that does (newest on a tie in depth).
 pub fn hc_agent_process(pids: &[i32], kind: &str, procs: &[Proc]) -> Option<Proc> {
     let mut by_pid: HashMap<i32, &Proc> = HashMap::new();
     for p in procs {
