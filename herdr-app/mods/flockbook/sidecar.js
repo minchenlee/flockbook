@@ -42,17 +42,21 @@ export async function call(cmd, args = []) {
 // The commands this sidecar has (its `version` line), asked once. A failed ask is asked again next time.
 // Older helpers have fewer: the mod hides what a missing command would do.
 let known = null;
+// Why the last `version` ask failed (its error code: "no-sidecar" when there is no helper), else null.
+let versionError = null;
+export const helperProblem = () => versionError;
 export function hasCommand(name) {
   if (!known) {
     known = call("version").then((r) => {
-      if (r.error) { known = null; return null; }
+      if (r.error) { versionError = r.error.code ?? "sidecar"; known = null; return null; }
+      versionError = null;
       return new Set(r.lines.find((l) => l.type === "version")?.commands ?? []);
     });
   }
   return known.then((set) => Boolean(set?.has(name)));
 }
 // For tests: forget the answer.
-export const forgetCommands = () => { known = null; };
+export const forgetCommands = () => { known = null; versionError = null; };
 
 // The commands, with the cache file the sidecar keeps.
 // `pictures`: rows with pictures say where they are (`pics`); only for a terminal on this machine, when the helper has `picture`.
