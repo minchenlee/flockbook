@@ -260,6 +260,8 @@ struct HerdrDeskApp: App {
             // Summaries (off by default) run only in a real launch.
             m.since.runner = SinceModel.liveRunner(store)
             m.since.start(m)
+            // The usage left (Settings > General > Usage) is read only in a real launch.
+            m.usage.start()
         }
         _model = State(initialValue: m)
     }

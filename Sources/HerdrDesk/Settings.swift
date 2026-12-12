@@ -139,6 +139,7 @@ struct SettingsView: View {
             .settingsControl(.plusButton)
         }
         SummariesGroup(usage: since?.usageText() ?? "", models: summaryModels ?? SummaryModels(fixed: [:]))
+        UsageGroup()
     }
 
     @ViewBuilder private var agents: some View {

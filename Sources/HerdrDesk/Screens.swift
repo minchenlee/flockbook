@@ -161,6 +161,8 @@ struct OverviewView: View {
                     }
                     .pickerStyle(.menu).fixedSize()
                 }.padding(.top, 36)
+                // What is left of each account's limits (Settings > General > Usage); nothing without a reading.
+                UsageRow(usage: model.usage)
                 if group == "workspace" {
                     ForEach(model.store.workspaces.filter { !$0.tabs.isEmpty }.sorted { a, b in
                         let ka = a.blockedCount > 0 ? 0 : a.workingCount > 0 ? 1 : 2

@@ -6,7 +6,7 @@ One short line: what this release is about.
 ### ✨ New
 
 - Herdr mod: the Chat and Resources screens can go into a layout of your own as single blocks (`{"mod": "flockbook", "props": {"view": "chat"}}` or `"resources"`); each has a card folder for the Herdr gallery. They follow the tab you show; Resources says when the helper is missing.
-- Usage: two rings in the top bar and a row on the Overview show what is left of your Claude Code and Codex limits (outer ring: the week; inner: five hours; orange under 20%), with a notice at 20%, 10% and 5%. Only the numbers the provider reports, read on your computer; nothing is estimated or sent. Claude Code needs Flockbook's status line command. Turn it off in Flockbook settings, Usage.
+- Usage (Herdr mod and Flockbook for Mac): two rings in the top bar and a row on the Overview show what is left of your Claude Code and Codex limits (outer ring: the week; inner: five hours; orange under 20%), with a notice at 20%, 10% and 5%. Only the numbers the provider reports, read on your computer; nothing is estimated or sent. Claude Code reports its limits through Flockbook's status line (Flockbook for Mac: Settings, Agents, Status line). Turn Usage off in the settings.
 
 ### 🔒 Security
 

@@ -14,6 +14,8 @@ final class AppModel {
     /// The Since you left card and Summaries (`Since.swift`).
     let since = SinceModel(dir: SinceModel.defaultDir())
     let summaryModels = SummaryModels()
+    /// The usage left of the Claude Code and Codex accounts (`UsageView.swift`).
+    let usage = UsageModel()
     /// The Resources panel (`ResourcesPanel.swift`).
     let resources = ResourcesModel()
     /// The chat's find bar (`FindBar.swift`).
