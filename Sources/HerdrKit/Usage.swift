@@ -78,6 +78,8 @@ public enum Usage {
     /// A reading older than this is marked as old.
     public static let staleSeconds = 600
     /// How many of the newest rollout logs are looked at, how much of each one's end, and how old one may be.
+    /// How many day folders are listed: a resumed session keeps writing the log in its first day's folder.
+    public static let codexDayFolders = 60
     public static let codexFiles = 6
     public static let codexTail = 512 * 1024
     public static let codexMaxAge = 7 * 86_400
@@ -232,7 +234,7 @@ public enum Usage {
     /// with limits, of the newest logs of the last days.
     public static func codexLatest(sessions: URL, now: Date = Date()) -> UsageReading? {
         let n = Int(now.timeIntervalSince1970)
-        let files = codexDays(sessions, count: 8).flatMap { newest($0, keep: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }) }
+        let files = codexDays(sessions, count: codexDayFolders).flatMap { newest($0, keep: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }) }
             .sorted { $0.time != $1.time ? $0.time > $1.time : $0.url.path < $1.url.path }
         var best: UsageReading?
         for f in files.prefix(codexFiles) {

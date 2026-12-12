@@ -203,6 +203,9 @@ pub fn claude_latest(folder: &Path, now: SystemTime) -> Option<UsageReading> {
 }
 
 /// How many of the newest rollout logs are looked at, how much of each one's end, and how old one may be.
+/// How many day folders are listed. A resumed session keeps writing the log in its first day's folder, so more
+/// than the last few days are looked at; a log changed longer ago than `CODEX_MAX_AGE` is still not read.
+pub const CODEX_DAYS: usize = 60;
 pub const CODEX_FILES: usize = 6;
 pub const CODEX_TAIL: u64 = 512 * 1024;
 pub const CODEX_MAX_AGE: i64 = 7 * 86_400;
@@ -250,7 +253,7 @@ fn codex_days(sessions: &Path, count: usize) -> Vec<PathBuf> {
 pub fn codex_latest(sessions: &Path, now: SystemTime) -> Option<UsageReading> {
     let n = secs(now);
     let mut files: Vec<(PathBuf, SystemTime, u64)> =
-        codex_days(sessions, 8).iter().flat_map(|d| newest(d, |f| f.starts_with("rollout-") && f.ends_with(".jsonl"))).collect();
+        codex_days(sessions, CODEX_DAYS).iter().flat_map(|d| newest(d, |f| f.starts_with("rollout-") && f.ends_with(".jsonl"))).collect();
     files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut best: Option<UsageReading> = None;
     for (path, t, len) in files.into_iter().take(CODEX_FILES) {
@@ -376,5 +379,19 @@ mod tests {
         touch(&d.path().join("2027/01/15/notes.txt"), &line(99.0, "2027-01-15T07:59:00Z"), NOW - 1);
         let r = codex_latest(d.path(), now).unwrap();
         assert_eq!((r.windows[0].used, r.at, r.agent.as_str(), r.source.as_str()), (20.0, NOW - 1800, "codex", "rollout"), "the last event of the newest log that has one");
+    }
+
+    #[test]
+    fn a_resumed_session_in_an_old_day_folder_is_read() {
+        let d = tempfile::tempdir().unwrap();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(NOW as u64);
+        let line = |used: f64, ts: &str| rollout(Some("codex"), (used, 300, NOW + 600), None).replace("2027-01-15T08:00:00.000Z", ts);
+        // Twelve newer day folders with older logs, and a log from December that was written to a minute ago.
+        for day in 3..15 {
+            touch(&d.path().join(format!("2027/01/{day:02}/rollout-x.jsonl")), &format!("{}\n", line(5.0, "2027-01-02T10:00:00Z")), NOW - 90_000);
+        }
+        touch(&d.path().join("2026/12/20/rollout-old.jsonl"), &format!("{}\n", line(61.0, "2027-01-15T07:59:00Z")), NOW - 60);
+        let r = codex_latest(d.path(), now).unwrap();
+        assert_eq!((r.windows[0].used, r.at), (61.0, NOW - 60));
     }
 }
