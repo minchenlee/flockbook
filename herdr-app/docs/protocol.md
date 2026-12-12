@@ -56,6 +56,7 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `summary` | `--terminal <addr> [--cache <file>]` (Rust sidecar only) | `summary`, only with the setting `summaries` on |
 | `summary-models` | `--by <claude\|codex\|pi>` (Rust sidecar only) | `models` |
 | `summary-usage` | `--cache <file> [--since <ms>]…` (Rust sidecar only) | one `summary-usage` per `--since` |
+| `quota` | (Rust sidecar only; this machine) | one `quota` per agent program found here, only with the setting `quota` on |
 | `resources` | `--terminal <addr>` `[--since <cursor>]` `[--cache <file>]` (Rust sidecar only) | one `res` per resource; `end` has `cursor` and `full` |
 | `open-check` | `--path <file>` (Rust sidecar only; this machine) | `openable` |
 | `picture` | `--log <file> --pic <json> --dir <folder>` and `--box <w>x<h>`, `--view` or `--full` (Rust sidecar only; this machine) | `picture` |
@@ -163,12 +164,13 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `universal-a
 | `write` | `phone on` / `off`: the service file could not be written or removed; `message` says why. No `.new` file is left. |
 | `remote-off` | The person chose Never for the helper on other machines (config.json `remote_helper`). Nothing ran there. |
 | `remote_failed` | hc could not run it there: unknown machine, no answer in 30 s, or too much output. |
+| `quota-off` | `quota`: the person turned Usage off (config.json `quota`). Nothing was read. |
 | `checksum` | `helper install`: the file is not the one the user said yes to, or it arrived changed. Nothing was installed. |
 
 ### `version`
 
 ```json
-{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search", "picture"],"release":"0.9.0","type":"version"}
+{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search","picture","quota"],"release":"0.9.0","type":"version"}
 ```
 
 `commands`: the commands this sidecar has. The mod hides actions whose command is missing.
@@ -416,6 +418,28 @@ approval is the `card` command's job.
 | `tags[]` | `kind` (`model`, `effort`, `context`, `cost`, `own`), `text`, `percent` (context only), `warn` (context 80% or more). |
 
 The mod adds the cwd, the branch and the agent name from herdr-app's own `panes()` data.
+
+### `quota` (`quota`)
+
+What is left of each agent account's limits, as the provider itself reports it. The helper reads files on this
+machine only: nothing goes to an agent or over the network, and nothing is estimated from tokens. One line for
+each agent program found here (Claude Code: its config folder exists; Codex: `~/.codex/sessions` exists).
+
+```json
+{"age":4,"agent":"claude","at":1797000000,"source":"statusline","tightest":300,"type":"quota","windows":[{"label":"5h","left":15,"level":20,"minutes":300,"resets_at":1797007200,"resets_in":"2h","used":85},{"label":"7d","left":81,"level":null,"minutes":10080,"resets_at":1797350000,"resets_in":"4d 2h","used":19}]}
+{"agent":"codex","source":"none","type":"quota","why":"no-reading","windows":[]}
+```
+
+| Field | Meaning |
+|---|---|
+| `agent` | `claude` or `codex`. |
+| `source` | `statusline`: the newest record Flockbook's status line wrapper saved (Claude Code's `rate_limits`; any session of the account, at most 24 h old). `rollout`: the newest `token_count` event with `rate_limits` in Codex's own logs (at most 7 days old). `none`: no reading. |
+| `why` | With `none`: `statusline-off` (Claude Code's settings do not run Flockbook's status line wrapper, so nothing saves its numbers) or `no-reading` (nothing reported yet: no subscription, or no answer from the provider yet). |
+| `at`, `age` | When the reading was taken (Unix seconds), and how many seconds ago. The mod marks one older than 10 minutes as old. |
+| `windows[]` | `minutes` (300: five hours; 10080: a week), `label` (`5h`, `7d`), `used` and `left` (percent, whole numbers, 0 to 100), `level` (20, 10 or 5 when that little or less is left, else `null`), `resets_at` (Unix seconds or `null`), `resets_in` (`2h 14m`, `4d 3h`, `12m`, `now`, or `null`). A window whose reset time has passed is left out: its number is from the window before. |
+| `tightest` | `minutes` of the window with the least left. |
+
+Error: `quota-off`.
 
 ### `glance` (`glance`)
 

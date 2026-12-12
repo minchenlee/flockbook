@@ -1,6 +1,6 @@
 // Flockbook settings: <appHome>/flockbook/config.json, set in the Flockbook settings dialog.
 // {"check_updates": true, "status_row": "show", "remote_helper": "ask", "text_size": "default", "summaries": "off",
-// "summary_by": "own", "summary_model": ""}. A missing file or key is the default;
+// "summary_by": "own", "summary_model": "", "quota": "on", "quota_notice": "on"}. A missing file or key is the default;
 // the install never creates the file. A file that is not JSON is the defaults too, and is left alone
 // (the screen says so). The helper reads the same file (the mod passes --home) for check_updates and
 // remote_helper. Kept in shared(), so every copy of this mod redraws when one changes it.
@@ -11,8 +11,8 @@ export const KEY_CONFIG = "flockbook.config";    // { file, bad, text }: the par
 export const KEY_UPDATE = "flockbook.update";    // the helper's last `update` line
 const KEY_UPDATE_AT = "flockbook.update.at";     // when the mod last asked (ms)
 const KEY_UPDATE_SEEN = "flockbook.update.seen"; // the version whose line was seen in the open sidebar
-export const DEFAULTS = { check_updates: true, status_row: "show", remote_helper: "ask", phone_read_only: false, text_size: "default", summaries: "off", summary_by: "own", summary_model: "" };
-export const CHOICES = { check_updates: [true, false], status_row: ["show", "hide"], remote_helper: ["ask", "never"], phone_read_only: [false, true], text_size: ["small", "default", "large"], summaries: ["off", "on"], summary_by: ["own", "claude", "codex", "pi"] };
+export const DEFAULTS = { check_updates: true, status_row: "show", remote_helper: "ask", phone_read_only: false, text_size: "default", summaries: "off", summary_by: "own", summary_model: "", quota: "on", quota_notice: "on" };
+export const CHOICES = { check_updates: [true, false], status_row: ["show", "hide"], remote_helper: ["ask", "never"], phone_read_only: [false, true], text_size: ["small", "default", "large"], summaries: ["off", "on"], summary_by: ["own", "claude", "codex", "pi"], quota: ["on", "off"], quota_notice: ["on", "off"] };
 // The settings that are a line of text, not one of a few choices.
 const TEXTS = ["summary_model"];
 // The chat's text size (text_size) over the default 16 px: messages, code boxes and tables follow it.

@@ -46,7 +46,14 @@ Left to right:
      - The tab capsule has one 30 px pill per tab that is not put away: a status mark, then the
        label (13 px, at most 170 px, cut with an ellipsis). The shown tab is `selected`, semibold,
        with a × to close it. The capsule scrolls sideways when the tabs do not fit.
-     - The tools capsule has **+** (new tab) and a terminal button (the agent's terminal).
+     - The tools capsule has **+** (new tab) and a terminal button (the agent's terminal). With the
+       setting Usage on and a reading for the shown agent's account: two rings (18 px), one inside
+       the other, last in the capsule. Outer: the week; inner: five hours. Each ring is a track
+       (`border`) with an arc for the share left, clockwise from the top, drawn to the nearest 5%
+       (never empty while something is left, never full when something is used); the arc is
+       `blocked` (orange) under 20% left. A reading older than 10 minutes is dim. The tooltip has
+       the numbers: "Claude Code: 5h 15% left (again in 2h), 7d 81% left (again in 4d 2h)". No
+       reading (or an agent that is not Claude Code or Codex): no rings.
    - **Chat**: a reading column at most 760 px wide, 24 px gutters, centered.
      - User message: a right-aligned bubble, at most 78% of the column, 16 px corners, `raised`.
        "1 image" or "N images" under it when it had pictures.
@@ -80,7 +87,10 @@ Left to right:
    - **Overview**: at most 1220 px wide. A greeting ("Good morning", 26 px), "N tabs · N working ·
      N need you", and a "Group by Status | Workspace" switch. Then groups of 64 px cards (1 to 3
      columns, at least 300 px each, 12 px gaps): a status mark, the tab label (14 px semibold), how
-     long ago it changed ("13m"), and the space and agent in 12 px muted.
+     long ago it changed ("13m"), and the space and agent in 12 px muted. With the setting Usage on
+     and a reading: a row of 44 px cards between the header and the groups, one for each account
+     (Claude Code, Codex): the two rings (22 px) on the left; the name and "5h 15% left · 7d 81% left"
+     on the right (" · old" for a reading older than 10 minutes).
    - **Flockbook settings**: not a screen but a dialog over the window, as Herdr's own Settings
      (`openOverlay` `kind: "dialog"`, 760 px × 0.8 of the window, Herdr's frame: rounded corners,
      shadow, the window dimmed behind it). Esc, a click beside it, or its close button (28 px, top
@@ -195,6 +205,17 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
     settings first…" (it opens them) in place of Remove helper; and the helper
     itself refuses every command for a terminal there and `helper install` / `remove` (`remote-off`). To remove a helper that is
     already there, choose Ask first.
+  - **Usage** On (the default): at most once a minute, and only while the top bar is on screen, the mod
+    asks the helper (`quota`) what is left of the Claude Code and Codex limits. Only numbers the
+    provider itself reports, read from files on this computer (Claude Code: the records of
+    Flockbook's status line wrapper; Codex: its own logs); nothing is estimated from tokens and
+    nothing is sent. The row's text lists each account found and why one has no reading. Off: the
+    helper is not asked (and refuses, `quota-off`), no rings, no Overview row, no notice.
+    **Low usage notice** On (the default; the row shows only while Usage is on): one notice when 20%,
+    10% and 5% of a limit is left ("Claude Code: 18% of the 5h limit left", "It starts again in
+    2h."), once for each level until that window starts again; none for an old reading. After a
+    restart of Herdr app a level already told can be told once more. Keys: `quota`, `quota_notice`
+    (`"on"` / `"off"`).
   - **Phone page** On: the helper (`phone on`) writes the phone page's user service (a launchd agent
     on macOS, a systemd user unit on Linux, from `serve --print`, marked as Flockbook's) and loads
     it, so it keeps running after Herdr app quits and starts at login. Off stops it and removes that

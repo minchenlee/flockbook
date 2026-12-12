@@ -5,6 +5,7 @@ import { theme, spaces, shared, setShared } from "herdr";
 import { tabLabel, tabAgents, agentName, openTab, icon, FADE, watchEdge, noteWindowHeight } from "./state.js";
 import { openMenu, tabItems } from "./menu.js";
 import { statusMark, startTop, BAR_H } from "./top.js";
+import { quotaRow } from "./quota.js";
 
 export const KEY_GROUP = "flockbook.overview.group";   // "status" | "space"
 const CARD_MIN = 300, GAP = 12, MAX_W = 1220;
@@ -99,6 +100,7 @@ export class OverviewView {
       .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(g.title))
       .child(h_flex().flex_wrap().gap(GAP).children(g.items.map((it) => this.card(it, t, w))));
 
+    const quota = quotaRow(t);
     const body = v_flex().w(inner).gap(28).pt(20).pb(48)
       .child(h_flex().items_start()
         .child(v_flex().flex_1().gap(4)
@@ -106,6 +108,8 @@ export class OverviewView {
           .child(div().text_size(13.5).text_color(t.muted)
             .child(`${items.length} ${items.length === 1 ? "tab" : "tabs"} · ${working} working · ${waiting} need you`)))
         .child(this.segmented(t, by)))
+      // What is left of each account's quota (quota.js): rings on the left, numbers on the right.
+      .when(Boolean(quota), (el) => el.child(quota))
       .children(items.length ? groups(items, by).map(section)
         : [div().pt(40).text_size(13).text_color(t.muted).child("No tabs yet. Start one with +.")]);
 

@@ -31,7 +31,7 @@
 //! A terminal `m/tN` on another machine: the command runs there, in the helper there (`remote`). Rust only.
 
 use crate::protocol::{JsonLines, PROTOCOL_VERSION, SIDECAR_VERSION};
-use crate::{cards, config, feed, glance, locate, paste, phone, queue, remote, status, summary, update};
+use crate::{cards, config, feed, glance, locate, paste, phone, queue, quota, remote, status, summary, update};
 use herdr_core::hc::{HcClient, HcSession};
 use herdr_core::PaneScreen;
 use herdr_core::resolver::SessionResolver;
@@ -93,7 +93,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -200,6 +200,14 @@ pub fn run(argv: &[String]) -> String {
                 Ok(()) => r.finish(true),
                 Err((code, message)) => r.fail(code, &message),
             }
+        }
+        "quota" => {
+            // How much of each subscription is left, from files the agents wrote. Nothing is sent or asked anywhere.
+            if !config::load(config::dir(home().as_deref()).as_deref()).quota {
+                return r.fail("quota-off", quota::QUOTA_OFF);
+            }
+            quota::run(&herdr_core::hc::session::process_env(), &mut r.out, SystemTime::now());
+            r.finish(true)
         }
         "summary-usage" => {
             // How many times a model ran for a summary, and how much text went and came. Reads a count; nothing is sent.

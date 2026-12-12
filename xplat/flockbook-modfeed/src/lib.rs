@@ -15,6 +15,7 @@ pub mod paste;
 pub mod picture;
 pub mod protocol;
 pub mod queue;
+pub mod quota;
 pub mod remote;
 pub mod resources;
 pub mod rows;

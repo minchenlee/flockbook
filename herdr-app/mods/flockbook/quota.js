@@ -1,0 +1,148 @@
+// How much of each agent account's quota is left, as the provider itself reports it (the helper's `quota`,
+// docs/protocol.md): Claude Code's status line and Codex's own log. Nothing is estimated from tokens, and nothing
+// is asked over the network. The setting Usage off: the helper is not asked, and nothing of this shows.
+import { div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { shared, setShared, notify } from "herdr";
+import * as sidecar from "./sidecar.js";
+import { setting } from "./config.js";
+import { icon } from "./state.js";
+
+export const KEY_QUOTA = "flockbook.quota";        // { on, by: { agent: quota line }, got }: `got` is when it came (ms)
+const KEY_AT = "flockbook.quota.at";               // when a copy of this mod last asked (ms): the copies take turns
+const KEY_TOLD = "flockbook.quota.told";           // { "agent/minutes": { level, resets_at } }: the notices shown
+export const QUOTA_MS = 60_000;
+export const STALE_S = 600;                        // a reading older than this is marked as old
+const NAMES = { claude: "Claude Code", codex: "Codex" };
+const WEEK = 10080, FIVE_H = 300;
+
+export const quotaOn = () => setting("quota") === "on";
+// The agent kinds with a line, in a fixed order.
+export const quotaLines = () => (quotaOn() && shared(KEY_QUOTA)?.on ? ["claude", "codex"].map((a) => shared(KEY_QUOTA).by?.[a]).filter(Boolean) : []);
+// Those with a reading: only these are drawn (the settings say why another has none).
+export const quotaShown = () => quotaLines().filter((l) => l.windows?.length);
+// The reading for an agent as agents() describes it (its program's key), or null.
+export function quotaFor(agent) {
+  const key = agent?.program?.key;
+  return (key && quotaShown().find((l) => l.agent === key)) || null;
+}
+// Seconds since the reading was taken, counting the time since the helper answered.
+export function ageOf(line, now = Date.now()) {
+  const got = shared(KEY_QUOTA)?.got ?? now;
+  return (line?.age ?? 0) + Math.max(0, Math.round((now - got) / 1000));
+}
+export const stale = (line, now = Date.now()) => ageOf(line, now) > STALE_S;
+
+let busy = false;
+export const forgetQuota = () => { busy = false; };
+
+// One `quota` for every account, at most each QUOTA_MS over all copies of this mod (`force`: now).
+export async function pollQuota(cx, force = false, now = Date.now()) {
+  if (!quotaOn()) { if (shared(KEY_QUOTA)) { setShared(KEY_QUOTA, null); cx?.notify?.(); } return; }
+  if (busy || (!force && now - (shared(KEY_AT) ?? 0) < QUOTA_MS)) return;
+  busy = true; setShared(KEY_AT, now);
+  try {
+    if (!(await sidecar.hasCommand("quota"))) { if (shared(KEY_QUOTA)?.on) { setShared(KEY_QUOTA, { on: false, by: {}, got: now }); cx?.notify?.(); } return; }
+    const r = await sidecar.quota();
+    if (r.error) return;
+    const by = Object.fromEntries(r.lines.filter((l) => l.type === "quota" && l.agent).map((l) => [l.agent, l]));
+    setShared(KEY_QUOTA, { on: true, by, got: now });
+    tell(by);
+    cx?.notify?.();
+  } finally { busy = false; }
+}
+
+// The low-quota notice: once for each level (20, 10, 5% left) of a window, until that window starts again.
+// Not for a reading that is old. Off in the settings: no notice.
+export function tell(by) {
+  if (setting("quota_notice") !== "on") return;
+  const told = { ...(shared(KEY_TOLD) ?? {}) };
+  let changed = false;
+  for (const line of Object.values(by)) {
+    if ((line.age ?? 0) > STALE_S) continue;
+    for (const w of line.windows ?? []) {
+      const k = `${line.agent}/${w.minutes}`, was = told[k];
+      const fresh = !was || was.resets_at !== (w.resets_at ?? null);
+      if (w.level == null) { if (was && fresh) { delete told[k]; changed = true; } continue; }
+      if (!fresh && was.level <= w.level) continue;
+      told[k] = { level: w.level, resets_at: w.resets_at ?? null }; changed = true;
+      notify({ title: `${NAMES[line.agent] ?? line.agent}: ${w.left}% of the ${w.label} limit left`,
+        body: w.resets_in ? `It starts again in ${w.resets_in}.` : undefined, level: w.left <= 5 ? "warn" : "info", timeout: 8000 });
+    }
+  }
+  if (changed) setShared(KEY_TOLD, told);
+}
+
+const five = (p) => Math.max(0, Math.min(100, Math.round(p / 5) * 5));
+// The share to draw: to the nearest 5%, but a little that is left never draws as none, and less than all never as all.
+export function step(left) {
+  const s = five(left);
+  return left > 0 && s === 0 ? 5 : left < 100 && s === 100 ? 95 : s;
+}
+const windowOf = (line, minutes) => (line?.windows ?? []).find((w) => w.minutes === minutes) ?? null;
+// The two windows to draw: the long one outside (the week), the short one inside (5 hours). An account with
+// other windows: the longest outside, the shortest inside. One window: the outer ring alone.
+export function ringsOf(line) {
+  const ws = [...(line?.windows ?? [])].sort((a, b) => b.minutes - a.minutes);
+  if (!ws.length) return { outer: null, inner: null };
+  const outer = windowOf(line, WEEK) ?? ws[0];
+  const inner = windowOf(line, FIVE_H) ?? (ws.length > 1 ? ws[ws.length - 1] : null);
+  return { outer, inner: inner === outer ? null : inner };
+}
+
+// Two rings, one inside the other: the arc is the share left, orange (the theme's `blocked`) under 20%.
+// No reading: the two tracks alone. An old reading is drawn dim.
+export function rings(t, line, size = 18, now = Date.now()) {
+  const { outer, inner } = ringsOf(line);
+  const old = stale(line, now);
+  const layer = (id, name, w) => {
+    const el = div().id(id).absolute().inset_0();
+    el.child(svg(icon(`ring-${name}-100`)).absolute().inset_0().size(size).text_color(t.border));
+    if (w) el.child(svg(icon(`ring-${name}-${step(w.left)}`)).absolute().inset_0().size(size).text_color(w.left < 20 ? t.blocked : old ? t.muted : t.foreground));
+    return el;
+  };
+  return div().id("quota-rings").relative().size(size).flex_none().when(old, (el) => el.opacity(0.55))
+    .child(layer("quota-outer", "o", outer)).when(Boolean(inner) || !outer, (el) => el.child(layer("quota-inner", "i", inner)));
+}
+
+// "5h 15% left · 7d 81% left"; why there is none otherwise.
+export function quotaText(line) {
+  if (!line) return "";
+  if (!line.windows?.length) {
+    return line.why === "statusline-off" ? "not turned on (Claude Code reports its limits through Flockbook's status line command, which the Mac app sets up)" : "no reading yet";
+  }
+  return [...line.windows].sort((a, b) => a.minutes - b.minutes).map((w) => `${w.label} ${w.left}% left`).join(" · ");
+}
+// The longer text (a tooltip): each window with when it starts again, and how old the reading is.
+export function quotaTip(line, now = Date.now()) {
+  if (!line) return "";
+  const name = NAMES[line.agent] ?? line.agent;
+  if (!line.windows?.length) return `${name}: ${quotaText(line)}`;
+  const parts = [...line.windows].sort((a, b) => a.minutes - b.minutes).map((w) => `${w.label} ${w.left}% left${w.resets_in ? ` (again in ${w.resets_in})` : ""}`);
+  const age = ageOf(line, now);
+  return `${name}: ${parts.join(", ")}${age > STALE_S ? `. Read ${Math.round(age / 60)} min ago` : ""}`;
+}
+
+// The Overview's row: each account's rings on the left, its numbers on the right. Null when there is nothing.
+export function quotaRow(t, now = Date.now()) {
+  const lines = quotaShown();
+  if (!lines.length) return null;
+  const one = (line) => h_flex().id(`quota-${line.agent}`).gap(10).items_center().px(12).h(44).rounded(12).bg(t.raised).border(1).border_color(t.border)
+    .tooltip(quotaTip(line, now))
+    .child(rings(t, line, 22, now))
+    .child(v_flex().gap(1)
+      .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(NAMES[line.agent] ?? line.agent))
+      .child(div().text_size(11.5).text_color(t.muted).child(quotaText(line) + (line.windows?.length && stale(line, now) ? " · old" : ""))));
+  return h_flex().id("quota-row").flex_wrap().gap(10).children(lines.map(one));
+}
+
+// The top bar's mark for the shown agent's account: the rings, the numbers in a tooltip. Null without a reading.
+export function quotaMark(t, agent, now = Date.now()) {
+  const line = quotaFor(agent);
+  if (!line) return null;
+  return div().id("quota-mark").size(30).flex_none().flex().items_center().justify_center().tooltip(quotaTip(line, now)).child(rings(t, line, 18, now));
+}
+// For the settings: a line for each account the helper found, "" when it found none or was not asked.
+export function quotaAbout() {
+  return quotaLines().map((l) => `${NAMES[l.agent] ?? l.agent}: ${quotaText(l)}`).join("\n");
+}

@@ -138,3 +138,6 @@ export const openCheck = (path) => call("open-check", ["--path", path]);
 // `chunk`: a long log read the first time comes in parts of about that many bytes, newest first (an older helper reads it
 // whole: its answer has no `more`).
 export const resources = (terminal, since = null, chunk = null) => call("resources", ["--terminal", terminal, "--cache", cachePath(), ...(since ? ["--since", since] : []), ...(chunk ? ["--chunk", String(chunk)] : [])]);
+// What is left of each agent account's quota, as the provider reports it (docs/protocol.md, quota). It reads
+// files on this machine; nothing goes to an agent or over the network. Refused while the setting Usage is off.
+export const quota = () => call("quota", []);
