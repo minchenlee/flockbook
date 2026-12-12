@@ -126,7 +126,7 @@ struct UsageRow: View {
 struct UsageGroup: View {
     @AppStorage(Usage.onKey, store: AppDefaults.store) private var on = true
     @AppStorage(Usage.noticeKey, store: AppDefaults.store) private var notice = true
-    static let about = "What is left of your Claude Code and Codex limits: two rings in the toolbar and a row on the Overview. Only the numbers the provider reports, read from files on this Mac; nothing is estimated or sent. Claude Code reports them through its status line (Agents > Status line). Off: nothing is read. The notice comes when 20%, 10% and 5% of a limit is left."
+    static let about = "What is left of your Claude Code and Codex limits, as the provider reports it: rings in the toolbar, a row on the Overview, a notice at 20%, 10% and 5%. Read from files on this Mac; nothing is estimated or sent. Claude Code needs Agents > Status line on."
 
     var body: some View {
         SettingsGroup("Usage", note: Self.about) {
