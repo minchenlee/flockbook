@@ -524,13 +524,14 @@ impl SessionResolver {
                 ka.cmp(&kb)
             });
             for (n, agent) in ordered {
-                // agy: /new or /resume swaps the presence lock in the same process, so every recheck reads it again.
+                // agy and copilot: /new or /resume swaps the session in the same process, so every recheck reads it again.
                 if let Some(old) = self.cache.get(&n.pane_id) {
                     if let Some(path) = &old.path {
                         if old.pid.is_some()
                             && old.pid == agent.as_ref().map(|a| a.pid)
                             && !self.pid_file_changed(old)
                             && n.kind != "agy"
+                            && n.kind != "copilot"
                             && (!pi_like(&n.kind) || Path::new(path).exists())
                             && !self.waits_for_log(old)
                         {
@@ -1386,13 +1387,14 @@ fn copilot_lock_match(dir: &str, tree: &[i32], after: Date, claimed: &HashSet<St
     folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let pids: HashSet<i32> = tree.iter().copied().collect();
     let lower = after - Duration::seconds(2);
-    let scan = |slice: &[(String, SystemTime)]| -> Vec<String> {
+    let scan = |slice: &[(String, SystemTime)]| -> Vec<(String, SystemTime)> {
         let mut out = vec![];
         for (folder, _) in slice {
             let events = format!("{folder}/events.jsonl");
             if !Path::new(&events).exists() || is_claimed(&events, claimed) {
                 continue;
             }
+            let Some(ev_mtime) = mtime(&events) else { continue };
             let Ok(files) = std::fs::read_dir(folder) else { continue };
             let matched = files.filter_map(|e| e.ok()).any(|e| {
                 let Ok(name) = e.file_name().into_string() else { return false };
@@ -1410,7 +1412,7 @@ fn copilot_lock_match(dir: &str, tree: &[i32], after: Date, claimed: &HashSet<St
                 mtime(&lock_path).is_some_and(|m| DateTime::<Utc>::from(m) >= lower)
             });
             if matched {
-                out.push(events);
+                out.push((events, ev_mtime));
             }
         }
         out
@@ -1420,13 +1422,17 @@ fn copilot_lock_match(dir: &str, tree: &[i32], after: Date, claimed: &HashSet<St
     if hits.is_empty() && folders.len() > first {
         hits = scan(&folders[first..]);
     }
-    match hits.len() {
-        0 => CopilotLock::None,
-        1 => match hits.into_iter().next() {
-            Some(p) => CopilotLock::One(p),
-            None => CopilotLock::None,
-        },
-        _ => CopilotLock::Ambiguous,
+    hits.sort_by_key(|h| std::cmp::Reverse(h.1));
+    match hits.as_slice() {
+        [] => CopilotLock::None,
+        [(p, _)] => CopilotLock::One(p.clone()),
+        [(p, t0), (_, t1), ..] => {
+            if t0.duration_since(*t1).unwrap_or_default() <= std::time::Duration::from_secs(1) {
+                CopilotLock::Ambiguous
+            } else {
+                CopilotLock::One(p.clone())
+            }
+        }
     }
 }
 
