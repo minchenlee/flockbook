@@ -341,33 +341,61 @@ impl SqliteCliDb {
     }
 }
 
-const PART_COLUMNS: &str = "\
-  p.message_id AS message_id, \
-  p.ordinal AS ordinal, \
-  coalesce(json_extract(p.data, '$.type'), '') AS kind, \
-  substr(json_extract(p.data, '$.text'), 1, 262145) AS text, \
-  json_extract(p.data, '$.id') AS call_id, \
-  json_extract(p.data, '$.name') AS tool_name, \
-  json_extract(p.data, '$.state.status') AS status, \
-  substr(json_extract(p.data, '$.state.input'), 1, 8000) AS input, \
-  coalesce(\
-    nullif(\
-      CASE WHEN json_type(p.data, '$.state.content') = 'array' THEN \
-        substr((\
-          SELECT group_concat(substr(json_extract(value, '$.text'), 1, 4100), char(10)) \
-          FROM json_each(p.data, '$.state.content') \
-          WHERE json_extract(value, '$.text') IS NOT NULL\
-        ), 1, 4500) \
-      END, \
-      ''\
-    ), \
-    substr(json_extract(p.data, '$.state.output'), 1, 4500), \
-    substr(json_extract(p.data, '$.state.error'), 1, 4500), \
-    ''\
-  ) AS output, \
-  json_extract(p.data, '$.time.created') AS time_created, \
-  json_extract(p.data, '$.time.ran') AS time_ran, \
-  json_extract(p.data, '$.time.completed') AS time_completed";
+fn part_columns(msg_id_expr: &str, ordinal_expr: &str, data_expr: &str) -> String {
+    format!(
+        "{msg_id_expr} AS message_id, \
+         {ordinal_expr} AS ordinal, \
+         coalesce(json_extract({data_expr}, '$.type'), '') AS kind, \
+         CASE WHEN json_extract({data_expr}, '$.type') = 'text' THEN substr(json_extract({data_expr}, '$.text'), 1, 262145) END AS text, \
+         json_extract({data_expr}, '$.id') AS call_id, \
+         json_extract({data_expr}, '$.name') AS tool_name, \
+         json_extract({data_expr}, '$.state.status') AS status, \
+         CASE WHEN json_type({data_expr}, '$.state.input') = 'object' THEN (\
+           SELECT json_group_object(\
+             k.key, \
+             CASE k.type \
+               WHEN 'text' THEN substr(k.value, 1, 2000) \
+               WHEN 'true' THEN json('true') \
+               WHEN 'false' THEN json('false') \
+               WHEN 'null' THEN NULL \
+               WHEN 'integer' THEN k.value \
+               WHEN 'real' THEN k.value \
+               ELSE CASE WHEN length(k.value) <= 2000 THEN json(k.value) ELSE substr(k.value, 1, 2000) END \
+             END\
+           ) \
+           FROM json_each({data_expr}, '$.state.input') k\
+         ) ELSE substr(json_extract({data_expr}, '$.state.input'), 1, 2000) END AS input, \
+         coalesce(\
+           nullif(\
+             CASE WHEN json_type({data_expr}, '$.state.content') = 'array' THEN \
+               substr((\
+                 SELECT group_concat(\
+                   CASE \
+                     WHEN json_extract(value, '$.text') IS NOT NULL \
+                       THEN substr(json_extract(value, '$.text'), 1, 4100) \
+                     WHEN json_extract(value, '$.type') = 'file' \
+                       THEN '[file: ' || substr(coalesce(nullif(json_extract(value, '$.name'), ''), nullif(json_extract(value, '$.uri'), ''), 'file'), 1, 200) || ']' \
+                   END, \
+                   char(10)\
+                 ) \
+                 FROM json_each({data_expr}, '$.state.content') \
+                 WHERE json_extract(value, '$.text') IS NOT NULL OR json_extract(value, '$.type') = 'file'\
+               ), 1, 4500) \
+             END, \
+             ''\
+           ), \
+           substr(json_extract({data_expr}, '$.state.output'), 1, 4500), \
+           CASE WHEN json_type({data_expr}, '$.state.error') = 'object' \
+                THEN substr(coalesce(nullif(json_extract({data_expr}, '$.state.error.message'), ''), json_extract({data_expr}, '$.state.error')), 1, 4500) \
+                ELSE substr(json_extract({data_expr}, '$.state.error'), 1, 4500) \
+           END, \
+           ''\
+         ) AS output, \
+         json_extract({data_expr}, '$.time.created') AS time_created, \
+         json_extract({data_expr}, '$.time.ran') AS time_ran, \
+         json_extract({data_expr}, '$.time.completed') AS time_completed"
+    )
+}
 
 #[derive(Deserialize)]
 struct SeqRow {
@@ -445,17 +473,31 @@ impl Db for SqliteCliDb {
         if !valid_sql_id(sid) {
             return Err(DbError::OpenFailed("invalid session id".into()));
         }
+        let part_cols = part_columns("p.message_id", "p.ordinal", "p.data");
+        let inline_cols = part_columns("m.id", "CAST(je.key AS INTEGER)", "je.value");
         let sql = format!(
-            "SELECT {PART_COLUMNS} \
-             FROM session_part p \
-             JOIN session_message m ON m.id = p.message_id \
-             WHERE m.session_id = '{sid}' AND m.seq >= {lo_seq} AND m.seq <= {hi_seq} \
-             ORDER BY m.seq ASC, p.ordinal ASC;"
+            "SELECT message_id, ordinal, kind, text, call_id, tool_name, status, input, output, time_created, time_ran, time_completed \
+             FROM (\
+               SELECT m.seq AS _seq, {part_cols} \
+               FROM session_part p \
+               JOIN session_message m ON m.id = p.message_id \
+               WHERE m.session_id = '{sid}' AND m.seq >= {lo_seq} AND m.seq <= {hi_seq} \
+               UNION ALL \
+               SELECT m.seq AS _seq, {inline_cols} \
+               FROM session_message m, json_each(m.data, '$.content') je \
+               WHERE m.session_id = '{sid}' AND m.seq >= {lo_seq} AND m.seq <= {hi_seq} \
+                 AND m.type = 'assistant' \
+                 AND json_type(m.data, '$.content') = 'array' \
+                 AND NOT EXISTS (SELECT 1 FROM session_part sp WHERE sp.message_id = m.id)\
+             ) \
+             ORDER BY _seq ASC, ordinal ASC;"
         );
         self.query(&sql)
     }
 
     fn parts_by_keys(&self, keys: &[(String, i64)]) -> Result<Vec<PartRow>, DbError> {
+        // Inline content (session_message.data.content[]) only exists in legacy completed sessions
+        // before session_part; open/late calls refreshed here only come from live session_part rows.
         if keys.is_empty() {
             return Ok(Vec::new());
         }
@@ -464,13 +506,14 @@ impl Db for SqliteCliDb {
                 return Err(DbError::OpenFailed("invalid message id".into()));
             }
         }
+        let part_cols = part_columns("p.message_id", "p.ordinal", "p.data");
         let values: Vec<String> = keys
             .iter()
             .map(|(mid, ord)| format!("('{mid}',{ord})"))
             .collect();
         let sql = format!(
             "WITH keys(mid, ord) AS (VALUES {}) \
-             SELECT {PART_COLUMNS} \
+             SELECT {part_cols} \
              FROM session_part p \
              JOIN keys k ON p.message_id = k.mid AND p.ordinal = k.ord;",
             values.join(",")
