@@ -626,39 +626,16 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let db_file = dir.path().join("opencode.db");
-        let schema = r#"
-            CREATE TABLE session_v2 (
-                id TEXT PRIMARY KEY,
-                parent_id TEXT,
-                directory TEXT NOT NULL,
-                time_created INTEGER NOT NULL,
-                time_updated INTEGER NOT NULL,
-                time_archived INTEGER,
-                time_busy INTEGER,
-                time_idle INTEGER,
-                revert TEXT
-            );
-            CREATE TABLE session_message (
-                id TEXT PRIMARY KEY,
-                session_id TEXT NOT NULL,
-                seq INTEGER NOT NULL,
-                time_created INTEGER NOT NULL,
-                time_updated INTEGER NOT NULL,
-                data TEXT NOT NULL
-            );
-            CREATE TABLE session_part (
-                message_id TEXT NOT NULL,
-                ordinal INTEGER NOT NULL,
-                data TEXT NOT NULL,
-                PRIMARY KEY (message_id, ordinal)
-            );
-            INSERT INTO session_v2 VALUES ('ses_root', NULL, '/work/repo', 1000, 5000, NULL, 4000, 4500, '{"messageID":"msg_2"}');
-            INSERT INTO session_v2 VALUES ('ses_sub', 'ses_root', '/work/repo', 2000, 3000, NULL, NULL, NULL, NULL);
-            INSERT INTO session_message VALUES ('msg_1', 'ses_root', 10, 1000, 1000, '{"type":"user","time":1001,"text":"hi","files":["a.rs"]}');
-            INSERT INTO session_message VALUES ('msg_2', 'ses_root', 25, 2000, 2500, '{"type":"assistant","time":{"created":2000,"completed":2500},"model":{"providerID":"openai","id":"gpt-5"}}');
-            INSERT INTO session_part VALUES ('msg_2', 0, '{"type":"text","text":"Working"}');
-            INSERT INTO session_part VALUES ('msg_2', 1, '{"type":"tool","id":"functions.bash:0","name":"bash","state":{"status":"completed","input":{"command":"pwd"},"content":[{"type":"text","text":"/work/repo"}]},"time":{"created":2100,"ran":2150,"completed":2200}}');
-        "#;
+        let schema = format!(
+            "{}{}{}{}{}{}",
+            crate::opencode::testdb::SCHEMA,
+            crate::opencode::testdb::session("ses_root", None, "/work/repo", 1000, 5000, None, Some(4000), Some(4500), Some(r#"{"messageID":"msg_2"}"#)),
+            crate::opencode::testdb::session("ses_sub", Some("ses_root"), "/work/repo", 2000, 3000, None, None, None, None),
+            crate::opencode::testdb::message("msg_1", "ses_root", "user", 10, 1000, 1000, r#"{"time":{"created":1001},"text":"hi","files":["a.rs"],"agents":[]}"#),
+            crate::opencode::testdb::message("msg_2", "ses_root", "assistant", 25, 2000, 2500, r#"{"time":{"created":2000,"completed":2500},"model":{"providerID":"openai","id":"gpt-5"},"content":[]}"#),
+            crate::opencode::testdb::part("msg_2", "ses_root", 0, "text", None, 2000, 2000, r#"{"type":"text","text":"Working"}"#)
+                + &crate::opencode::testdb::part("msg_2", "ses_root", 1, "tool", Some("functions.bash:0"), 2100, 2200, r#"{"type":"tool","id":"functions.bash:0","name":"bash","state":{"status":"completed","input":{"command":"pwd"},"content":[{"type":"text","text":"/work/repo"}]},"time":{"created":2100,"ran":2150,"completed":2200}}"#),
+        );
         let out = std::process::Command::new(sqlite)
             .args(["-init", "/dev/null", "-batch", "-bail"])
             .arg(&db_file)

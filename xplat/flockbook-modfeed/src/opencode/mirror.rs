@@ -1813,15 +1813,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db_file = dir.path().join("opencode.db");
         let mdir = dir.path().join("opencode");
-        let schema = r#"
-            CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, time_archived INTEGER, time_busy INTEGER, time_idle INTEGER, revert TEXT);
-            CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
-            CREATE TABLE session_part (message_id TEXT NOT NULL, ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal));
-            INSERT INTO session_v2 VALUES ('ses_real1', NULL, '/w/r', 1000, 3000, NULL, 2000, 3000, NULL);
-            INSERT INTO session_message VALUES ('msg_1', 'ses_real1', 10, 1000, 1000, '{"type":"user","time":1000,"text":"hello"}');
-            INSERT INTO session_message VALUES ('msg_2', 'ses_real1', 20, 2000, 3000, '{"type":"assistant","time":{"created":2000,"completed":3000},"model":{"providerID":"anthropic","id":"claude-opus-4"}}');
-            INSERT INTO session_part VALUES ('msg_2', 0, '{"type":"text","text":"world"}');
-        "#;
+        let schema = format!(
+            "{}{}{}{}{}",
+            crate::opencode::testdb::SCHEMA,
+            crate::opencode::testdb::session("ses_real1", None, "/w/r", 1000, 3000, None, Some(2000), Some(3000), None),
+            crate::opencode::testdb::message("msg_1", "ses_real1", "user", 10, 1000, 1000, r#"{"time":{"created":1000},"text":"hello","files":[],"agents":[]}"#),
+            crate::opencode::testdb::message("msg_2", "ses_real1", "assistant", 20, 2000, 3000, r#"{"time":{"created":2000,"completed":3000},"model":{"providerID":"anthropic","id":"claude-opus-4"},"content":[]}"#),
+            crate::opencode::testdb::part("msg_2", "ses_real1", 0, "text", None, 2000, 2000, r#"{"type":"text","text":"world"}"#),
+        );
         let out = std::process::Command::new(sqlite)
             .args(["-init", "/dev/null", "-batch", "-bail"])
             .arg(&db_file)

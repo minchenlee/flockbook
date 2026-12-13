@@ -3,6 +3,8 @@
 pub mod db;
 pub mod mirror;
 pub mod pick;
+#[cfg(test)]
+pub(crate) mod testdb;
 
 fn next_env_key_offset(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
