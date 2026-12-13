@@ -5,7 +5,7 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
-import { PaletteView, score, matches, entries } from "../mods/flockbook/palette.js";
+import { PaletteView, score, matches, entries, grouped, windowOf, groupOf, ROW_H, HEAD_H, SHOWN } from "../mods/flockbook/palette.js";
 import { togglePalette, KEY_PALETTE } from "../mods/flockbook/state.js";
 import { command } from "../mods/flockbook/top.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
@@ -94,4 +94,31 @@ test("a command row runs the command", () => {
   assert.deepEqual(log.run.at(-1), ["layout.select", { stack: "screen", child: "overview" }]);
   v.go(entries().find((e) => e.id === "cmd-tab.new"), fakeCx());
   assert.deepEqual(log.run.at(-1), ["tab.new", {}]);
+});
+
+test("the rows under headers: each kind by its name; typed, the best match's group first", () => {
+  const pr = { id: "res-0", kind: "pr", title: "Release checklist", sub: "https://github.com/a/b/pull/7" };
+  const old = { id: "session-claude-1", kind: "session", title: "Write the release notes", sub: "History · ~/w/docs" };
+  const all = entries([pr, old]);
+  assert.deepEqual([...new Set(grouped(all, "").map(groupOf))], ["Tabs", "Workspaces", "Commands", "From this agent", "History"]);
+  const rel = grouped(all, "rel");
+  assert.equal(rel[0].title, matches(all, "rel")[0].title, "the first row is the best match of all");
+  const groups = rel.map(groupOf);
+  assert.deepEqual(groups, [...groups].sort((a, b) => groups.indexOf(a) - groups.indexOf(b)), "a group's rows are together");
+  // What is drawn: headers and rows in the height of SHOWN rows, the chosen row and its header among them.
+  const height = (w) => w.reduce((n, x) => n + (x.head ? HEAD_H : ROW_H), 0);
+  const list = grouped(all, "");
+  for (const at of [0, 3, list.length - 1]) {
+    const w = windowOf(list, at);
+    assert.ok(height(w) <= SHOWN * ROW_H);
+    assert.ok(w.some((x) => x.i === at), `row ${at} is drawn`);
+    assert.ok(!w.at(-1).head, "no header alone at the end");
+  }
+  assert.deepEqual(windowOf(list, 0)[0], { head: "Tabs" });
+  assert.deepEqual(windowOf([], 0), []);
+  const v = new PaletteView(fakeCx());
+  const el = v.render(fakeCx());
+  assert.ok(byId(el, "pal-head-Tabs") && byId(el, "pal-head-Workspaces"));
+  v.input.set_value("overv");
+  assert.equal(textOf(byId(v.render(fakeCx()), "pal-head-Commands")), "Commands");
 });

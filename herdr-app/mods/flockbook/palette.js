@@ -11,7 +11,7 @@ import { command, statusMark } from "./top.js";
 import { openItem, term } from "./resources.js";
 import { openQuotaCard, quotaLines } from "./quota.js";
 
-export const ROW_H = 34, SHOWN = 9;
+export const ROW_H = 34, SHOWN = 9, HEAD_H = 24;
 // The Flockbook commands: what the keys in keys.json do, by name.
 export const COMMANDS = [
   { c: "needs", label: "Needs you", keys: "⌘⇧I" },
@@ -85,6 +85,35 @@ export function matches(list, typed) {
   }).filter(Boolean).sort((x, y) => y.sc - x.sc || x.i - y.i).map((x) => x.e);
 }
 
+// The header each row is listed under: what the row is.
+export const GROUPS = ["Tabs", "Workspaces", "Commands", "From this agent", "History"];
+export const groupOf = (e) => (e.kind === "tab" ? "Tabs" : e.kind === "space" ? "Workspaces" : e.kind === "command" ? "Commands" : e.kind === "session" ? "History" : "From this agent");
+// The matches under their headers. Nothing typed: the groups in their own order. Typed: the group with the best
+// match first, and in a group the best match first, so the first row is still the best match of all.
+export function grouped(list, typed) {
+  const rows = matches(list, typed);
+  const order = String(typed ?? "").trim() ? [...new Set(rows.map(groupOf))] : GROUPS;
+  return order.flatMap((g) => rows.filter((e) => groupOf(e) === g));
+}
+// What is drawn around the chosen row `at`: headers ({ head }) and rows ({ e, i }), as many as fit in the height of
+// SHOWN rows. A group's header shows whenever its first row does.
+export function windowOf(rows, at) {
+  const items = [];
+  rows.forEach((e, i) => { if (i === 0 || groupOf(rows[i - 1]) !== groupOf(e)) items.push({ head: groupOf(e) }); items.push({ e, i }); });
+  if (!items.length) return [];
+  const h = (x) => (x.head ? HEAD_H : ROW_H), room = SHOWN * ROW_H;
+  let from = Math.max(0, items.findIndex((x) => x.i === at)), to = from + 1, used = h(items[from]);
+  // Up to the row's header first, then down, then up again.
+  if (from > 0 && items[from - 1].head) { from--; used += HEAD_H; }
+  for (;;) {
+    if (to < items.length && used + h(items[to]) <= room) { used += h(items[to]); to++; }
+    else if (from > 0 && used + h(items[from - 1]) <= room) { from--; used += h(items[from]); }
+    else break;
+  }
+  if (items[to - 1]?.head) to--;   // a header alone at the end says nothing
+  return items.slice(from, to);
+}
+
 const KIND_ICON = { space: "grid", command: "sliders", pr: "branch", issue: "message", link: "globe", doc: "file-text", cmd: "terminal" };
 
 export class PaletteView {
@@ -108,7 +137,7 @@ export class PaletteView {
     });
   }
 
-  rows() { return matches(entries(this.extra), this.input.value()); }
+  rows() { return grouped(entries(this.extra), this.input.value()); }
 
   close() {
     if (shared(KEY_PALETTE) === this.overlay) setShared(KEY_PALETTE, null);
@@ -132,8 +161,9 @@ export class PaletteView {
     const t = theme();
     const rows = this.rows();
     if (this.at >= rows.length) this.at = Math.max(0, rows.length - 1);
-    // The window of rows around the chosen one (a mod draws no scroll position of its own here).
-    const from = Math.max(0, Math.min(this.at - Math.floor(SHOWN / 2), rows.length - SHOWN));
+    // The rows around the chosen one, under their headers (a mod draws no scroll position of its own here).
+    const shown = windowOf(rows, this.at);
+    const head = (name) => div().id(`pal-head-${name}`).h(HEAD_H).px(10).flex().items_end().pb(4).flex_none().text_size(11).font_semibold().text_color(t.muted).child(name);
     const mark = (e) => (e.kind === "tab" ? statusMark(e.status, t) : svg(icon(KIND_ICON[e.kind] ?? "link")).size(14).text_color(t.muted));
     const row = (e, i) => h_flex().id(`pal-${e.id}`).h(ROW_H).px(10).gap(10).items_center().rounded(8).flex_none()
       .when(i === this.at, (el) => el.bg(t.selected))
@@ -154,10 +184,10 @@ export class PaletteView {
         .child(svg(icon("search")).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().text_size(14).text_color(t.foreground))))
       .child(v_flex().id("palette-list").flex_1().min_h(0).gap(1)
-        .children(rows.slice(from, from + SHOWN).map((e, i) => row(e, from + i)))
+        .children(shown.map((x) => (x.head ? head(x.head) : row(x.e, x.i))))
         .when(!rows.length, (el) => el.child(div().p(12).text_size(13).text_color(t.muted).child("Nothing matches."))))
       .child(h_flex().h(20).px(6).flex_none().text_size(11.5).text_color(t.dim)
-        .child(div().flex_1().child(rows.length > SHOWN ? `${this.at + 1} of ${rows.length}` : ""))
+        .child(div().flex_1().child(shown.filter((x) => x.e).length < rows.length ? `${this.at + 1} of ${rows.length}` : ""))
         .child("↑↓ move · Enter go · Esc close"));
   }
 }
