@@ -158,12 +158,12 @@ pub fn valid_session_id(id: &str) -> bool {
 
 pub fn db_path(agent_env: &str, home: &str) -> PathBuf {
     if let Some(xdg) = env_value_last(agent_env, "XDG_DATA_HOME") {
-        let base = if xdg == "/" {
-            "/"
-        } else {
-            xdg.trim_end_matches('/')
-        };
-        if !base.is_empty() {
+        if xdg.starts_with('/') {
+            let base = if xdg == "/" {
+                "/"
+            } else {
+                xdg.trim_end_matches('/')
+            };
             return Path::new(base).join("opencode").join("opencode.db");
         }
     }
@@ -235,6 +235,9 @@ fn run_sqlite3(db_path: &Path, sql: &str) -> Result<Vec<u8>, DbError> {
     use std::process::{Command, Stdio};
 
     let bin = find_sqlite3().ok_or(DbError::NotFound)?;
+    if !db_path.is_absolute() {
+        return Err(DbError::OpenFailed("database path must be absolute".into()));
+    }
     if !db_path.exists() {
         return Err(DbError::OpenFailed("database file does not exist".into()));
     }
@@ -500,6 +503,29 @@ mod tests {
             ),
             PathBuf::from("/home/bob/.local/share/opencode/opencode.db")
         );
+        // Relative or dash-leading XDG_DATA_HOME must be ignored.
+        assert_eq!(
+            db_path("opencode XDG_DATA_HOME=relative/dir", "/home/bob"),
+            PathBuf::from("/home/bob/.local/share/opencode/opencode.db")
+        );
+        assert_eq!(
+            db_path("opencode XDG_DATA_HOME=-readonly", "/home/bob"),
+            PathBuf::from("/home/bob/.local/share/opencode/opencode.db")
+        );
+    }
+
+    #[test]
+    fn non_absolute_db_path_is_refused() {
+        let db = SqliteCliDb::new(PathBuf::from("-evil.db"));
+        assert!(matches!(
+            db.sessions(),
+            Err(DbError::OpenFailed(_)) | Err(DbError::NotFound) | Err(DbError::NotSupported)
+        ));
+        let db_rel = SqliteCliDb::new(PathBuf::from("relative/opencode.db"));
+        assert!(matches!(
+            db_rel.sessions(),
+            Err(DbError::OpenFailed(_)) | Err(DbError::NotFound) | Err(DbError::NotSupported)
+        ));
     }
 
     #[test]
