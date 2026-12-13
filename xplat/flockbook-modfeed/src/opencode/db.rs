@@ -373,13 +373,18 @@ impl SqliteCliDb {
     }
 }
 
-fn part_columns(msg_id_expr: &str, ordinal_expr: &str, data_expr: &str) -> String {
+fn part_columns(
+    msg_id_expr: &str,
+    ordinal_expr: &str,
+    call_id_expr: &str,
+    data_expr: &str,
+) -> String {
     format!(
         "{msg_id_expr} AS message_id, \
          {ordinal_expr} AS ordinal, \
          coalesce(json_extract({data_expr}, '$.type'), '') AS kind, \
          CASE WHEN json_extract({data_expr}, '$.type') = 'text' THEN substr(json_extract({data_expr}, '$.text'), 1, 262145) END AS text, \
-         json_extract({data_expr}, '$.id') AS call_id, \
+         {call_id_expr} AS call_id, \
          json_extract({data_expr}, '$.name') AS tool_name, \
          json_extract({data_expr}, '$.state.status') AS status, \
          CASE WHEN json_type({data_expr}, '$.state.input') = 'object' THEN (\
@@ -506,8 +511,18 @@ impl Db for SqliteCliDb {
         if !valid_sql_id(sid) {
             return Err(DbError::OpenFailed("invalid session id".into()));
         }
-        let part_cols = part_columns("p.message_id", "p.ordinal", "p.data");
-        let inline_cols = part_columns("m.id", "CAST(je.key AS INTEGER)", "je.value");
+        let part_cols = part_columns(
+            "p.message_id",
+            "p.ordinal",
+            "json_extract(p.data, '$.id')",
+            "p.data",
+        );
+        let inline_cols = part_columns(
+            "m.id",
+            "CAST(je.key AS INTEGER)",
+            "CASE WHEN nullif(json_extract(je.value, '$.id'), '') IS NOT NULL THEN m.id || ':' || json_extract(je.value, '$.id') END",
+            "je.value",
+        );
         let sql = format!(
             "SELECT message_id, ordinal, kind, text, call_id, tool_name, status, input, output, time_created, time_ran, time_completed \
              FROM (\
@@ -539,7 +554,12 @@ impl Db for SqliteCliDb {
                 return Err(DbError::OpenFailed("invalid message id".into()));
             }
         }
-        let part_cols = part_columns("p.message_id", "p.ordinal", "p.data");
+        let part_cols = part_columns(
+            "p.message_id",
+            "p.ordinal",
+            "json_extract(p.data, '$.id')",
+            "p.data",
+        );
         let values: Vec<String> = keys
             .iter()
             .map(|(mid, ord)| format!("('{mid}',{ord})"))
@@ -1021,7 +1041,7 @@ mod tests {
         assert_eq!(parts[2].message_id, "msg_2");
         assert_eq!(parts[2].ordinal, 2);
         assert_eq!(parts[2].kind, "tool");
-        assert_eq!(parts[2].call_id.as_deref(), Some("call_inline_1"));
+        assert_eq!(parts[2].call_id.as_deref(), Some("msg_2:call_inline_1"));
         assert_eq!(parts[2].output.as_deref(), Some("[file: out.txt]"));
         let parsed_in: serde_json::Value =
             serde_json::from_str(parts[2].input.as_deref().unwrap()).expect("valid JSON input");
@@ -1029,7 +1049,7 @@ mod tests {
 
         assert_eq!(parts[3].message_id, "msg_2");
         assert_eq!(parts[3].ordinal, 3);
-        assert_eq!(parts[3].call_id.as_deref(), Some("call_inline_2"));
+        assert_eq!(parts[3].call_id.as_deref(), Some("msg_2:call_inline_2"));
         assert_eq!(parts[3].output.as_deref(), Some("command failed"));
 
         assert_eq!(parts[4].message_id, "msg_3");
