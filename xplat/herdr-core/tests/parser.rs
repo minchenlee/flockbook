@@ -1296,4 +1296,17 @@ fn copilot() {
             && tcalls[1].output.as_deref() == Some("fallback content"),
         "copilot: string arguments, mcpServerName/mcpToolName, detailedContent {tcalls:?}"
     );
+
+    // Top-level checkpoint: true is skipped; checkpoint: false is kept.
+    let ck_lines = vec![
+        cp(Some("ck1"), "2026-11-05T10:07:00.000Z", "user.message", json!({"content": "replayed"}), Some(("checkpoint", json!(true)))),
+        cp(Some("ck2"), "2026-11-05T10:07:01.000Z", "assistant.message", json!({"content": "replayed reply"}), Some(("checkpoint", json!(true)))),
+        cp(Some("ck3"), "2026-11-05T10:07:02.000Z", "user.message", json!({"content": "live prompt"}), Some(("checkpoint", json!(false)))),
+    ];
+    let ck_items = parse(&ck_lines);
+    check!(
+        describe(&ck_items) == ["user:live prompt"],
+        "copilot: checkpoint=true skipped {:?}",
+        describe(&ck_items)
+    );
 }
