@@ -1361,6 +1361,22 @@ mod tests {
         }
     }
 
+    fn other_msg(id: &str, seq: i64, ts: i64, kind: &str) -> MessageRow {
+        MessageRow {
+            id: id.into(),
+            seq,
+            time_created: ts,
+            time_updated: ts,
+            kind: kind.into(),
+            text: None,
+            files: 0,
+            msg_created: Some(ts),
+            completed: None,
+            provider_id: None,
+            model_id: None,
+        }
+    }
+
     fn text_part(mid: &str, ord: i64, text: &str) -> PartRow {
         PartRow {
             message_id: mid.into(),
@@ -1973,5 +1989,211 @@ mod tests {
             }
             other => panic!("expected tool chips, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn synthetic_and_model_switched_do_not_finish_assistant_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("oc.db");
+        let mdir = dir.path().join("opencode");
+        let (db, shared, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_1")],
+            messages: vec![
+                asst_msg("msg_1", 10, 1000, None),
+                other_msg("msg_2", 20, 1500, "synthetic"),
+            ],
+            parts: vec![tool_part(
+                "msg_1",
+                0,
+                "c1",
+                "bash",
+                "running",
+                "{\"command\":\"sleep 1\"}",
+                "",
+            )],
+            ..Default::default()
+        });
+        let s1 = sync("ses_1", &db_file, &mdir, &db, 2000);
+        let p = s1.path.unwrap();
+        let items1 = parse_mirror(&p);
+        assert!(
+            items1
+                .iter()
+                .any(|i| matches!(i.kind, ItemKind::PermissionRequest(_))),
+            "synthetic message must not interrupt running call: {items1:?}"
+        );
+
+        {
+            let mut d = shared.lock().unwrap();
+            d.parts[0] = tool_part(
+                "msg_1",
+                0,
+                "c1",
+                "bash",
+                "completed",
+                "{\"command\":\"sleep 1\"}",
+                "slept",
+            );
+            d.parts.push(tool_part(
+                "msg_1",
+                1,
+                "c2",
+                "bash",
+                "completed",
+                "{\"command\":\"echo ok\"}",
+                "ok",
+            ));
+            d.parts.push(text_part("msg_1", 2, "after notice"));
+            d.messages[0].completed = Some(2500);
+            d.messages.push(asst_msg("msg_3", 30, 3000, None));
+            d.messages.push(other_msg("msg_4", 40, 3500, "model-switched"));
+            d.parts.push(text_part("msg_3", 0, "draft"));
+        }
+        let _ = sync("ses_1", &db_file, &mdir, &db, 4000);
+        let items2 = parse_mirror(&p);
+        assert!(
+            items2.iter().any(|i| matches!(
+                &i.kind,
+                ItemKind::ToolChips(c)
+                    if c.iter().flat_map(|x| &x.calls).any(|call| call.output.as_deref() == Some("ok"))
+            )),
+            "parts appended after synthetic must not be lost: {items2:?}"
+        );
+        assert!(
+            items2
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::AssistantText(t) if t == "after notice")),
+            "text after synthetic must appear: {items2:?}"
+        );
+        assert!(
+            !items2
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::AssistantText(t) if t == "draft")),
+            "model-switched must not finish msg_3 early: {items2:?}"
+        );
+
+        {
+            let mut d = shared.lock().unwrap();
+            d.parts.push(text_part("msg_3", 1, "final"));
+            d.messages.push(user_msg("msg_5", 50, 4500, "thanks"));
+        }
+        let _ = sync("ses_1", &db_file, &mdir, &db, 6000);
+        let items3 = parse_mirror(&p);
+        assert!(
+            items3
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::AssistantText(t) if t == "draft")),
+            "draft from msg_3 must appear once finished: {items3:?}"
+        );
+        assert!(
+            items3
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::AssistantText(t) if t == "final")),
+            "part added after model-switched must not be lost: {items3:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_sqlite3_failed_compaction_omits_status_and_completed_writes_it() {
+        let sqlite = crate::opencode::db::find_sqlite3().expect("sqlite3 must exist on unix");
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("opencode.db");
+        let mdir = dir.path().join("opencode");
+        let schema = format!(
+            "{}{}{}{}",
+            crate::opencode::testdb::SCHEMA,
+            crate::opencode::testdb::session(
+                "ses_cmp1",
+                None,
+                "/w/r",
+                1000,
+                3000,
+                None,
+                Some(2000),
+                Some(3000),
+                None,
+            ),
+            crate::opencode::testdb::message(
+                "msg_1",
+                "ses_cmp1",
+                "compaction",
+                10,
+                1000,
+                1000,
+                r#"{"time":{"created":1000},"reason":"manual","status":"failed","error":{"message":"err","type":"Error"}}"#,
+            ),
+            crate::opencode::testdb::message(
+                "msg_2",
+                "ses_cmp1",
+                "compaction",
+                20,
+                2000,
+                2500,
+                r#"{"time":{"created":2000},"reason":"auto","status":"completed","summary":"done"}"#,
+            ),
+        );
+        let out = std::process::Command::new(sqlite)
+            .args(["-init", "/dev/null", "-batch", "-bail"])
+            .arg(&db_file)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                if let Some(mut s) = c.stdin.take() {
+                    s.write_all(schema.as_bytes())?;
+                }
+                c.wait_with_output()
+            })
+            .unwrap();
+        assert!(out.status.success());
+
+        let db = SqliteCliDb::new(db_file.clone());
+        let s = sync("ses_cmp1", &db_file, &mdir, &db, 5000);
+        let p = s.path.unwrap();
+        let items = parse_mirror(&p);
+        assert_eq!(items.len(), 1, "only completed compaction emits status: {items:?}");
+        assert!(matches!(&items[0].kind, ItemKind::Status(t) if t == "Context compacted"));
+        assert_eq!(items[0].id, "oc-msg_2");
+    }
+
+    #[test]
+    fn crash_between_append_and_progress_write_truncates_tmp_without_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("oc.db");
+        let mdir = dir.path().join("opencode");
+        let msgs: Vec<MessageRow> = (1..=45)
+            .map(|i| user_msg(&format!("msg_{i}"), i * 10, 1000 + i, &format!("m{i}")))
+            .collect();
+        let (db, _, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_1")],
+            messages: msgs,
+            ..Default::default()
+        });
+        let s1 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 2000, 2);
+        assert_eq!(s1.path, None);
+
+        // Simulate crash after appending an extra batch to .tmp before saving state.building.
+        let tmp = mdir.join("ses_1.1.jsonl.tmp");
+        let mut raw = std::fs::read(&tmp).unwrap();
+        let dup_line = serde_json::to_string(&json!({
+            "oc": 1,
+            "k": "user",
+            "id": "msg_41",
+            "ts": 1041,
+            "text": "m41",
+            "files": 0,
+        }))
+        .unwrap();
+        raw.extend_from_slice(dup_line.as_bytes());
+        raw.push(b'\n');
+        std::fs::write(&tmp, &raw).unwrap();
+
+        let s2 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 2100, 2);
+        let p1 = s2.path.unwrap();
+        let items = parse_mirror(&p1);
+        assert_eq!(items.len(), 45, "no duplicate rows after crash resume");
     }
 }
