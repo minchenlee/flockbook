@@ -26,11 +26,13 @@ pub struct Config {
     pub summary_model: Option<String>,
     /// `quota: "off"`: `quota` reads nothing. On unless set to off.
     pub quota: bool,
+    /// `history: "off"`: `history` and `history-show` read nothing. On unless set to off.
+    pub history: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { check_updates: true, remote_never: false, phone_user: String::new(), phone_port: 8787, phone_read_only: false, summaries: false, summary_by: "own".into(), summary_model: None, quota: true }
+        Config { check_updates: true, remote_never: false, phone_user: String::new(), phone_port: 8787, phone_read_only: false, summaries: false, summary_by: "own".into(), summary_model: None, quota: true, history: true }
     }
 }
 
@@ -59,6 +61,7 @@ pub fn parse(text: &str) -> Config {
         summary_by: m.get("summary_by").and_then(Value::as_str).filter(|b| crate::summary::PROGRAMS.contains(b)).unwrap_or("own").to_string(),
         summary_model: m.get("summary_model").and_then(Value::as_str).and_then(crate::summary::model_name),
         quota: m.get("quota").and_then(Value::as_str) != Some("off"),
+        history: m.get("history").and_then(Value::as_str) != Some("off"),
     }
 }
 

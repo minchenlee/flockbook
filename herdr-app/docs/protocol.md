@@ -57,6 +57,8 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `summary-models` | `--by <claude\|codex\|pi>` (Rust sidecar only) | `models` |
 | `summary-usage` | `--cache <file> [--since <ms>]…` (Rust sidecar only) | one `summary-usage` per `--since` |
 | `quota` | (Rust sidecar only; this machine) | one `quota` per agent program found here, only with the setting `quota` on |
+| `history` | `[--folder <cwd>] [--limit <n>]` (Rust sidecar only; this machine) | one `session` per conversation, newest first, only with the setting `history` on |
+| `history-show` | `--path <log>` (Rust sidecar only; this machine) | `shown`, then one `turn` per message |
 | `resources` | `--terminal <addr>` `[--since <cursor>]` `[--cache <file>]` (Rust sidecar only) | one `res` per resource; `end` has `cursor` and `full` |
 | `open-check` | `--path <file>` (Rust sidecar only; this machine) | `openable` |
 | `picture` | `--log <file> --pic <json> --dir <folder>` and `--box <w>x<h>`, `--view` or `--full` (Rust sidecar only; this machine) | `picture` |
@@ -165,12 +167,13 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `universal-a
 | `remote-off` | The person chose Never for the helper on other machines (config.json `remote_helper`). Nothing ran there. |
 | `remote_failed` | hc could not run it there: unknown machine, no answer in 30 s, or too much output. |
 | `quota-off` | `quota`: the person turned Usage off (config.json `quota`). Nothing was read. |
+| `history-off` | `history`, `history-show`: the person turned History off (config.json `history`). Nothing was read. |
 | `checksum` | `helper install`: the file is not the one the user said yes to, or it arrived changed. Nothing was installed. |
 
 ### `version`
 
 ```json
-{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search","picture","quota"],"release":"0.9.0","type":"version"}
+{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search","picture","quota","history","history-show"],"release":"0.9.0","type":"version"}
 ```
 
 `commands`: the commands this sidecar has. The mod hides actions whose command is missing.
@@ -441,6 +444,34 @@ each agent program found here (Claude Code: its config folder exists; Codex: `~/
 | `models[]` | Codex only, when its logs have them: the limits that are one model's own (a `limit_id` other than `codex`), newest reading of each: `id`, `name` (the provider's `limit_name`, or `null`), `at`, `age`, `windows[]` as above. |
 
 Error: `quota-off`.
+
+### `history` (`session`) and `history-show` (`shown`, `turn`)
+
+The conversations Claude Code and Codex kept on this machine, from their own logs (Claude Code:
+`<config folder>/projects/*/*.jsonl`, without the side conversations of sub-agents; Codex:
+`~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`). Nothing is changed, nothing goes to an agent or over
+the network. `--folder` keeps the conversations that ran in exactly that folder; `--limit` is 200 when left out.
+
+```json
+{"agent":"claude","at":1797000000000,"cwd":"/w/app","fork":["claude","--resume","1111-aaaa","--fork-session"],"id":"1111-aaaa","path":"/home/me/.claude/projects/-w-app/1111-aaaa.jsonl","resume":["claude","--resume","1111-aaaa"],"title":"Fix the login flow","type":"session"}
+```
+
+| Field | Meaning |
+|---|---|
+| `agent` | `claude` or `codex`. |
+| `id` | The agent's own id of the conversation. |
+| `cwd` | The folder it ran in, or `null`. |
+| `title` | The start of the person's first message (one line), or `null`. |
+| `at` | When the log last changed (Unix milliseconds). |
+| `path` | The log; `history-show` takes it. |
+| `resume`, `fork` | The agent's own command (argv) that goes on with the conversation, and the one that starts a new conversation from it; `null` when the agent has none (Codex: no `fork`). The mod runs it in a new tab in `cwd`. |
+
+`history-show` answers for a `.jsonl` file inside those two folders only (after links are followed); anything else
+is the error `read`. `shown` has `agent` and `earlier` (true when older messages were left out); then the last 60
+messages, oldest first: `turn` with `role` (`user` or `assistant`), `text` (at most 4000 characters), `at`
+(Unix milliseconds or `null`) and `tools` (how many tools that answer used, when any).
+
+Errors: `history-off`, `read`.
 
 ### `glance` (`glance`)
 

@@ -31,7 +31,7 @@
 //! A terminal `m/tN` on another machine: the command runs there, in the helper there (`remote`). Rust only.
 
 use crate::protocol::{JsonLines, PROTOCOL_VERSION, SIDECAR_VERSION};
-use crate::{cards, config, feed, glance, locate, paste, phone, queue, quota, remote, status, summary, update};
+use crate::{cards, config, feed, glance, history, locate, paste, phone, queue, quota, remote, status, summary, update};
 use herdr_core::hc::{HcClient, HcSession};
 use herdr_core::PaneScreen;
 use herdr_core::resolver::SessionResolver;
@@ -93,7 +93,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -199,6 +199,23 @@ pub fn run(argv: &[String]) -> String {
             match done {
                 Ok(()) => r.finish(true),
                 Err((code, message)) => r.fail(code, &message),
+            }
+        }
+        "history" | "history-show" => {
+            // The conversations Claude Code and Codex kept on this computer. Files are only read.
+            if !config::load(config::dir(home().as_deref()).as_deref()).history {
+                return r.fail("history-off", history::HISTORY_OFF);
+            }
+            let env = herdr_core::hc::session::process_env();
+            if cmd == "history" {
+                let limit = opt("--limit").and_then(|l| l.parse().ok()).unwrap_or(history::DEFAULT_LIMIT);
+                history::run(&env, opt("--folder").as_deref(), limit, &mut r.out);
+                return r.finish(true);
+            }
+            let Some(path) = opt("--path") else { return r.fail("usage", "history-show needs --path <log>") };
+            match history::show(&env, Path::new(&path), &mut r.out) {
+                Ok(()) => r.finish(true),
+                Err(why) => r.fail("read", why),
             }
         }
         "quota" => {

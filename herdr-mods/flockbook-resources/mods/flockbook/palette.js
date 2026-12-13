@@ -10,12 +10,15 @@ import { tabLabel, tabAgents, agentName, openTab, currentTerminal, icon, KEY_PAL
 import { command, statusMark } from "./top.js";
 import { openItem, term } from "./resources.js";
 import { openQuotaCard, quotaLines } from "./quota.js";
+import { setting } from "./config.js";
+import { pickSession, titleOf, shortFolder } from "./history.js";
 
 export const ROW_H = 34, SHOWN = 9;
 // The Flockbook commands: what the keys in keys.json do, by name.
 export const COMMANDS = [
   { c: "needs", label: "Needs you", keys: "⌘⇧I" },
   { c: "overview", label: "Overview", keys: "⌘⇧\\" },
+  { c: "history", label: "History", keys: "⌘⇧H" },
   { c: "resources", label: "Resources", keys: "⌘⇧R" },
   { c: "terminal", label: "Agent's terminal", keys: "⌃`" },
   { c: "sidebar", label: "Show or hide the sidebar", keys: "⌘B" },
@@ -63,6 +66,7 @@ export function entries(extra = []) {
   for (const s of spaces()) out.push({ id: `space-${s.id}`, kind: "space", title: s.name, sub: "Workspace", go: () => run("space.select", { id: s.id }) });
   for (const c of COMMANDS) {
     if (c.c === "usage" && !quotaLines().length) continue;
+    if (c.c === "history" && setting("history") !== "on") continue;
     out.push({ id: `cmd-${c.c ?? c.run}`, kind: "command", title: c.label, sub: c.keys, go: () => (c.run ? run(c.run, {}) : c.c === "usage" ? openQuotaCard() : command(c.c)) });
   }
   return [...out, ...extra];
@@ -79,7 +83,7 @@ export function matches(list, typed) {
   }).filter(Boolean).sort((x, y) => y.sc - x.sc || x.i - y.i).map((x) => x.e);
 }
 
-const KIND_ICON = { space: "grid", command: "sliders", pr: "branch", issue: "message", link: "globe", doc: "file-text", cmd: "terminal" };
+const KIND_ICON = { space: "grid", command: "sliders", pr: "branch", issue: "message", link: "globe", doc: "file-text", cmd: "terminal", session: "message" };
 
 export class PaletteView {
   constructor(cx) {
@@ -100,9 +104,19 @@ export class PaletteView {
         id: `res-${i}`, kind: it.kind, title: it.title || it.target, sub: it.title ? it.target : "", go: (cx) => openItem(it, a.address, cx) }));
       cx.notify?.();
     });
+    // The newest conversations of the History screen (with the setting History on): a pick shows it there.
+    this.sessions = [];
+    cx?.spawn?.(async (cx) => {
+      if (setting("history") !== "on" || !(await sidecar.hasCommand("history"))) return;
+      const r = await sidecar.history(null, 40);
+      if (r.error) return;
+      this.sessions = r.lines.filter((l) => l.type === "session" && l.path).map((s) => ({
+        id: `session-${s.agent}-${s.id}`, kind: "session", title: titleOf(s), sub: `History · ${shortFolder(s.cwd)}`, go: () => pickSession(s.path) }));
+      cx.notify?.();
+    });
   }
 
-  rows() { return matches(entries(this.extra), this.input.value()); }
+  rows() { return matches(entries([...this.extra, ...this.sessions]), this.input.value()); }
 
   close() {
     if (shared(KEY_PALETTE) === this.overlay) setShared(KEY_PALETTE, null);

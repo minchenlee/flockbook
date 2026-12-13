@@ -37,6 +37,8 @@ export const SETTINGS = [
     } },
   { key: "palette", title: "Command palette", choices: [["on", "On", "on"], ["off", "Off", "off"]],
     about: "⌘K opens a list to jump to a tab, a workspace or what the agent pointed to, or to run a Flockbook command. Off: ⌘K does nothing in Flockbook (for a ⌘K of your own, also take the cmd-k line out of keys.json)." },
+  { key: "history", title: "History", choices: [["on", "On", "on"], ["off", "Off", "off"]],
+    about: "A screen (the sidebar's History row, ⌘⇧H) that lists the conversations Claude Code and Codex kept on this computer, to read or resume one. Their logs are only read, on this computer. Off: no row, and nothing is read." },
   { key: "quota", title: "Usage", choices: [["on", "On", "on"], ["off", "Off", "off"]],
     about: "What is left of your Claude Code and Codex limits, as two rings in the top bar and a row on the Overview. Only the numbers the provider reports, read from files on this computer; nothing is estimated or sent. Off: nothing is read." },
   { key: "quota_notice", title: "Low usage notice", choices: [["on", "On", "on"], ["off", "Off", "off"]],
@@ -75,7 +77,7 @@ export function modelMatches(models, typed, saved) {
 
 // The sidebar's sections; `parts`: [heading, setting keys] in order.
 export const SECTIONS = [
-  { id: "general", label: "General", icon: "sliders", parts: [["CHAT", ["text_size", "status_row"]], ["KEYS", ["palette"]], ["WHAT AGENTS DID", ["summaries", "summary_by", "summary_model"]], ["USAGE", ["quota", "quota_notice"]], ["OTHER MACHINES", ["remote_helper"]]] },
+  { id: "general", label: "General", icon: "sliders", parts: [["CHAT", ["text_size", "status_row"]], ["KEYS", ["palette"]], ["HISTORY", ["history"]], ["WHAT AGENTS DID", ["summaries", "summary_by", "summary_model"]], ["USAGE", ["quota", "quota_notice"]], ["OTHER MACHINES", ["remote_helper"]]] },
   { id: "phone", label: "Phone page", icon: "phone" },
   { id: "updates", label: "Updates", icon: "refresh", parts: [["UPDATES", ["check_updates"]]] },
 ];

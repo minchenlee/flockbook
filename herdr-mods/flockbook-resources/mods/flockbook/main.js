@@ -14,8 +14,9 @@ import { ResourcesView } from "./resources.js";
 import { ViewerView } from "./viewer.js";
 import { QuotaCard } from "./quota.js";
 import { PaletteView } from "./palette.js";
+import { HistoryView } from "./history.js";
 
-const VIEWS = { top: TopView, side: SideView, chat: ChatView, needs: NeedsView, termbar: TermBar, overview: OverviewView, menu: MenuView, settings: SettingsView, resources: ResourcesView, viewer: ViewerView, quota: QuotaCard, palette: PaletteView };
+const VIEWS = { top: TopView, side: SideView, chat: ChatView, needs: NeedsView, termbar: TermBar, overview: OverviewView, menu: MenuView, settings: SettingsView, resources: ResourcesView, viewer: ViewerView, quota: QuotaCard, palette: PaletteView, history: HistoryView };
 
 export default class Flockbook extends View {
   // The block's props come from props(); init's first argument is not them.

@@ -141,3 +141,8 @@ export const resources = (terminal, since = null, chunk = null) => call("resourc
 // What is left of each agent account's quota, as the provider reports it (docs/protocol.md, quota). It reads
 // files on this machine; nothing goes to an agent or over the network. Refused while the setting Usage is off.
 export const quota = () => call("quota", []);
+// The conversations Claude Code and Codex kept on this computer, newest first (docs/protocol.md, history).
+// `folder`: only those that ran there. Refused while the setting History is off.
+export const history = (folder = null, limit = 200) => call("history", [...(folder ? ["--folder", folder] : []), "--limit", String(limit)]);
+// The last messages of one listed log.
+export const historyShow = (path) => call("history-show", ["--path", path]);

@@ -315,6 +315,8 @@ struct DeskCommands: Commands {
             Button("Toggle Sidebar") { model.toggleSidebar() }.keyboardShortcut("b")
             Button("Show Terminal") { if model.screen == .tab { model.showTerminal.toggle() } }.keyboardShortcut("`", modifiers: .control)
             Button("Show in Overview") { model.screen = .overview }.keyboardShortcut("\\", modifiers: [.command, .shift])
+            Button("History") { if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { model.screen = .history } }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
             Button("Search…") { model.screen = .search }.keyboardShortcut("k")
             Button("Needs You") { model.screen = .inbox }.keyboardShortcut("i", modifiers: [.command, .shift])
             Button("Resources") { model.toggleResources() }.keyboardShortcut("r", modifiers: [.command, .shift])
@@ -595,6 +597,7 @@ struct DetailView: View {
                         case .tab: TabScreen()
                         case .inbox: InboxView()
                         case .overview: OverviewView()
+                        case .history: HistoryView()
                         case .search: SearchView()
                         case .settings: EmptyView()
                         }

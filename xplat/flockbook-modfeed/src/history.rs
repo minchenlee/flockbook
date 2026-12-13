@@ -1,0 +1,256 @@
+//! `history` and `history-show`: the conversations Claude Code and Codex kept on this computer, for the History
+//! screen. `history` lists them newest first (the agent, its id, the folder it ran in, the first thing the person
+//! wrote, when it last changed, and the command that takes it up again). `history-show` reads one log's messages.
+//! Files are only read; nothing goes to an agent and nothing is asked on a network.
+
+use crate::protocol::JsonLines;
+use crate::tail;
+use herdr_core::model::ItemKind;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// What `history` says while the setting is off.
+pub const HISTORY_OFF: &str = "History is off. To change it: Flockbook settings, History: On.";
+pub const DEFAULT_LIMIT: usize = 200;
+pub const MAX_LIMIT: usize = 1000;
+/// How much of a log's start is read for its folder and first message.
+const HEAD_BYTES: u64 = 256 * 1024;
+const TITLE_CHARS: usize = 160;
+/// `history-show`: the messages given, at most, and the length a message is cut at.
+pub const SHOW_ITEMS: usize = 60;
+const SHOW_CHARS: usize = 4000;
+
+fn ms(t: SystemTime) -> i64 {
+    t.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Regular `.jsonl` files right in `dir` (links are not followed) that `keep` takes, with their change time.
+fn logs(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<(PathBuf, SystemTime)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    rd.filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(".jsonl") && keep(n)))
+        .filter_map(|e| {
+            let m = std::fs::symlink_metadata(e.path()).ok()?;
+            if !m.file_type().is_file() {
+                return None;
+            }
+            Some((e.path(), m.modified().ok()?))
+        })
+        .collect()
+}
+
+fn dirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())).collect()
+}
+
+/// The first lines of a log, up to `HEAD_BYTES`, each parsed as JSON (a line that is not JSON is skipped).
+fn head(path: &Path) -> Vec<Value> {
+    let Ok(f) = std::fs::File::open(path) else { return vec![] };
+    BufReader::new(f.take(HEAD_BYTES)).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect()
+}
+
+/// One line for a title: the first line with text, without what an agent's own wrapper put in (`<...>` blocks,
+/// "Caveat:" notes), cut at `TITLE_CHARS`. None when nothing is left.
+pub fn title(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() || t.starts_with('<') || t.starts_with("Caveat:") || t.starts_with("[Request interrupted") {
+        return None;
+    }
+    let line = t.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let mut s: String = line.chars().take(TITLE_CHARS).collect();
+    if line.chars().count() > TITLE_CHARS {
+        s.push('…');
+    }
+    Some(s)
+}
+
+/// The text of a message's `content`: a string, or the `text` parts of a list.
+fn content_text(c: Option<&Value>) -> Vec<String> {
+    match c {
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Array(a)) => a.iter().filter_map(|p| p.get("text").and_then(Value::as_str).map(String::from)).collect(),
+        _ => vec![],
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub agent: &'static str,
+    pub id: String,
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+    pub at: i64,
+    pub path: PathBuf,
+}
+
+/// A Claude Code log's folder and first message. A log of a side agent (`isSidechain`) is not a conversation.
+fn claude_session(path: &Path, at: SystemTime) -> Option<Session> {
+    let id = path.file_stem()?.to_str()?.to_string();
+    let lines = head(path);
+    if lines.is_empty() || lines.iter().any(|l| l.get("isSidechain").and_then(Value::as_bool) == Some(true)) {
+        return None;
+    }
+    let cwd = lines.iter().find_map(|l| l.get("cwd").and_then(Value::as_str)).map(String::from);
+    let title = lines
+        .iter()
+        .filter(|l| l.get("type").and_then(Value::as_str) == Some("user") && l.get("isMeta").and_then(Value::as_bool) != Some(true))
+        .flat_map(|l| content_text(l.get("message").and_then(|m| m.get("content"))))
+        .find_map(|t| title(&t));
+    Some(Session { agent: "claude", id, cwd, title, at: ms(at), path: path.to_path_buf() })
+}
+
+/// A Codex rollout's id and folder (its first line, `session_meta`) and first message.
+fn codex_session(path: &Path, at: SystemTime) -> Option<Session> {
+    let lines = head(path);
+    let meta = lines.iter().find(|l| l.get("type").and_then(Value::as_str) == Some("session_meta"))?.get("payload")?;
+    let id = meta.get("id").and_then(Value::as_str)?.to_string();
+    let cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
+    let title = lines
+        .iter()
+        .filter_map(|l| l.get("payload"))
+        .filter(|p| p.get("type").and_then(Value::as_str) == Some("message") && p.get("role").and_then(Value::as_str) == Some("user"))
+        .flat_map(|p| content_text(p.get("content")))
+        .find_map(|t| title(&t));
+    Some(Session { agent: "codex", id, cwd, title, at: ms(at), path: path.to_path_buf() })
+}
+
+fn codex_logs(sessions: &Path) -> Vec<(PathBuf, SystemTime)> {
+    dirs(sessions).iter().flat_map(|y| dirs(y)).flat_map(|m| dirs(&m)).flat_map(|d| logs(&d, |n| n.starts_with("rollout-"))).collect()
+}
+
+/// The conversations under Claude Code's `projects` folder and Codex's `sessions` folder, newest first, at most
+/// `limit`. `folder`: only those that ran in that folder. Only the newest logs are opened: three times `limit`
+/// with a folder (most are other folders'), else `limit` and a few more for the ones left out.
+pub fn list(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, limit: usize) -> Vec<Session> {
+    let mut files: Vec<(&'static str, PathBuf, SystemTime)> = dirs(claude_projects).iter().flat_map(|d| logs(d, |_| true)).map(|(p, t)| ("claude", p, t)).collect();
+    files.extend(codex_logs(codex_sessions).into_iter().map(|(p, t)| ("codex", p, t)));
+    files.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+    let folder = folder.map(|f| f.trim_end_matches('/'));
+    let budget = if folder.is_some() { limit * 3 + 50 } else { limit + 50 };
+    let mut out = vec![];
+    for (agent, path, at) in files.into_iter().take(budget) {
+        let s = if agent == "claude" { claude_session(&path, at) } else { codex_session(&path, at) };
+        let Some(s) = s else { continue };
+        if folder.is_some_and(|f| s.cwd.as_deref().map(|c| c.trim_end_matches('/')) != Some(f)) {
+            continue;
+        }
+        out.push(s);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+/// An id that is safe as one word of a command: letters, digits, `-` and `_`.
+fn plain(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The command that takes a conversation up again, and the one that starts a new one from it (Claude Code only).
+pub fn commands(s: &Session) -> (Option<Vec<String>>, Option<Vec<String>>) {
+    if !plain(&s.id) {
+        return (None, None);
+    }
+    let v = |a: &[&str]| Some(a.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+    match s.agent {
+        "claude" => (v(&["claude", "--resume", &s.id]), v(&["claude", "--resume", &s.id, "--fork-session"])),
+        "codex" => (v(&["codex", "resume", &s.id]), None),
+        _ => (None, None),
+    }
+}
+
+fn roots(env: &HashMap<String, String>) -> (PathBuf, PathBuf) {
+    let home = herdr_core::hc::session::home_dir(env);
+    (herdr_core::session_log::default_dir_in("claude", env, Path::new(&home)), herdr_core::session_log::default_dir_in("codex", env, Path::new(&home)))
+}
+
+pub fn run(env: &HashMap<String, String>, folder: Option<&str>, limit: usize, out: &mut JsonLines) {
+    let (claude, codex) = roots(env);
+    for s in list(&claude, &codex, folder, limit.clamp(1, MAX_LIMIT)) {
+        let (resume, fork) = commands(&s);
+        out.emit_value(json!({"type": "session", "agent": s.agent, "id": s.id, "cwd": s.cwd, "title": s.title, "at": s.at,
+            "path": s.path.to_str(), "resume": resume, "fork": fork}));
+    }
+}
+
+/// Whether `path` is a log `history` could have listed: a regular `.jsonl` file whose real place is inside one of
+/// the two folders. Returns the agent and the real path.
+pub fn listed(path: &Path, claude_projects: &Path, codex_sessions: &Path) -> Option<(&'static str, PathBuf)> {
+    let real = std::fs::canonicalize(path).ok()?;
+    if real.extension().and_then(|e| e.to_str()) != Some("jsonl") || !real.is_file() {
+        return None;
+    }
+    let inside = |root: &Path| std::fs::canonicalize(root).is_ok_and(|r| real.starts_with(r));
+    if inside(claude_projects) {
+        Some(("claude", real))
+    } else if inside(codex_sessions) {
+        Some(("codex", real))
+    } else {
+        None
+    }
+}
+
+fn cut(s: &str) -> String {
+    if s.chars().count() <= SHOW_CHARS {
+        return s.to_string();
+    }
+    let mut t: String = s.chars().take(SHOW_CHARS).collect();
+    t.push('…');
+    t
+}
+
+/// The last messages of a log, oldest first: what the person wrote and what the agent answered (its tool calls
+/// are counted, not shown). Err: why the log is not read.
+pub fn show(env: &HashMap<String, String>, path: &Path, out: &mut JsonLines) -> Result<(), &'static str> {
+    let (claude, codex) = roots(env);
+    let Some((agent, real)) = listed(path, &claude, &codex) else { return Err("Not a conversation log of Claude Code or Codex on this computer.") };
+    let Ok((_, items)) = tail::read_last(&real, tail::items_of) else { return Err("The log could not be read.") };
+    let mut turns: Vec<Value> = vec![];
+    let mut tools = 0usize;
+    for it in &items {
+        let at = it.timestamp.map(|t| (t * 1000.0) as i64);
+        match &it.kind {
+            ItemKind::UserText(s) => turns.push(json!({"type": "turn", "role": "user", "text": cut(s), "at": at})),
+            ItemKind::AssistantText(s) => turns.push(json!({"type": "turn", "role": "assistant", "text": cut(s), "at": at, "tools": std::mem::take(&mut tools)})),
+            ItemKind::ToolChips(chips) => tools += chips.iter().map(|c| c.calls.len()).sum::<usize>(),
+            _ => {}
+        }
+    }
+    let skipped = turns.len().saturating_sub(SHOW_ITEMS);
+    out.emit_value(json!({"type": "shown", "agent": agent, "earlier": skipped > 0}));
+    for t in turns.into_iter().skip(skipped) {
+        out.emit_value(t);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles() {
+        assert_eq!(title("  Fix the login flow\nand more"), Some("Fix the login flow".into()));
+        assert_eq!(title("<command-name>/clear</command-name>"), None);
+        assert_eq!(title("Caveat: The messages below were generated"), None);
+        assert_eq!(title("   "), None);
+        let long = "x".repeat(300);
+        assert_eq!(title(&long).map(|t| t.chars().count()), Some(TITLE_CHARS + 1));
+    }
+
+    #[test]
+    fn the_commands() {
+        let s = |agent: &'static str, id: &str| Session { agent, id: id.into(), cwd: None, title: None, at: 0, path: PathBuf::new() };
+        let (r, f) = commands(&s("claude", "abc-123"));
+        assert_eq!(r.map(|v| v.join(" ")), Some("claude --resume abc-123".into()));
+        assert_eq!(f.map(|v| v.join(" ")), Some("claude --resume abc-123 --fork-session".into()));
+        let (r, f) = commands(&s("codex", "0199-aa"));
+        assert_eq!((r.map(|v| v.join(" ")), f), (Some("codex resume 0199-aa".into()), None));
+        assert_eq!(commands(&s("claude", "a; rm -rf ~")), (None, None), "an id that is not one plain word gets no command");
+    }
+}

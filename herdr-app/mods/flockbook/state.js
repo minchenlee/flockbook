@@ -192,6 +192,8 @@ export function showAgent(address) {
 
 export function showNeeds() { showScreen("needs"); }
 export function showOverview() { showScreen("overview"); }
+// The History screen (history.js); nothing while the setting History is off.
+export function showHistory() { if (setting("history") === "on") showScreen("history"); }
 // The Flockbook settings: a dialog over the window, as Herdr's own Settings (dimmed behind it; Esc or a
 // click beside it closes it). The file is read again, in case someone edited it. Opening it again
 // replaces the open one, so there is never a second (closing an id that is gone does nothing).
