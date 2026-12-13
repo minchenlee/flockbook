@@ -43,18 +43,24 @@ test("a pull request's address", () => {
 });
 
 test("the words and the mark", () => {
-  assert.deepEqual(P.prParts(STATUS).map((p) => p.text), ["2 checks fail", "Changes requested", "3 unresolved"]);
+  assert.deepEqual(P.prParts(STATUS).map((p) => p.text), ["2 checks failing", "Changes requested", "3 unresolved"]);
   assert.equal(P.prTone(STATUS), "bad");
   const ok = { ...STATUS, review: "approved", checks: { passed: 5, failed: 0, pending: 0 }, threads: { unresolved: 0, items: [] } };
   assert.deepEqual(P.prParts(ok).map((p) => p.text), ["Checks pass", "Approved"]);
   assert.equal(P.prTone(ok), "good");
   assert.equal(P.prNeedsWork(ok), false);
   const running = { ...ok, draft: true, review: "review_required", checks: { passed: 1, failed: 0, pending: 1 }, mergeable: "conflicting" };
-  assert.deepEqual(P.prParts(running).map((p) => p.text), ["Draft", "1 check runs", "Review needed", "Conflicts"]);
+  assert.deepEqual(P.prParts(running).map((p) => p.text), ["Draft", "1 check running", "Review needed", "Conflicts"]);
   assert.equal(P.prTone({ ...ok, review: "review_required", checks: { passed: 0, failed: 0, pending: 2 } }), "wait");
   assert.deepEqual(P.prParts({ ...STATUS, state: "merged" }).map((p) => p.text)[0], "Merged");
   assert.equal(P.prNeedsWork({ ...STATUS, state: "merged" }), false);
   assert.deepEqual(P.prParts(null), []);
+  assert.equal(P.prLine(STATUS), "#12 · 2 checks failing · Changes requested · 3 unresolved", "the number, as the text for the agent names it");
+  assert.deepEqual(P.prNotes(STATUS), ["Changes were requested by ann."]);
+  assert.deepEqual(P.prNotes(running), ["A draft: not marked ready for review yet.", "It has merge conflicts with its base branch.", "It waits for a review.", "1 check is still running."]);
+  assert.deepEqual(P.prNotes({ ...STATUS, state: "merged" }), []);
+  assert.equal(P.prWhy({ code: "gh-failed", message: "To get started with GitHub CLI, please run:  gh auth login" }), "gh is not signed in: run gh auth login in a terminal");
+  assert.match(P.handText({ ...running, number: 15, url: "u", reviews: [], threads: { unresolved: 0, items: [] } }), /It is still a draft\.\nIt has merge conflicts with its base branch\.\nFind the cause, fix it, and tell me what you changed\.$/);
   assert.equal(P.prWhy({ code: "no-gh", message: "x" }), "gh is not installed");
 });
 
@@ -63,7 +69,7 @@ test("the text for the agent says what GitHub says", () => {
   assert.match(text, /^Please look at pull request #12 \(https:\/\/github\.com\/acme\/app\/pull\/12\)\./);
   assert.match(text, /Failing checks: tests, lint\./);
   assert.match(text, /Changes were requested by ann\./);
-  assert.match(text, /Unresolved review comments \(3\):\n- src\/login\.rs:40 \(ann\): This can be empty\.\n- \(no file\): Why\?\n- and 1 more/);
+  assert.match(text, /Unresolved review comments \(3\):\n- src\/login\.rs:40 \(ann\): This can be empty\.\n- \(no file\) \(outdated\): Why\?\n- and 1 more/);
 });
 
 test("asked one at a time, again only after a minute, never with the setting off", async () => {
@@ -94,11 +100,11 @@ test("the Resources row: the status line, the details in place, Hand to agent fi
   const v = new R.ResourcesView(cx);
   await P.pollPrs(cx, [ITEM], v.address);
   let el = v.render(cx);
-  assert.match(textOf(byId(el, "res-pr-line-r1")), /2 checks fail · Changes requested · 3 unresolved/);
+  assert.match(textOf(byId(el, "res-pr-line-r1")), /#12 · 2 checks failing · Changes requested · 3 unresolved/);
   assert.equal(byId(el, "res-pr-r1"), null, "closed until asked");
   byId(el, "res-pr-line-r1")._h.on_click({}, cx);
   el = v.render(cx);
-  assert.match(textOf(byId(el, "res-pr-r1")), /tests.*lint.*src\/login\.rs:40.*ann: This can be empty\..*outdated.*and 1 more unresolved.*Hand to agent/s);
+  assert.match(textOf(byId(el, "res-pr-r1")), /Changes were requested by ann\..*Failing checks.*tests.*lint.*Unresolved review comments.*src\/login\.rs:40.*ann: This can be empty\..*outdated.*and 1 more unresolved.*Hand to agent/s);
   const sends = () => calls.filter((c) => c[0] === "send").length;
   byId(el, "res-pr-hand-r1")._h.on_click({}, cx);
   assert.equal(sends(), 0, "nothing is sent");

@@ -75,7 +75,7 @@ export const GROUPS = [
   { id: "links", label: "Links", kinds: ["link", "local"] },
 ];
 // The row actions' icons (Lucide, ISC: RECIPE.md "Art").
-import { pollPrs, prFor, prParts, prTone, prWhy, prOn, prNeedsWork, handText, fillReply } from "./prstatus.js";
+import { pollPrs, prFor, prParts, prLine, prNotes, prTone, prWhy, prOn, prNeedsWork, handText, fillReply } from "./prstatus.js";
 export const ACT_ICONS = { jump: "message", copy: "copy", remove: "eye-off" };
 const ICON = { doc: "doc", artifact: "grid", pr: "branch", issue: "branch", ci: "refresh", local: "terminal", link: "link", cmd: "terminal" };
 export const OPENS = ["md", "html", "htm", "pdf", "png", "svg"];
@@ -575,10 +575,14 @@ export class ResourcesView {
       const TONE = { bad: t.blocked, wait: t.working ?? t.accent, good: t.done ?? t.muted, plain: t.muted };
       const prOpen = Boolean(ps) && this.openPrs.has(it.id);
       const small = (text, color = t.muted) => div().text_size(11.5).text_color(color).child(text);
+      const head = (text) => div().pt(2).text_size(11).font_semibold().text_color(t.muted).child(text);
       const prDetails = () => v_flex().id(`res-pr-${it.id}`).pt(4).gap(3)
+        .children(prNotes(ps).map((line, i) => div().id(`res-pr-note-${it.id}-${i}`).text_size(11.5).text_color(t.foreground).child(line)))
+        .when((ps.checks?.failed ?? 0) > 0, (el) => el.child(head("Failing checks")))
         .children((ps.checks?.failing ?? []).map((f, i) => h_flex().id(`res-pr-check-${it.id}-${i}`).gap(6).items_center()
           .child(div().size(6).flex_none().rounded(3).bg(t.blocked)).child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).child(f.name))))
         .when((ps.checks?.failed ?? 0) > (ps.checks?.failing ?? []).length, (el) => el.child(small(`and ${ps.checks.failed - ps.checks.failing.length} more failing`)))
+        .when((ps.threads?.unresolved ?? 0) > 0, (el) => el.child(head("Unresolved review comments")))
         .children((ps.threads?.items ?? []).map((c, i) => v_flex().id(`res-pr-thread-${it.id}-${i}`).gap(0)
           .child(div().truncate().text_size(11).text_color(t.muted).font_family("mono").child(`${c.path ?? "(no file)"}${c.line ? `:${c.line}` : ""}${c.outdated ? " · outdated" : ""}`))
           .child(div().text_size(11.5).text_color(t.foreground).child(`${c.author ? `${c.author}: ` : ""}${c.text}`))))
@@ -613,7 +617,7 @@ export class ResourcesView {
             .on_mouse_down("left", stop)
             .on_click((_e, cx) => { cx?.stop_propagation?.(); if (prOpen) this.openPrs.delete(it.id); else this.openPrs.add(it.id); cx?.notify?.(); })
             .child(div().size(7).flex_none().rounded(4).bg(TONE[prTone(ps)]))
-            .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(parts.map((p) => p.text).join(" · ")))
+            .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(prLine(ps)))
             .child(svg(icon(prOpen ? "chevron-down" : "chevron-right")).size(11).flex_none().text_color(t.muted))))
           .when(prOpen, (el) => el.child(prDetails()))
           .when(this.note?.id === it.id, (el) => el.child(div().text_size(11.5).text_color(this.note.ok ? t.muted : t.blocked).child(this.note.text))))

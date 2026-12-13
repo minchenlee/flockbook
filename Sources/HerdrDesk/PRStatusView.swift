@@ -77,6 +77,8 @@ struct PRStatusDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
+            ForEach(status.notes, id: \.self) { Text($0).font(.subheadline) }
+            if status.failed > 0 { Text("Failing checks").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 2) }
             ForEach(Array(status.failing.enumerated()), id: \.offset) { _, c in
                 HStack(spacing: 6) {
                     Circle().fill(Color.orange).frame(width: 6, height: 6).accessibilityHidden(true)
@@ -86,6 +88,7 @@ struct PRStatusDetails: View {
             if status.failed > status.failing.count {
                 Text("and \(status.failed - status.failing.count) more failing").font(.subheadline).foregroundStyle(.secondary)
             }
+            if status.unresolved > 0 { Text("Unresolved review comments").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 2) }
             ForEach(Array(status.threads.enumerated()), id: \.offset) { _, t in
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(t.path ?? "(no file)")\(t.line.map { ":\($0)" } ?? "")\(t.outdated ? " · outdated" : "")")
@@ -112,7 +115,7 @@ struct PRStatusDetails: View {
 /// Settings > General > PR status.
 struct PRStatusGroup: View {
     @AppStorage(PRStatus.onKey, store: AppDefaults.store) private var on = true
-    static let about = "In Resources, each pull request shows its checks, its review state and the comments not resolved. Flockbook asks your own gh, only while the panel shows a pull request. Off: gh is never run."
+    static let about = "In Resources, each pull request shows its checks, its review state and its unresolved review comments. Flockbook asks your own gh, only while the panel shows a pull request. Off: gh is never run."
 
     var body: some View {
         SettingsGroup("PR status", note: Self.about) {

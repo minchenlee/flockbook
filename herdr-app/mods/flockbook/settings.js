@@ -40,7 +40,7 @@ export const SETTINGS = [
   { key: "history", title: "History", choices: [["on", "On", "on"], ["off", "Off", "off"]],
     about: "A screen (the sidebar's History row, ⌘⇧H) that lists the conversations Claude Code and Codex kept on this computer, to read or resume one. Their logs are only read, on this computer. Off: no row, and nothing is read." },
   { key: "pr_status", title: "PR status", choices: [["on", "On", "on"], ["off", "Off", "off"]],
-    about: "In the Resources window, each pull request shows its checks, its review state and the review comments not resolved; \"Hand to agent\" puts what is wrong in the reply box and sends nothing. The helper asks your own gh (GitHub's command line tool) on the agent's machine, only while the window shows a pull request. Off: gh is never run." },
+    about: "In the Resources window, each pull request shows its checks, its review state and its unresolved review comments; \"Hand to agent\" puts what is wrong in the reply box and sends nothing. The helper asks your own gh (GitHub's command line tool) on the agent's machine, only while the window shows a pull request. Off: gh is never run." },
   { key: "quota", title: "Usage", choices: [["on", "On", "on"], ["off", "Off", "off"]],
     about: "What is left of your Claude Code and Codex limits, as two rings in the top bar and a row on the Overview. Only the numbers the provider reports, read from files on this computer; nothing is estimated or sent. Off: nothing is read." },
   { key: "quota_notice", title: "Low usage notice", choices: [["on", "On", "on"], ["off", "Off", "off"]],

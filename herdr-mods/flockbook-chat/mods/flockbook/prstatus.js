@@ -1,5 +1,5 @@
 // What GitHub says about the pull requests in the Resources window (the helper's `pr-status`, docs/protocol.md):
-// the checks, the review state, the review comments not resolved. The helper asks the person's own `gh`; the mod
+// the checks, the review state, the unresolved review comments. The helper asks the person's own `gh`; the mod
 // stores nothing. Asked only while the Resources window shows a pull request, one at a time, each at most once a
 // minute, and never with the setting PR status off. "Hand to agent" only puts text in the reply box.
 import { shared, setShared } from "herdr";
@@ -54,14 +54,28 @@ export function prParts(s) {
   else if (s.state === "closed") out.push({ text: "Closed", tone: "plain" });
   else if (s.draft) out.push({ text: "Draft", tone: "plain" });
   const c = s.checks ?? {};
-  if (c.failed > 0) out.push({ text: `${n(c.failed, "check fails", "checks fail")}`, tone: "bad" });
-  else if (c.pending > 0) out.push({ text: `${n(c.pending, "check runs", "checks run")}`, tone: "wait" });
+  if (c.failed > 0) out.push({ text: `${n(c.failed, "check failing", "checks failing")}`, tone: "bad" });
+  else if (c.pending > 0) out.push({ text: `${n(c.pending, "check running", "checks running")}`, tone: "wait" });
   else if (c.passed > 0) out.push({ text: "Checks pass", tone: "good" });
   if (s.review === "approved") out.push({ text: "Approved", tone: "good" });
   else if (s.review === "changes_requested") out.push({ text: "Changes requested", tone: "bad" });
   else if (s.review === "review_required" && s.state === "open") out.push({ text: "Review needed", tone: "wait" });
   if (s.threads?.unresolved > 0) out.push({ text: `${s.threads.unresolved} unresolved`, tone: "bad" });
   if (s.mergeable === "conflicting" && s.state === "open") out.push({ text: "Conflicts", tone: "bad" });
+  return out;
+}
+// The status line's text: the number first, so the row and the text for the agent name the same pull request.
+export const prLine = (s) => (s ? [`#${s.number}`, ...prParts(s).map((p) => p.text)].join(" · ") : "");
+// What the short words mean, as sentences for the details (the failing checks and the comments are listed apart).
+export function prNotes(s) {
+  if (!s || s.state !== "open") return [];
+  const out = [];
+  if (s.draft) out.push("A draft: not marked ready for review yet.");
+  if (s.mergeable === "conflicting") out.push("It has merge conflicts with its base branch.");
+  const by = (s.reviews ?? []).filter((r) => r.state === "changes_requested").map((r) => r.author).filter(Boolean);
+  if (s.review === "changes_requested") out.push(`Changes were requested${by.length ? ` by ${by.join(", ")}` : ""}.`);
+  else if (s.review === "review_required") out.push("It waits for a review.");
+  if (!(s.checks?.failed > 0) && s.checks?.pending > 0) out.push(`${n(s.checks.pending, "check is", "checks are")} still running.`);
   return out;
 }
 // The row's mark: the worst tone of its parts.
@@ -74,6 +88,7 @@ export function prWhy(error) {
   if (!error) return null;
   if (error.code === "no-gh") return "gh is not installed";
   if (error.code === "pr-status-off") return null;
+  if (/gh auth login/.test(String(error.message ?? ""))) return "gh is not signed in: run gh auth login in a terminal";
   return String(error.message ?? "No status").split("\n")[0].slice(0, 80);
 }
 // Whether there is something to do: what "Hand to agent" is for.
@@ -90,10 +105,12 @@ export function handText(s) {
   const items = s.threads?.items ?? [];
   if (s.threads?.unresolved > 0) {
     lines.push(`Unresolved review comments (${s.threads.unresolved}):`);
-    for (const t of items) lines.push(`- ${t.path ?? "(no file)"}${t.line ? `:${t.line}` : ""}${t.author ? ` (${t.author})` : ""}: ${t.text}`);
+    for (const t of items) lines.push(`- ${t.path ?? "(no file)"}${t.line ? `:${t.line}` : ""}${t.author ? ` (${t.author}${t.outdated ? ", outdated" : ""})` : t.outdated ? " (outdated)" : ""}: ${t.text}`);
     if (s.threads.unresolved > items.length) lines.push(`- and ${s.threads.unresolved - items.length} more`);
   }
-  lines.push("Find the cause of each, fix what needs fixing, and tell me what you changed.");
+  if (s.draft) lines.splice(1, 0, "It is still a draft.");
+  const things = (s.checks?.failed ?? 0) + (s.threads?.unresolved ?? 0) + (s.mergeable === "conflicting" ? 1 : 0);
+  lines.push(things > 1 ? "Find the cause of each, fix what needs fixing, and tell me what you changed." : "Find the cause, fix it, and tell me what you changed.");
   return lines.join("\n");
 }
 

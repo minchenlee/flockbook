@@ -37,16 +37,21 @@ func checksPRStatus() {
     check(counts == [1, 2, 1, 1] && s.failing.map(\.name) == ["tests", "deploy/preview"], "pr status: the checks counted, the failing ones named (\(s.failing))")
     check(s.unresolved == 2 && s.threads.first == PRStatus.Thread(path: "src/login.rs", line: 40, outdated: false, author: "ann", text: "This can be empty.")
           && s.threads.last?.outdated == true, "pr status: the comments not resolved, the first line of each (\(s.threads))")
-    check(s.parts.map(\.text) == ["2 checks fail", "Changes requested", "2 unresolved"] && s.tone == .bad && s.needsWork, "pr status: the words and the mark (\(s.line))")
+    check(s.parts.map(\.text) == ["2 checks failing", "Changes requested", "2 unresolved"] && s.tone == .bad && s.needsWork, "pr status: the words and the mark (\(s.line))")
     let text = s.handText
     check(text.hasPrefix("Please look at pull request #12 (https://github.com/acme/app/pull/12).") && text.contains("Failing checks: tests, deploy/preview.")
-          && text.contains("Changes were requested by ann.") && text.contains("Unresolved review comments (2):\n- src/login.rs:40 (ann): This can be empty.\n- src/b.rs: "),
+          && text.contains("Changes were requested by ann.") && text.contains("Unresolved review comments (2):\n- src/login.rs:40 (ann): This can be empty.\n- src/b.rs (outdated): "),
           "pr status: the text for the agent says what GitHub says (\(text))")
 
     var ok = s; ok.review = "approved"; ok.failed = 0; ok.pending = 0; ok.passed = 5; ok.failing = []; ok.unresolved = 0; ok.threads = []
     check(ok.parts.map(\.text) == ["Checks pass", "Approved"] && ok.tone == .good && !ok.needsWork, "pr status: all well")
     var run = ok; run.draft = true; run.review = "review_required"; run.pending = 1; run.mergeable = "conflicting"
-    check(run.parts.map(\.text) == ["Draft", "1 check runs", "Review needed", "Conflicts"], "pr status: a draft whose checks run (\(run.line))")
+    check(run.parts.map(\.text) == ["Draft", "1 check running", "Review needed", "Conflicts"], "pr status: a draft whose checks run (\(run.line))")
+    check(s.line == "#12 · 2 checks failing · Changes requested · 2 unresolved", "pr status: the line starts with the number (\(s.line))")
+    check(s.notes == ["Changes were requested by ann."], "pr status: the notes of a failing one (\(s.notes))")
+    check(run.notes == ["A draft: not marked ready for review yet.", "It has merge conflicts with its base branch.", "It waits for a review.", "1 check is still running."], "pr status: the notes of a draft (\(run.notes))")
+    check(run.handText.hasSuffix("Find the cause, fix it, and tell me what you changed.") && run.handText.contains("It is still a draft."), "pr status: one thing wrong, one cause (\(run.handText))")
+    check(PRStatus.Failure.failed("To get started with GitHub CLI, please run:  gh auth login").text == "gh is not signed in: run gh auth login in a terminal", "pr status: gh not signed in, in plain words")
     var merged = s; merged.state = "merged"
     check(merged.parts.first?.text == "Merged" && !merged.needsWork, "pr status: a merged one needs no work")
     let over = Data(#"{"data":{"repository":{"pullRequest":{"state":"OPEN","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"}]}}}}]}}}}}"#.utf8)

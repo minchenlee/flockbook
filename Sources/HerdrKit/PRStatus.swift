@@ -1,6 +1,6 @@
 import Foundation
 
-/// What GitHub says about one pull request: its checks, its review state and the review comments not resolved. The same
+/// What GitHub says about one pull request: its checks, its review state and its unresolved review comments. The same
 /// reading as the helper's `pr-status` (xplat/flockbook-modfeed/src/prstatus.rs): one GraphQL read by the person's own
 /// `gh`, with the login it already has. Nothing is written and no token is kept.
 public struct PRStatus: Equatable, Sendable {
@@ -134,8 +134,8 @@ public struct PRStatus: Equatable, Sendable {
         if state == "merged" { out.append(Part(text: "Merged", tone: .good)) }
         else if state == "closed" { out.append(Part(text: "Closed", tone: .plain)) }
         else if draft { out.append(Part(text: "Draft", tone: .plain)) }
-        if failed > 0 { out.append(Part(text: Self.count(failed, "check fails", "checks fail"), tone: .bad)) }
-        else if pending > 0 { out.append(Part(text: Self.count(pending, "check runs", "checks run"), tone: .wait)) }
+        if failed > 0 { out.append(Part(text: Self.count(failed, "check failing", "checks failing"), tone: .bad)) }
+        else if pending > 0 { out.append(Part(text: Self.count(pending, "check running", "checks running"), tone: .wait)) }
         else if passed > 0 { out.append(Part(text: "Checks pass", tone: .good)) }
         if review == "approved" { out.append(Part(text: "Approved", tone: .good)) }
         else if review == "changes_requested" { out.append(Part(text: "Changes requested", tone: .bad)) }
@@ -144,7 +144,19 @@ public struct PRStatus: Equatable, Sendable {
         if mergeable == "conflicting", state == "open" { out.append(Part(text: "Conflicts", tone: .bad)) }
         return out
     }
-    public var line: String { parts.map(\.text).joined(separator: " · ") }
+    /// The status line's text: the number first, so the row and the text for the agent name the same pull request.
+    public var line: String { (["#\(number)"] + parts.map(\.text)).joined(separator: " · ") }
+    /// What the short words mean, as sentences for the details (the failing checks and the comments are listed apart).
+    public var notes: [String] {
+        guard state == "open" else { return [] }
+        var out: [String] = []
+        if draft { out.append("A draft: not marked ready for review yet.") }
+        if mergeable == "conflicting" { out.append("It has merge conflicts with its base branch.") }
+        if review == "changes_requested" { out.append("Changes were requested\(requestedBy.isEmpty ? "" : " by \(requestedBy.joined(separator: ", "))").") }
+        else if review == "review_required" { out.append("It waits for a review.") }
+        if failed == 0, pending > 0 { out.append("\(Self.count(pending, "check is", "checks are")) still running.") }
+        return out
+    }
     /// The row's mark: the worst tone of its parts.
     public var tone: Tone {
         let tones = parts.map(\.tone)
@@ -164,12 +176,19 @@ public struct PRStatus: Equatable, Sendable {
         if unresolved > 0 {
             lines.append("Unresolved review comments (\(unresolved)):")
             for t in threads {
-                lines.append("- \(t.path ?? "(no file)")\(t.line.map { ":\($0)" } ?? "")\(t.author.map { " (\($0))" } ?? ""): \(t.text)")
+                lines.append("- \(t.path ?? "(no file)")\(t.line.map { ":\($0)" } ?? "")\(Self.who(t)): \(t.text)")
             }
             if unresolved > threads.count { lines.append("- and \(unresolved - threads.count) more") }
         }
-        lines.append("Find the cause of each, fix what needs fixing, and tell me what you changed.")
+        if draft { lines.insert("It is still a draft.", at: 1) }
+        let things = failed + unresolved + (mergeable == "conflicting" ? 1 : 0)
+        lines.append(things > 1 ? "Find the cause of each, fix what needs fixing, and tell me what you changed." : "Find the cause, fix it, and tell me what you changed.")
         return lines.joined(separator: "\n")
+    }
+    /// " (ann, outdated)", " (ann)", " (outdated)" or "".
+    static func who(_ t: Thread) -> String {
+        let parts = [t.author, t.outdated ? "outdated" : nil].compactMap { $0 }
+        return parts.isEmpty ? "" : " (\(parts.joined(separator: ", ")))"
     }
 
     public enum Failure: Error, Equatable, Sendable {
@@ -177,7 +196,7 @@ public struct PRStatus: Equatable, Sendable {
         public var text: String {
             switch self {
             case .noGH: "gh is not installed"
-            case .failed(let why): why
+            case .failed(let why): why.contains("gh auth login") ? "gh is not signed in: run gh auth login in a terminal" : why
             }
         }
     }

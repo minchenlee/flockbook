@@ -251,9 +251,10 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   - **PR status** On (the default): in the Resources window, a pull request's small line is what
     GitHub says: a 7 px mark (red: something is wrong; working colour: something runs or waits;
     done colour: all well) and the words, joined by " · " ("Draft" / "Merged" / "Closed", "2 checks
-    fail" / "1 check runs" / "Checks pass", "Approved" / "Changes requested" / "Review needed", "3
-    unresolved", "Conflicts"), with a chevron. A click on that line shows the details in place: the
-    failing checks, the review comments not resolved (file:line, who, the first line), and, when
+    failing" / "1 check running" / "Checks pass", "Approved" / "Changes requested" / "Review needed", "3
+    unresolved", "Conflicts"), after the number ("#12"), with a chevron. A click on that line shows the details in place: the
+    a sentence for each state that needs one (a draft, conflicts, who asked for changes, checks still
+    running), the failing checks, the unresolved review comments (file:line, who, the first line), and, when
     something waits, **Hand to agent**: it puts a text that says what is wrong in the reply box of
     the shown agent, after what is typed there, and sends nothing. The helper (`pr-status`) is
     asked only while the window shows a pull request: the newest 8, one at a time, each at most
