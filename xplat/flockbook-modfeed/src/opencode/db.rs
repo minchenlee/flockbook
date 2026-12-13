@@ -3,9 +3,14 @@
 //! Binary lookup checks `/usr/bin/sqlite3`, then `/opt/homebrew/bin/sqlite3` and `/usr/local/bin/sqlite3`
 //! (the Homebrew paths are user-writable on macOS, documented in `protocol.md`).
 
+use crate::opencode::env_value_last;
 use serde::Deserialize;
 use std::ffi::OsString;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const SQLITE3_CANDIDATES: [&str; 3] = [
     "/usr/bin/sqlite3",
@@ -109,29 +114,213 @@ pub trait Db: Send + Sync {
     fn sessions(&self) -> Result<Vec<SessionRow>, DbError>;
     fn session(&self, sid: &str) -> Result<Option<SessionRow>, DbError>;
     fn message_seq(&self, sid: &str, msg_id: &str) -> Result<Option<i64>, DbError>;
-    fn messages_from(&self, sid: &str, min_seq: i64, limit: usize) -> Result<Vec<MessageRow>, DbError>;
-    fn parts_in_seq_range(&self, sid: &str, lo_seq: i64, hi_seq: i64) -> Result<Vec<PartRow>, DbError>;
+    fn messages_from(
+        &self,
+        sid: &str,
+        min_seq: i64,
+        limit: usize,
+    ) -> Result<Vec<MessageRow>, DbError>;
+    fn parts_in_seq_range(
+        &self,
+        sid: &str,
+        lo_seq: i64,
+        hi_seq: i64,
+    ) -> Result<Vec<PartRow>, DbError>;
     fn parts_by_keys(&self, keys: &[(String, i64)]) -> Result<Vec<PartRow>, DbError>;
 }
 
-pub fn valid_sql_id(_id: &str) -> bool {
+/// Validates IDs interpolated into SQL: `^(ses|msg|prt|call)?[A-Za-z0-9_-]{1,64}$`.
+pub fn valid_sql_id(id: &str) -> bool {
+    let ok_chars = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    if ok_chars(id) {
+        return true;
+    }
+    for p in ["ses", "msg", "prt", "call"] {
+        if let Some(rest) = id.strip_prefix(p) {
+            if ok_chars(rest) {
+                return true;
+            }
+        }
+    }
     false
 }
 
-pub fn db_path(_agent_env: &str, _home: &str) -> PathBuf {
-    PathBuf::new()
+/// Validates a root/picked OpenCode session id: `^ses_[A-Za-z0-9]+$`.
+pub fn valid_session_id(id: &str) -> bool {
+    id.strip_prefix("ses_")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+pub fn db_path(agent_env: &str, home: &str) -> PathBuf {
+    if let Some(xdg) = env_value_last(agent_env, "XDG_DATA_HOME") {
+        let base = if xdg == "/" {
+            "/"
+        } else {
+            xdg.trim_end_matches('/')
+        };
+        if !base.is_empty() {
+            return Path::new(base).join("opencode").join("opencode.db");
+        }
+    }
+    Path::new(home)
+        .join(".local")
+        .join("share")
+        .join("opencode")
+        .join("opencode.db")
 }
 
 pub fn find_sqlite3() -> Option<&'static Path> {
-    None
+    #[cfg(unix)]
+    {
+        SQLITE3_CANDIDATES
+            .iter()
+            .map(Path::new)
+            .find(|p| p.is_file())
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
 }
 
-pub fn sqlite3_args(_db_path: &Path) -> Vec<OsString> {
-    Vec::new()
+pub fn sqlite3_args(db_path: &Path) -> Vec<OsString> {
+    vec![
+        OsString::from("-init"),
+        OsString::from("/dev/null"),
+        OsString::from("-batch"),
+        OsString::from("-bail"),
+        OsString::from("-safe"),
+        OsString::from("-readonly"),
+        OsString::from("-json"),
+        db_path.as_os_str().to_os_string(),
+    ]
 }
 
-pub fn parse_json_rows<T: for<'de> Deserialize<'de>>(_bytes: &[u8]) -> Result<Vec<T>, DbError> {
-    Err(DbError::OpenFailed("stub".into()))
+pub fn parse_json_rows<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<Vec<T>, DbError> {
+    let trimmed = bytes.trim_ascii();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_slice(trimmed).map_err(|e| DbError::OpenFailed(e.to_string()))
+}
+
+fn read_capped<R: Read>(
+    reader: R,
+    cap: usize,
+    capped: &AtomicBool,
+) -> Result<Vec<u8>, std::io::Error> {
+    let mut buf = Vec::new();
+    let mut limited = reader.take(cap as u64 + 1);
+    limited.read_to_end(&mut buf)?;
+    if buf.len() > cap {
+        capped.store(true, Ordering::Relaxed);
+        buf.truncate(cap);
+    }
+    Ok(buf)
+}
+
+#[cfg(not(unix))]
+fn run_sqlite3(_db_path: &Path, _sql: &str) -> Result<Vec<u8>, DbError> {
+    Err(DbError::NotSupported)
+}
+
+#[cfg(unix)]
+fn run_sqlite3(db_path: &Path, sql: &str) -> Result<Vec<u8>, DbError> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let bin = find_sqlite3().ok_or(DbError::NotFound)?;
+    if !db_path.exists() {
+        return Err(DbError::OpenFailed("database file does not exist".into()));
+    }
+    let mut child = Command::new(bin)
+        .args(sqlite3_args(db_path))
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| DbError::OpenFailed(e.to_string()))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(sql.as_bytes());
+    }
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| DbError::OpenFailed("no stdout".into()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| DbError::OpenFailed("no stderr".into()))?;
+
+    let out_capped = Arc::new(AtomicBool::new(false));
+    let err_capped = Arc::new(AtomicBool::new(false));
+    let out_flag = Arc::clone(&out_capped);
+    let err_flag = Arc::clone(&err_capped);
+
+    let out_thread = std::thread::spawn(move || read_capped(stdout, MAX_STDOUT, &out_flag));
+    let err_thread = std::thread::spawn(move || read_capped(stderr, 64 * 1024, &err_flag));
+
+    let deadline = Instant::now() + Duration::from_secs(TIMEOUT_SECS);
+    let status = loop {
+        if out_capped.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_thread.join();
+            let _ = err_thread.join();
+            return Err(DbError::CapExceeded);
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_thread.join();
+                    let _ = err_thread.join();
+                    return Err(DbError::OpenFailed("sqlite3 timed out".into()));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_thread.join();
+                let _ = err_thread.join();
+                return Err(DbError::OpenFailed(e.to_string()));
+            }
+        }
+    };
+
+    let out_bytes = out_thread
+        .join()
+        .map_err(|_| DbError::OpenFailed("stdout thread panicked".into()))?
+        .map_err(|e| DbError::OpenFailed(e.to_string()))?;
+    let err_bytes = err_thread
+        .join()
+        .map_err(|_| DbError::OpenFailed("stderr thread panicked".into()))?
+        .unwrap_or_default();
+
+    if out_capped.load(Ordering::Relaxed) {
+        return Err(DbError::CapExceeded);
+    }
+    if !status.success() {
+        let msg = String::from_utf8_lossy(&err_bytes).trim().to_string();
+        return Err(DbError::OpenFailed(if msg.is_empty() {
+            format!("sqlite3 exited {status}")
+        } else {
+            msg
+        }));
+    }
+    Ok(out_bytes)
 }
 
 pub struct SqliteCliDb {
@@ -142,26 +331,148 @@ impl SqliteCliDb {
     pub fn new(db_path: PathBuf) -> Self {
         Self { db_path }
     }
+
+    fn query<T: for<'de> Deserialize<'de>>(&self, sql: &str) -> Result<Vec<T>, DbError> {
+        let bytes = run_sqlite3(&self.db_path, sql)?;
+        parse_json_rows(&bytes)
+    }
+}
+
+const PART_COLUMNS: &str = "\
+  p.message_id AS message_id, \
+  p.ordinal AS ordinal, \
+  coalesce(json_extract(p.data, '$.type'), '') AS kind, \
+  substr(json_extract(p.data, '$.text'), 1, 262145) AS text, \
+  json_extract(p.data, '$.id') AS call_id, \
+  json_extract(p.data, '$.name') AS tool_name, \
+  json_extract(p.data, '$.state.status') AS status, \
+  substr(json_extract(p.data, '$.state.input'), 1, 8000) AS input, \
+  coalesce(\
+    nullif(\
+      CASE WHEN json_type(p.data, '$.state.content') = 'array' THEN \
+        substr((\
+          SELECT group_concat(substr(json_extract(value, '$.text'), 1, 4100), char(10)) \
+          FROM json_each(p.data, '$.state.content') \
+          WHERE json_extract(value, '$.text') IS NOT NULL\
+        ), 1, 4500) \
+      END, \
+      ''\
+    ), \
+    substr(json_extract(p.data, '$.state.output'), 1, 4500), \
+    substr(json_extract(p.data, '$.state.error'), 1, 4500), \
+    ''\
+  ) AS output, \
+  json_extract(p.data, '$.time.created') AS time_created, \
+  json_extract(p.data, '$.time.ran') AS time_ran, \
+  json_extract(p.data, '$.time.completed') AS time_completed";
+
+#[derive(Deserialize)]
+struct SeqRow {
+    seq: i64,
 }
 
 impl Db for SqliteCliDb {
     fn sessions(&self) -> Result<Vec<SessionRow>, DbError> {
-        Err(DbError::OpenFailed("stub".into()))
+        self.query(
+            "SELECT id, parent_id, directory, time_created, time_updated, time_archived, time_busy, time_idle, revert FROM session_v2;",
+        )
     }
-    fn session(&self, _sid: &str) -> Result<Option<SessionRow>, DbError> {
-        Err(DbError::OpenFailed("stub".into()))
+
+    fn session(&self, sid: &str) -> Result<Option<SessionRow>, DbError> {
+        if !valid_sql_id(sid) {
+            return Err(DbError::OpenFailed("invalid session id".into()));
+        }
+        let sql = format!(
+            "SELECT id, parent_id, directory, time_created, time_updated, time_archived, time_busy, time_idle, revert \
+             FROM session_v2 WHERE id = '{sid}' LIMIT 1;"
+        );
+        Ok(self.query::<SessionRow>(&sql)?.into_iter().next())
     }
-    fn message_seq(&self, _sid: &str, _msg_id: &str) -> Result<Option<i64>, DbError> {
-        Err(DbError::OpenFailed("stub".into()))
+
+    fn message_seq(&self, sid: &str, msg_id: &str) -> Result<Option<i64>, DbError> {
+        if !valid_sql_id(sid) || !valid_sql_id(msg_id) {
+            return Err(DbError::OpenFailed("invalid id".into()));
+        }
+        let sql = format!(
+            "SELECT seq FROM session_message WHERE session_id = '{sid}' AND id = '{msg_id}' LIMIT 1;"
+        );
+        Ok(self
+            .query::<SeqRow>(&sql)?
+            .into_iter()
+            .next()
+            .map(|r| r.seq))
     }
-    fn messages_from(&self, _sid: &str, _min_seq: i64, _limit: usize) -> Result<Vec<MessageRow>, DbError> {
-        Err(DbError::OpenFailed("stub".into()))
+
+    fn messages_from(
+        &self,
+        sid: &str,
+        min_seq: i64,
+        limit: usize,
+    ) -> Result<Vec<MessageRow>, DbError> {
+        if !valid_sql_id(sid) {
+            return Err(DbError::OpenFailed("invalid session id".into()));
+        }
+        let sql = format!(
+            "SELECT \
+               id, \
+               seq, \
+               time_created, \
+               time_updated, \
+               coalesce(json_extract(data, '$.type'), '') AS kind, \
+               substr(json_extract(data, '$.text'), 1, 262145) AS text, \
+               coalesce(CASE WHEN json_type(data, '$.files') = 'array' THEN json_array_length(data, '$.files') ELSE 0 END, 0) AS files, \
+               CASE WHEN json_type(data, '$.time') IN ('integer', 'real') THEN json_extract(data, '$.time') ELSE json_extract(data, '$.time.created') END AS msg_created, \
+               json_extract(data, '$.time.completed') AS completed, \
+               json_extract(data, '$.model.providerID') AS provider_id, \
+               json_extract(data, '$.model.id') AS model_id \
+             FROM session_message \
+             WHERE session_id = '{sid}' AND seq >= {min_seq} \
+             ORDER BY seq ASC \
+             LIMIT {limit};"
+        );
+        self.query(&sql)
     }
-    fn parts_in_seq_range(&self, _sid: &str, _lo_seq: i64, _hi_seq: i64) -> Result<Vec<PartRow>, DbError> {
-        Err(DbError::OpenFailed("stub".into()))
+
+    fn parts_in_seq_range(
+        &self,
+        sid: &str,
+        lo_seq: i64,
+        hi_seq: i64,
+    ) -> Result<Vec<PartRow>, DbError> {
+        if !valid_sql_id(sid) {
+            return Err(DbError::OpenFailed("invalid session id".into()));
+        }
+        let sql = format!(
+            "SELECT {PART_COLUMNS} \
+             FROM session_part p \
+             JOIN session_message m ON m.id = p.message_id \
+             WHERE m.session_id = '{sid}' AND m.seq >= {lo_seq} AND m.seq <= {hi_seq} \
+             ORDER BY m.seq ASC, p.ordinal ASC;"
+        );
+        self.query(&sql)
     }
-    fn parts_by_keys(&self, _keys: &[(String, i64)]) -> Result<Vec<PartRow>, DbError> {
-        Err(DbError::OpenFailed("stub".into()))
+
+    fn parts_by_keys(&self, keys: &[(String, i64)]) -> Result<Vec<PartRow>, DbError> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        for (mid, _) in keys {
+            if !valid_sql_id(mid) {
+                return Err(DbError::OpenFailed("invalid message id".into()));
+            }
+        }
+        let values: Vec<String> = keys
+            .iter()
+            .map(|(mid, ord)| format!("('{mid}',{ord})"))
+            .collect();
+        let sql = format!(
+            "WITH keys(mid, ord) AS (VALUES {}) \
+             SELECT {PART_COLUMNS} \
+             FROM session_part p \
+             JOIN keys k ON p.message_id = k.mid AND p.ordinal = k.ord;",
+            values.join(",")
+        );
+        self.query(&sql)
     }
 }
 
@@ -172,7 +483,10 @@ mod tests {
     #[test]
     fn db_path_respects_xdg_last_match_and_default() {
         assert_eq!(
-            db_path("opencode --flag XDG_DATA_HOME=/fake XDG_DATA_HOME=/data/xdg/", "/Users/alice"),
+            db_path(
+                "opencode --flag XDG_DATA_HOME=/fake XDG_DATA_HOME=/data/xdg/",
+                "/Users/alice"
+            ),
             PathBuf::from("/data/xdg/opencode/opencode.db")
         );
         assert_eq!(
@@ -180,7 +494,10 @@ mod tests {
             PathBuf::from("/Users/alice/.local/share/opencode/opencode.db")
         );
         assert_eq!(
-            db_path("opencode XDG_DATA_HOME=/old XDG_DATA_HOME= OTHER=1", "/home/bob"),
+            db_path(
+                "opencode XDG_DATA_HOME=/old XDG_DATA_HOME= OTHER=1",
+                "/home/bob"
+            ),
             PathBuf::from("/home/bob/.local/share/opencode/opencode.db")
         );
     }
@@ -205,7 +522,10 @@ mod tests {
             .into_iter()
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
-        assert!(args.windows(2).any(|w| w == ["-init", "/dev/null"]), "args: {args:?}");
+        assert!(
+            args.windows(2).any(|w| w == ["-init", "/dev/null"]),
+            "args: {args:?}"
+        );
         assert!(args.contains(&"-batch".into()), "args: {args:?}");
         assert!(args.contains(&"-bail".into()), "args: {args:?}");
         assert!(args.contains(&"-safe".into()), "args: {args:?}");
@@ -219,7 +539,10 @@ mod tests {
         let empty: Vec<SessionRow> = parse_json_rows(b"  \n ").unwrap();
         assert!(empty.is_empty());
 
-        assert!(matches!(parse_json_rows::<SessionRow>(b"not json"), Err(DbError::OpenFailed(_))));
+        assert!(matches!(
+            parse_json_rows::<SessionRow>(b"not json"),
+            Err(DbError::OpenFailed(_))
+        ));
 
         let sessions_json = br#"[
             {"id":"ses_1","parent_id":null,"directory":"/w/p","time_created":1000,"time_updated":2000,"time_archived":null,"time_busy":1900,"time_idle":1800,"revert":null},
@@ -248,10 +571,25 @@ mod tests {
         assert_eq!(parts[0].call_id.as_deref(), Some("functions.bash:0"));
     }
 
+    #[test]
+    fn read_capped_flags_oversized_output() {
+        let flag = AtomicBool::new(false);
+        let data = [b'a'; 128];
+        let out = read_capped(&data[..], 64, &flag).unwrap();
+        assert!(flag.load(Ordering::Relaxed));
+        assert_eq!(out.len(), 64);
+
+        let flag2 = AtomicBool::new(false);
+        let ok = read_capped(&data[..], 128, &flag2).unwrap();
+        assert!(!flag2.load(Ordering::Relaxed));
+        assert_eq!(ok.len(), 128);
+    }
+
     #[cfg(unix)]
     #[test]
     fn real_sqlite3_readonly_and_queries() {
-        let sqlite = find_sqlite3().expect("sqlite3 binary MUST exist on unix for this integration test");
+        let sqlite =
+            find_sqlite3().expect("sqlite3 binary MUST exist on unix for this integration test");
         let args: Vec<String> = sqlite3_args(Path::new("/tmp/check.db"))
             .into_iter()
             .map(|s| s.to_string_lossy().into_owned())
@@ -310,7 +648,11 @@ mod tests {
                 c.wait_with_output()
             })
             .unwrap();
-        assert!(out.status.success(), "seed sqlite3 failed: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "seed sqlite3 failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
 
         let before_bytes = std::fs::read(&db_file).unwrap();
         let before_mtime = std::fs::metadata(&db_file).unwrap().modified().unwrap();
@@ -352,7 +694,10 @@ mod tests {
         assert_eq!(keyed[0].tool_name.as_deref(), Some("bash"));
 
         // Injection blocked before spawning sqlite3.
-        assert!(matches!(db.session("ses_1' OR 1=1--"), Err(DbError::OpenFailed(_))));
+        assert!(matches!(
+            db.session("ses_1' OR 1=1--"),
+            Err(DbError::OpenFailed(_))
+        ));
         // Missing DB fails cleanly.
         let missing = SqliteCliDb::new(dir.path().join("nope.db"));
         assert!(matches!(missing.sessions(), Err(DbError::OpenFailed(_))));
