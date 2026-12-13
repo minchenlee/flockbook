@@ -1192,7 +1192,8 @@ fn opencode_tools_summaries_and_pending() {
         line(json!({"oc":1,"k":"result","id":"c15","ok":true,"output":"issue","ts":3900})),
     ];
     let items = parse(&lines);
-    let calls = chip_calls(&items);
+    let mut calls = chip_calls(&items);
+    calls.sort_by_key(|c| c.seq);
     let got: Vec<(&str, &str, bool)> = calls.iter().map(|c| (c.tool_name.as_str(), c.summary.as_str(), c.is_error)).collect();
     check!(
         got == [
