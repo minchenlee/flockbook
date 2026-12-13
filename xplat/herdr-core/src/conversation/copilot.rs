@@ -1,10 +1,10 @@
 //! GitHub Copilot CLI (`~/.copilot/session-state/<id>/events.jsonl`).
 //!
 //! Each line is `{type, data, id, timestamp, parentId[, agentId]}`. Lines with top-level `agentId` are sub-agent
-//! chatter and ignored. `user.message` without `data.source` is the owner's prompt; `assistant.message` with non-empty
-//! `data.content` is the reply. `tool.execution_start` / `tool.execution_complete` open and close tool calls;
-//! `assistant.turn_end` and `session.shutdown` close any still-open calls; `session.compaction_complete` emits a
-//! compaction status row.
+//! chatter and ignored. `user.message` with `data.source` absent, `null`, or `"user"` (and not
+//! `data.isAutopilotContinuation: true`) is the owner's prompt; `assistant.message` with non-empty `data.content` is
+//! the reply. `tool.execution_start` / `tool.execution_complete` open and close tool calls; `assistant.turn_end` and
+//! `session.shutdown` close any still-open calls; `session.compaction_complete` emits a compaction status row.
 
 use std::sync::OnceLock;
 
@@ -65,7 +65,12 @@ impl ConversationParser {
         let data = json::obj(o.get("data")).unwrap_or(empty);
         match json::str_(o.get("type")) {
             Some("user.message") => {
-                if data.get("source").is_some_and(|v| !v.is_null()) {
+                let ok_source = match data.get("source") {
+                    None | Some(Value::Null) => true,
+                    Some(Value::String(s)) => s == "user",
+                    Some(_) => false,
+                };
+                if !ok_source || json::bool_(data.get("isAutopilotContinuation")) == Some(true) {
                     return;
                 }
                 let t = text::trim(json::str_(data.get("content")).unwrap_or(""));
