@@ -141,7 +141,7 @@ struct HistoryView: View {
                             NSPasteboard.general.setString(s.sessionID, forType: .string)
                             copied = s.id
                         }
-                        .help("The id the agent's own resume command takes")
+                        .help("Copies this conversation's id, to resume it yourself in a terminal with the agent's own command")
                     }
                     .padding(.top, 4)
                 }

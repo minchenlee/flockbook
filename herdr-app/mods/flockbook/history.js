@@ -165,7 +165,7 @@ export class HistoryView {
         .child(h_flex().pt(4).gap(8).items_center()
           .when(Boolean(s.resume), (el) => el.child(button("hist-resume", "Resume in a new tab", () => openIn(s, s.resume), true, `Opens a new tab in ${where} and runs: ${(s.resume ?? []).join(" ")}`)))
           .when(Boolean(s.fork), (el) => el.child(button("hist-fork", "Fork", () => openIn(s, s.fork), false, "A new conversation that starts from this one, in a new tab. This one stays as it is.")))
-          .child(button("hist-copy", this.copied === s.id ? "Copied" : "Copy ID", (cx) => { cx.write_to_clipboard?.(s.id); this.copied = s.id; cx.notify?.(); notify({ title: "Conversation ID copied", level: "info", timeout: 1500 }); }, false, "The id the agent's own resume command takes"))))
+          .child(button("hist-copy", this.copied === s.id ? "Copied" : "Copy ID", (cx) => { cx.write_to_clipboard?.(s.id); this.copied = s.id; cx.notify?.(); notify({ title: "Conversation ID copied", level: "info", timeout: 1500 }); }, false, "Copies this conversation's id, to resume it yourself in a terminal with the agent's own command"))))
       .child(v_flex().id("hist-turns").flex_1().min_h(0).px(24).py(8).overflow_y_scrollbar()
         .when(Boolean(p?.earlier), (el) => el.child(div().py(6).text_size(12).text_color(t.muted).child("Earlier messages are not shown here. Resume the conversation to see it all.")))
         .children((p?.turns ?? []).map(turn))
