@@ -1,0 +1,90 @@
+// The command palette (palette.js): what it lists, how typing narrows it, the keys, and the setting.
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { fake, log, reset } from "./stub/herdr.mjs";
+import { textOf, byId } from "./stub/ui.mjs";
+import { fakeCx } from "./fake-cx.mjs";
+import { agent, space } from "./fixtures.mjs";
+import { PaletteView, score, matches, entries } from "../mods/flockbook/palette.js";
+import { togglePalette, KEY_PALETTE } from "../mods/flockbook/state.js";
+import { command } from "../mods/flockbook/top.js";
+import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
+import * as sidecar from "../mods/flockbook/sidecar.js";
+
+const tab = (id, index, extra = {}) => ({ id, index, name: String(index), named: false, active: false, status: null, panes: 1, zoomed: false, settled: false, settled_at: null, changed_at: null, working_since: null, ...extra });
+const jl = (...lines) => ({ code: 0, stdout: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
+const header = (cmd) => ({ type: "header", protocol: 1, sidecar: "0.1.0", cmd });
+
+beforeEach(() => {
+  reset(); sidecar.forgetCommands();
+  fake.spaces = [
+    space("sp1", { name: "app", tabs: [tab("tb-t1", 1, { active: true, status: "working", name: "api server", named: true }), tab("tb-x", 2, { settled: true })] }),
+    space("sp2", { name: "docs", active: false, tabs: [tab("tb-t3", 1, { status: "blocked", name: "release notes", named: true })] }),
+  ];
+  fake.agents = [agent("t1", "working"), agent("t3", "blocked", { space: "sp2" })];
+  fake.layout = { id: "root", children: [{ id: "sidebar" }, { id: "screen", active: "chat" }] };
+  fake.exec = (_c, args) => {
+    if (args[0] === "version") return jl(header("version"), { type: "version", commands: ["feed", "resources"] }, { type: "end", ok: true });
+    if (args[0] === "resources") return jl(header("resources"), { type: "res", kind: "pr", title: "Fix the login flow", target: "https://github.com/a/b/pull/7", last_ts: 2 }, { type: "res", kind: "cmd", title: "", target: "npm test", last_ts: 3 }, { type: "end", ok: true });
+    return jl(header(args[0]), { type: "end", ok: true });
+  };
+});
+
+test("score: letters in order, word starts and runs count more; no match is null", () => {
+  assert.equal(score("Overview", "xyz"), null);
+  assert.equal(score("anything", ""), 0);
+  assert.ok(score("release notes", "rn") > score("turn around", "rn"), "word starts over letters inside words");
+  assert.ok(score("api server", "api") > score("a pretty idea", "api"), "side by side over spread out");
+  assert.ok(score("Needs you", "NEEDS") != null, "case ignored");
+});
+
+test("what it lists: every tab that is not put away, the workspaces, the commands", () => {
+  const all = entries();
+  assert.deepEqual(all.filter((e) => e.kind === "tab").map((e) => [e.title, e.sub]), [["api server", "app · Claude Code"], ["release notes", "docs · Claude Code"]]);
+  assert.deepEqual(all.filter((e) => e.kind === "space").map((e) => e.title), ["app", "docs"]);
+  assert.ok(all.some((e) => e.id === "cmd-needs") && all.some((e) => e.id === "cmd-tab.new"));
+  assert.ok(!all.some((e) => e.id === "cmd-usage"), "no account found: no Usage row");
+  assert.deepEqual(matches(all, "rel").map((e) => e.title)[0], "release notes");
+  assert.equal(matches(all, "docs")[0].title, "docs", "a title match comes before a match in the small line");
+  assert.deepEqual(matches(all, "zzzz"), []);
+});
+
+test("⌘K opens it, again closes it; off in the settings: nothing opens", () => {
+  command("palette");
+  assert.deepEqual(log.overlays.at(-1).props, { view: "palette" });
+  assert.ok(fake.shared[KEY_PALETTE]);
+  togglePalette();
+  assert.equal(fake.shared[KEY_PALETTE], null);
+  const n = log.overlays.length;
+  fake.shared[KEY_CONFIG] = parseConfig(JSON.stringify({ palette: "off" }));
+  togglePalette();
+  assert.equal(log.overlays.length, n);
+});
+
+test("typing narrows; Down and Enter go to a tab of another workspace", async () => {
+  const v = new PaletteView(fakeCx());
+  await new Promise((r) => setTimeout(r, 10));
+  let el = v.render(fakeCx());
+  assert.ok(byId(el, "pal-tab-tb-t1") && byId(el, "pal-space-sp1"));
+  assert.match(textOf(el), /1 of \d+/);
+  v.input.set_value("pull");
+  el = v.render(fakeCx());
+  assert.match(textOf(byId(el, "palette-list")), /Fix the login flow/, "the shown agent's pull request, by its address");
+  assert.doesNotMatch(textOf(byId(el, "palette-list")), /npm test/, "a command the agent ran is not listed");
+  v.input.set_value("notes");
+  v.at = 0;
+  el = v.render(fakeCx());
+  byId(el, "palette")._h.on_key_down({ key: "down" }, fakeCx());
+  byId(el, "palette")._h.on_key_down({ key: "up" }, fakeCx());
+  assert.equal(v.rows()[v.at].title, "release notes");
+  v.go(v.rows()[v.at], fakeCx());
+  assert.deepEqual(log.run.slice(-3), [["space.select", { id: "sp2" }], ["tab.select", { id: "tb-t3" }], ["layout.select", { stack: "screen", child: "chat" }]]);
+});
+
+test("a command row runs the command", () => {
+  const v = new PaletteView(fakeCx());
+  v.go(entries().find((e) => e.id === "cmd-overview"), fakeCx());
+  assert.deepEqual(log.run.at(-1), ["layout.select", { stack: "screen", child: "overview" }]);
+  v.go(entries().find((e) => e.id === "cmd-tab.new"), fakeCx());
+  assert.deepEqual(log.run.at(-1), ["tab.new", {}]);
+});

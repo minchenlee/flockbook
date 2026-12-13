@@ -35,6 +35,8 @@ export const SETTINGS = [
       codex: "Codex writes for every agent. The turns of other agents go to Codex's provider too.",
       pi: "pi writes for every agent. The turns of other agents go to pi's provider too.",
     } },
+  { key: "palette", title: "Command palette", choices: [["on", "On", "on"], ["off", "Off", "off"]],
+    about: "⌘K opens a list to jump to a tab, a workspace or what the agent pointed to, or to run a Flockbook command. Off: ⌘K does nothing in Flockbook (for a ⌘K of your own, also take the cmd-k line out of keys.json)." },
   { key: "quota", title: "Usage", choices: [["on", "On", "on"], ["off", "Off", "off"]],
     about: "What is left of your Claude Code and Codex limits, as two rings in the top bar and a row on the Overview. Only the numbers the provider reports, read from files on this computer; nothing is estimated or sent. Off: nothing is read." },
   { key: "quota_notice", title: "Low usage notice", choices: [["on", "On", "on"], ["off", "Off", "off"]],
@@ -73,7 +75,7 @@ export function modelMatches(models, typed, saved) {
 
 // The sidebar's sections; `parts`: [heading, setting keys] in order.
 export const SECTIONS = [
-  { id: "general", label: "General", icon: "sliders", parts: [["CHAT", ["text_size", "status_row"]], ["WHAT AGENTS DID", ["summaries", "summary_by", "summary_model"]], ["USAGE", ["quota", "quota_notice"]], ["OTHER MACHINES", ["remote_helper"]]] },
+  { id: "general", label: "General", icon: "sliders", parts: [["CHAT", ["text_size", "status_row"]], ["KEYS", ["palette"]], ["WHAT AGENTS DID", ["summaries", "summary_by", "summary_model"]], ["USAGE", ["quota", "quota_notice"]], ["OTHER MACHINES", ["remote_helper"]]] },
   { id: "phone", label: "Phone page", icon: "phone" },
   { id: "updates", label: "Updates", icon: "refresh", parts: [["UPDATES", ["check_updates"]]] },
 ];

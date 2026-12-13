@@ -222,6 +222,18 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
     2h."), once for each level until that window starts again; none for an old reading. After a
     restart of Herdr app a level already told can be told once more. Keys: `quota`, `quota_notice`
     (`"on"` / `"off"`).
+  - **Command palette** On (the default): ⌘K (`flockbook.palette`) opens a 600 × 430 px dialog: a
+    38 px field ("Jump to a tab, a workspace, a pull request or a command"), then 34 px rows, nine
+    at a time around the chosen one: every tab of every workspace that is not put away (its status
+    mark, its label, "workspace · agent"), the workspaces, what the shown agent pointed to (the
+    Resources list without the commands it ran, newest first, at most 60: read from the helper when
+    the dialog opens), and the Flockbook commands with their keys (Needs you, Overview, Resources,
+    Agent's terminal, the sidebar, Find in chat, Flockbook settings, text size, Usage left, New
+    tab, New workspace, Herdr settings). Typing narrows the list: every typed letter must be in the
+    row's text in order; a match at the start of a word and letters side by side rank higher, the
+    title before the small line. Up and Down move (they wrap), Enter or a click goes and closes,
+    Esc or ⌘K again closes. Off (`"palette": "off"`): ⌘K does nothing in Flockbook; the key itself
+    stays bound in keys.json until its line is taken out.
   - **Phone page** On: the helper (`phone on`) writes the phone page's user service (a launchd agent
     on macOS, a systemd user unit on Linux, from `serve --print`, marked as Flockbook's) and loads
     it, so it keeps running after Herdr app quits and starts at login. Off stops it and removes that
@@ -239,7 +251,7 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   "Terminal", a round close button). ⌃` again closes it.
 - **Keys** (while this layout shows): ⌘T new tab, ⌘W close tab, ⌘⇧N new space, ⌘1-⌘9 a tab,
   ⌘⇧[ / ⌘⇧] or ⌃Tab / ⌃⇧Tab the tab before or after, ⌘⌥↑ / ⌘⌥↓ the space before or after,
-  ⌘⌃⇧← / ⌘⌃⇧→ move the tab, ⌘⇧I Needs you, ⌘⇧\ Overview, ⌘B sidebar, ⌃` terminal,
+  ⌘⌃⇧← / ⌘⌃⇧→ move the tab, ⌘K the command palette, ⌘⇧I Needs you, ⌘⇧\ Overview, ⌘B sidebar, ⌃` terminal,
   ⌘= / ⌘- / ⌘0 zoom, ⌘, settings, ⌘⇧, Flockbook settings, ⌘/ help. In the Flockbook settings,
   Tab moves through the sections, then the choices, and Enter or Space picks one.
 
