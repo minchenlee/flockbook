@@ -54,7 +54,9 @@ pub fn copilot_tool(name: &str) -> String {
 
 impl ConversationParser {
     pub(super) fn feed_copilot(&mut self, o: &Obj, offset: Option<u64>) {
-        if o.get("agentId").is_some_and(|v| !v.is_null()) {
+        if o.get("agentId").is_some_and(|v| !v.is_null())
+            || json::bool_(o.get("checkpoint")) == Some(true)
+        {
             return;
         }
         self.codex_seq += 1;
