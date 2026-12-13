@@ -180,5 +180,12 @@ mod tests {
         assert!(!is_copilot(&obj(
             r#"{"type":"user.message","data":{},"uuid":"u1"}"#
         )));
+        assert!(is_copilot(&obj(
+            r#"{"type":"abort","data":{"reason":"user_initiated"}}"#
+        )));
+        assert!(!is_copilot(&obj(r#"{"type":"abort"}"#)));
+        assert!(!is_copilot(&obj(
+            r#"{"type":"abort","data":{"reason":"user_initiated"},"uuid":"u2"}"#
+        )));
     }
 }

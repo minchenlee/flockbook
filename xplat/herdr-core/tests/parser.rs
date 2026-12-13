@@ -1255,4 +1255,20 @@ fn copilot() {
         "copilot: steering source=user/null kept, agent-* and autopilot skipped {:?}",
         describe(&steer_items)
     );
+
+    // abort -> Status("Interrupted"); failed compaction does not emit "Context compacted".
+    let status_lines = vec![
+        cp(Some("ab1"), "2026-11-05T10:05:00.000Z", "abort", json!({"reason": "user_initiated"}), None),
+        cp(Some("cc-fail"), "2026-11-05T10:05:01.000Z", "session.compaction_complete", json!({"success": false}), None),
+        cp(Some("cc-ok"), "2026-11-05T10:05:02.000Z", "session.compaction_complete", json!({"success": true}), None),
+    ];
+    let status_items = parse(&status_lines);
+    check!(
+        status_items.len() == 2
+            && status_items[0].id == "cp-ab1"
+            && status_items[0].kind == ItemKind::Status("Interrupted".into())
+            && status_items[1].id == "cp-cc-ok"
+            && status_items[1].kind == ItemKind::Status("Context compacted".into()),
+        "copilot: abort and compaction success=false {status_items:?}"
+    );
 }
