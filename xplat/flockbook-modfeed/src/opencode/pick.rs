@@ -11,6 +11,7 @@ use std::path::Path;
 
 pub const AMBIGUOUS_NOTE: &str =
     "several OpenCode sessions here; cannot tell which one is this pane's";
+pub const UNKNOWN_DIR_NOTE: &str = "cannot tell this pane's OpenCode directory";
 pub const NO_PROCESS_NOTE: &str = "cannot find OpenCode's process";
 
 #[derive(Debug, Clone)]
@@ -68,8 +69,8 @@ fn is_env_token(tok: &str) -> bool {
     };
     let mut b = k.bytes();
     b.next()
-        .is_some_and(|c| c.is_ascii_uppercase() || c == b'_')
-        && b.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+        && b.all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 fn command_tokens(p: &Proc) -> Vec<&str> {
@@ -151,6 +152,9 @@ fn is_boolean_flag(flag: &str) -> bool {
             | "--archived"
             | "--thinking"
             | "--mini"
+            | "--yolo"
+            | "--dangerously-skip-permissions"
+            | "--demo"
     )
 }
 
@@ -237,12 +241,19 @@ fn effective_dir(pane_cwd: &str, ap: &Proc) -> Option<String> {
     }
     match dir_arg {
         Some(d) => {
-            let resolved = if d == "~" || d.starts_with("~/") || Path::new(d).is_absolute() {
-                d.to_string()
+            // OpenCode calls `process.chdir` on its positional directory and herdr's `pane.cwd` is the
+            // live foreground cwd, so never re-join relative paths. Only accept an absolute positional
+            // directory that normalises to `pane_cwd` (and is not an existing non-directory file).
+            if Path::new(d).is_absolute() && !(Path::new(d).exists() && !Path::new(d).is_dir()) {
+                let live = norm_dir(pane_cwd);
+                if norm_dir(d) == live {
+                    Some(live)
+                } else {
+                    None
+                }
             } else {
-                Path::new(pane_cwd).join(d).to_string_lossy().into_owned()
-            };
-            Some(norm_dir(&resolved))
+                None
+            }
         }
         None => Some(norm_dir(pane_cwd)),
     }
@@ -304,7 +315,6 @@ fn evidence_root<'a>(
     agent_pids: &HashSet<i32>,
     by_id: &'a HashMap<&str, &'a SessionRow>,
 ) -> Option<&'a SessionRow> {
-    let pane_dir_norm = pane_dir_norm?;
     let tid = env_value_last(&ap.line, "HC_TERMINAL_ID")?;
     let sock = env_value_last(&ap.line, "HC_TERMINAL_SOCKET")?;
     let earliest = ap
@@ -336,7 +346,10 @@ fn evidence_root<'a>(
         if p.start.timestamp() != max_sec {
             continue;
         }
-        let root = resolve_root(&sid, by_id).filter(|r| valid_root_for_cwd(r, pane_dir_norm))?;
+        let root = resolve_root(&sid, by_id).filter(|r| match pane_dir_norm {
+            Some(dir) => valid_root_for_cwd(r, dir),
+            None => r.parent_id.as_deref().is_none_or(str::is_empty) && r.time_archived.is_none(),
+        })?;
         match chosen {
             None => chosen = Some(root),
             Some(prev) if prev.id == root.id => {}
@@ -425,7 +438,7 @@ pub fn pick_all(
             continue;
         };
         let Some(cwd) = eff_dirs[idx].as_deref() else {
-            notes[idx] = Some(AMBIGUOUS_NOTE.into());
+            notes[idx] = Some(UNKNOWN_DIR_NOTE.into());
             continue;
         };
         let single_pane_here = cwd_counts.get(cwd).copied().unwrap_or(0) == 1;
@@ -1198,7 +1211,10 @@ mod tests {
             r_mismatch[0].note.as_deref(),
             Some("cannot tell this pane's OpenCode directory")
         );
-        assert_eq!(r_mismatch[1].session_id, None, "A must NOT steal B's session");
+        assert_eq!(
+            r_mismatch[1].session_id, None,
+            "A must NOT steal B's session"
+        );
 
         // Once B runs a tool in ses_B, B claims ses_B via own evidence even if dir was unknown.
         let ev_b = proc(
