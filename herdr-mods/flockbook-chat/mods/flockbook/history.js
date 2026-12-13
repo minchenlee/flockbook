@@ -78,12 +78,15 @@ export class HistoryView {
   async tick(cx, force = false) {
     if (!historyOn()) return;
     if (this.loading) { this.again ||= force; return; }   // a choice made while reading: read again after it
+    // "This folder" follows the shown workspace: another one is read at once.
+    if (!force && this.scope === "folder" && this.loaded && thisFolder() !== this.folderRead && viewOnScreen("history") !== false) force = true;
     if (!force && (viewOnScreen("history") === false || !windowUp() || Date.now() - this.loaded < RELOAD_MS)) return;
     this.loading = true;
     try {
       if (!(await sidecar.hasCommand("history"))) { this.error = "Update the Flockbook helper to see the history."; return; }
       const folder = this.scope === "folder" ? thisFolder() : null;
       const r = await sidecar.history(folder);
+      this.folderRead = folder;
       this.error = r.error ? r.error.message ?? "The history could not be read." : null;
       if (!r.error) this.sessions = r.lines.filter((l) => l.type === "session" && l.path);
       this.loaded = Date.now();
@@ -114,7 +117,9 @@ export class HistoryView {
 
   list(t) {
     const cur = this.current(), groups = byDay(this.shown());
-    const seg = (key, label) => div().id(`hist-scope-${key}`).h(24).px(10).flex().items_center().rounded(6).text_size(12)
+    const here = thisFolder();
+    const count = (n) => (n === 1 ? "1 conversation" : `${n} conversations`);
+    const seg = (key, label) => div().id(`hist-scope-${key}`).tooltip(key === "all" ? "Every folder on this computer" : here ? `Only ${shortFolder(here)}, the shown workspace's folder` : "The shown workspace has no folder").h(24).px(10).flex().items_center().rounded(6).text_size(12)
       .text_color(this.scope === key ? t.foreground : t.muted).when(this.scope === key, (el) => el.bg(t.selected))
       .when(this.scope !== key, (el) => el.hover((s) => s.text_color(t.foreground)))
       .on_click((_e, cx) => this.setScope(key, cx)).child(label);
@@ -130,7 +135,7 @@ export class HistoryView {
       .child(v_flex().px(12).pt(BAR_H).pb(8).gap(8).flex_none()
         .child(h_flex().items_center().gap(8)
           .child(div().flex_1().text_size(16).font_semibold().text_color(t.foreground).child("History"))
-          .child(div().text_size(12).text_color(t.muted).child(String(this.shown().length))))
+          .child(div().text_size(12).text_color(t.muted).child(count(this.shown().length))))
         .child(h_flex().h(30).px(10).gap(8).items_center().rounded(8).bg(t.raised).border(1).border_color(t.border)
           .child(svg(icon("search")).size(13).flex_none().text_color(t.muted))
           .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().text_size(13).text_color(t.foreground))))
@@ -138,7 +143,7 @@ export class HistoryView {
       .child(v_flex().id("hist-rows").flex_1().min_h(0).px(8).pb(8).gap(1).overflow_y_scrollbar()
         .children(groups.flatMap((g) => [div().id(`hist-day-${g.day}`).px(10).pt(10).pb(4).flex_none().text_size(11).font_semibold().text_color(t.muted).child(g.day), ...g.items.map(row)]))
         .when(!groups.length, (el) => el.child(div().p(12).text_size(12.5).text_color(t.muted)
-          .child(this.error ?? (this.loaded ? (this.sessions.length ? "Nothing matches." : this.scope === "folder" ? "No conversation ran in this folder." : "No Claude Code or Codex conversation was found on this computer.") : "Reading…")))));
+          .child(this.error ?? (this.loaded ? (this.sessions.length ? "Nothing matches." : this.scope === "folder" ? `No conversation ran in ${here ? shortFolder(here) : "this folder"}.` : "No Claude Code or Codex conversation was found on this computer.") : "Reading…")))));
   }
 
   detail(t, cx) {
@@ -146,7 +151,8 @@ export class HistoryView {
     if (!s) return div().id("hist-detail").flex_1();
     if (this.preview?.path !== s.path) cx?.spawn?.((cx) => this.read(cx, s));
     const p = this.preview?.path === s.path ? this.preview : null;
-    const button = (id, label, act, strong = false) => div().id(id).h(28).px(12).flex().items_center().rounded(7).text_size(12.5).flex_none()
+    const where = shortFolder(s.cwd) || "the same folder";
+    const button = (id, label, act, strong = false, tip = null) => div().id(id).when(Boolean(tip), (el) => el.tooltip(tip)).h(28).px(12).flex().items_center().rounded(7).text_size(12.5).flex_none()
       .text_color(strong ? t.background : t.foreground).bg(strong ? t.accent : t.chrome).border(1).border_color(strong ? t.accent : t.border)
       .hover((x) => x.opacity(0.85)).on_click((_e, cx) => act(cx)).child(label);
     const turn = (m, i) => v_flex().id(`hist-turn-${i}`).w_full().gap(3).py(8)
@@ -157,9 +163,9 @@ export class HistoryView {
         .child(div().truncate().text_size(16).font_semibold().text_color(t.foreground).child(titleOf(s)))
         .child(div().truncate().text_size(12).text_color(t.muted).child(`${NAMES[s.agent] ?? s.agent} · ${shortFolder(s.cwd) || "no folder"} · ${dayOf(s.at)} ${timeOf(s.at)}`))
         .child(h_flex().pt(4).gap(8).items_center()
-          .when(Boolean(s.resume), (el) => el.child(button("hist-resume", "Resume in a new tab", () => openIn(s, s.resume), true)))
-          .when(Boolean(s.fork), (el) => el.child(button("hist-fork", "Fork", () => openIn(s, s.fork))))
-          .child(button("hist-copy", this.copied === s.id ? "Copied" : "Copy ID", (cx) => { cx.write_to_clipboard?.(s.id); this.copied = s.id; cx.notify?.(); notify({ title: "Conversation ID copied", level: "info", timeout: 1500 }); }))))
+          .when(Boolean(s.resume), (el) => el.child(button("hist-resume", "Resume in a new tab", () => openIn(s, s.resume), true, `Opens a new tab in ${where} and runs: ${(s.resume ?? []).join(" ")}`)))
+          .when(Boolean(s.fork), (el) => el.child(button("hist-fork", "Fork", () => openIn(s, s.fork), false, "A new conversation that starts from this one, in a new tab. This one stays as it is.")))
+          .child(button("hist-copy", this.copied === s.id ? "Copied" : "Copy ID", (cx) => { cx.write_to_clipboard?.(s.id); this.copied = s.id; cx.notify?.(); notify({ title: "Conversation ID copied", level: "info", timeout: 1500 }); }, false, "The id the agent's own resume command takes"))))
       .child(v_flex().id("hist-turns").flex_1().min_h(0).px(24).py(8).overflow_y_scrollbar()
         .when(Boolean(p?.earlier), (el) => el.child(div().py(6).text_size(12).text_color(t.muted).child("Earlier messages are not shown here. Resume the conversation to see it all.")))
         .children((p?.turns ?? []).map(turn))
