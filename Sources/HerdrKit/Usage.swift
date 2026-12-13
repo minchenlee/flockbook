@@ -64,8 +64,11 @@ public struct UsageReading: Hashable, Sendable {
     public func tip(now: Int) -> String {
         let parts = windows.map { w in "\(w.label) \(w.left)% left" + (w.resetsAt.map { " (again in \(Usage.countdown($0, now: now)))" } ?? "") }
         let age = now - at
-        return "\(Usage.name(agent)): \(parts.joined(separator: ", "))" + (age > Usage.staleSeconds ? ". Read \(age / 60) min ago" : "")
+        return "\(Usage.name(agent)): \(parts.joined(separator: ", "))" + (age > Usage.staleSeconds ? ". Read \(Usage.ago(age)) ago" : "")
     }
+
+    /// " · read 2h ago" for an old reading (the numbers may have changed since), else "".
+    public func oldText(now: Int) -> String { stale(now: now) ? " · read \(Usage.ago(now - at)) ago" : "" }
 
     /// Older than `Usage.staleSeconds`: drawn dim.
     public func stale(now: Int) -> Bool { now - at > Usage.staleSeconds }
@@ -104,6 +107,20 @@ public enum Usage {
         if minutes > 0, minutes % 1440 == 0 { return "\(minutes / 1440)d" }
         if minutes > 0, minutes % 60 == 0 { return "\(minutes / 60)h" }
         return "\(minutes)m"
+    }
+
+    /// How old a reading is, in words: "20 min", "2h", "3d".
+    public static func ago(_ seconds: Int) -> String {
+        let m = Int((Double(seconds) / 60).rounded())
+        if m < 90 { return "\(max(1, m)) min" }
+        let h = Int((Double(m) / 60).rounded())
+        return h < 48 ? "\(h)h" : "\(Int((Double(h) / 24).rounded()))d"
+    }
+
+    /// A window in words (a tooltip): "5-hour limit: 14% left. Starts again in 1h 58m."
+    public static func windowTip(_ w: UsageWindow, now: Int) -> String {
+        let name = w.minutes == fiveHours ? "5-hour limit" : w.minutes == week ? "7-day limit" : "\(w.label) limit"
+        return "\(name): \(w.left)% left." + (w.resetsAt.map { " Starts again in \(countdown($0, now: now))." } ?? "")
     }
 
     /// "4d 3h", "2h 14m", "12m", "now": the time from `now` to `resetsAt` (Unix seconds), two units at most.

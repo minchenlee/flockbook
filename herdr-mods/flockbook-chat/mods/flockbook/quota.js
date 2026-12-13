@@ -113,6 +113,20 @@ export function quotaText(line) {
   }
   return [...line.windows].sort((a, b) => a.minutes - b.minutes).map((w) => `${w.label} ${w.left}% left`).join(" · ");
 }
+// How old a reading is, in words: "20 min", "2h", "3d".
+export function agoText(seconds) {
+  const m = Math.round(seconds / 60);
+  if (m < 90) return `${Math.max(1, m)} min`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`;
+}
+// " · read 2h ago" for an old reading (the numbers may have changed since), else "".
+export const oldText = (line, now = Date.now()) => (line?.windows?.length && stale(line, now) ? ` · read ${agoText(ageOf(line, now))} ago` : "");
+// A window in words (a tooltip): "5-hour limit: 14% left. Starts again in 1h 58m."
+export function windowTip(w) {
+  const name = w.minutes === FIVE_H ? "5-hour limit" : w.minutes === WEEK ? "7-day limit" : `${w.label} limit`;
+  return `${name}: ${w.left}% left.${w.resets_in ? ` Starts again in ${w.resets_in}.` : ""}`;
+}
 // The longer text (a tooltip): each window with when it starts again, and how old the reading is.
 export function quotaTip(line, now = Date.now()) {
   if (!line) return "";
@@ -120,7 +134,7 @@ export function quotaTip(line, now = Date.now()) {
   if (!line.windows?.length) return `${name}: ${quotaText(line)}`;
   const parts = [...line.windows].sort((a, b) => a.minutes - b.minutes).map((w) => `${w.label} ${w.left}% left${w.resets_in ? ` (again in ${w.resets_in})` : ""}`);
   const age = ageOf(line, now);
-  return `${name}: ${parts.join(", ")}${age > STALE_S ? `. Read ${Math.round(age / 60)} min ago` : ""}`;
+  return `${name}: ${parts.join(", ")}${age > STALE_S ? `. Read ${agoText(age)} ago` : ""}`;
 }
 
 // The Overview's row: each account's rings on the left, its numbers on the right. Null when there is nothing.
@@ -132,7 +146,7 @@ export function quotaRow(t, now = Date.now()) {
     .child(rings(t, line, 22, now))
     .child(v_flex().gap(1)
       .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(NAMES[line.agent] ?? line.agent))
-      .child(div().text_size(11.5).text_color(t.muted).child(quotaText(line) + (line.windows?.length && stale(line, now) ? " · old" : ""))));
+      .child(div().text_size(11.5).text_color(t.muted).child(quotaText(line) + oldText(line, now))));
   return h_flex().id("quota-row").flex_wrap().gap(10).children(lines.map(one));
 }
 
@@ -147,12 +161,12 @@ export function pinnedLine(agent) {
 }
 
 // The bar's width in px: what the card's width leaves beside the label, the number and the time (a mod sets widths in px).
-const CARD_W = 300, BAR_W = 118;
+const CARD_W = 300, BAR_W = 118, LEGEND_H = 18;
 // The card's height for what it lists: a header, each account (its name, a row for each window, a row for each
 // model's own limit or a line of why there is none), and the "follow the shown agent" row.
 export function cardHeight(lines = quotaLines()) {
   const rows = (l) => (l.windows?.length ? l.windows.length : 1) + (l.models ?? []).reduce((n, m) => n + 1 + (m.windows?.length ?? 0), 0);
-  return 12 + 30 + lines.reduce((h, l) => h + 34 + rows(l) * 22 + 12, 0) + 9 + 30 + 8;
+  return 12 + 30 + LEGEND_H + lines.reduce((h, l) => h + 34 + rows(l) * 22 + 12, 0) + 9 + 30 + 8;
 }
 // Opens the card under the pointer: every account and every model's own limit, and which one is pinned.
 export function openQuotaCard() {
@@ -185,13 +199,15 @@ export class QuotaCard {
 
   render(_cx) {
     const t = theme(), now = Date.now(), pin = setting("quota_pin");
-    const bar = (id, w, old) => h_flex().id(id).h(22).gap(8).items_center()
+    const bar = (id, w, old) => h_flex().id(id).h(22).gap(8).items_center().tooltip(windowTip(w))
       .child(div().w(22).flex_none().text_size(11.5).text_color(t.muted).child(w.label))
       .child(div().w(BAR_W).flex_none().h(5).rounded(3).bg(t.border).relative()
         .child(div().absolute().left(0).top(0).h(5).w(Math.round(BAR_W * Math.max(0, Math.min(100, w.left)) / 100)).rounded(3).bg(w.left < 20 ? t.blocked : old ? t.muted : t.foreground)))
       .child(div().w(58).flex_none().text_size(11.5).text_color(w.left < 20 ? t.blocked : t.foreground).child(`${w.left}% left`))
       .child(div().w(54).flex_none().text_size(11).text_color(t.muted).child(w.resets_in ?? ""));
-    const pinButton = (id, on, value) => div().id(id).h(20).px(8).flex().items_center().rounded(10).text_size(11)
+    const pinTip = (on, value) => (value === "auto" ? (on ? "The top bar shows the account of the agent on screen" : "Make the top bar show the account of the agent on screen")
+      : on ? "The top bar always shows this account" : "Always show this account in the top bar");
+    const pinButton = (id, on, value) => div().id(id).tooltip(pinTip(on, value)).h(20).px(8).flex().items_center().rounded(10).text_size(11)
       .text_color(on ? t.background : t.muted).bg(on ? t.accent : t.chrome).border(1).border_color(on ? t.accent : t.border)
       .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
       .on_click((_e, cx) => this.pin(value, cx)).child(on ? "Pinned" : "Pin");
@@ -201,7 +217,7 @@ export class QuotaCard {
         .child(h_flex().h(34).gap(8).items_center()
           .child(rings(t, l, 18, now))
           .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground)
-            .child((NAMES[l.agent] ?? l.agent) + (l.windows?.length && old ? " · old" : "")))
+            .child((NAMES[l.agent] ?? l.agent) + oldText(l, now)))
           .child(pinButton(`pin-${l.agent}`, pin === l.agent, l.agent)));
       if (l.windows?.length) el.children([...l.windows].sort((a, b) => a.minutes - b.minutes).map((w) => bar(`bar-${l.agent}-${w.minutes}`, w, old)));
       else el.child(div().h(22).text_size(11.5).text_color(t.muted).truncate().child(l.why === "statusline-off" ? "Not turned on: needs Flockbook's status line" : "No reading yet"));
@@ -216,6 +232,7 @@ export class QuotaCard {
       .child(h_flex().h(30).items_center()
         .child(div().flex_1().text_size(13.5).font_semibold().text_color(t.foreground).child("Usage left"))
         .child(div().text_size(11).text_color(t.muted).child("as each provider reports it")))
+      .child(div().id("quota-legend").h(LEGEND_H).truncate().text_size(11).text_color(t.muted).child("5h and 7d limits · time: until it starts again"))
       .children(lines.map(block))
       .when(!lines.length, (el) => el.child(div().py(8).text_size(12).text_color(t.muted).child("No Claude Code or Codex account was found on this computer.")))
       .child(div().h(1).my(4).bg(t.border))
