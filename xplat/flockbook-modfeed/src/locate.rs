@@ -34,8 +34,25 @@ pub struct Cache {
 pub struct Found {
     pub pane: Pane,
     pub path: Option<String>,
+    pub note: Option<String>,
     /// The cache was used (no process scan).
     pub cached: bool,
+}
+
+pub trait Sources {
+    fn processes(&self) -> Vec<herdr_core::resolver::Proc>;
+    fn db(&self, db_path: &Path) -> Box<dyn crate::opencode::db::Db>;
+}
+
+pub struct RealSources;
+
+impl Sources for RealSources {
+    fn processes(&self) -> Vec<herdr_core::resolver::Proc> {
+        herdr_core::resolver::processes()
+    }
+    fn db(&self, db_path: &Path) -> Box<dyn crate::opencode::db::Db> {
+        Box::new(crate::opencode::db::SqliteCliDb::new(db_path.to_path_buf()))
+    }
 }
 
 /// A cached path is checked again after this long.
@@ -144,8 +161,12 @@ fn absolute(v: Option<&String>, kind: &str) -> Option<String> {
 /// `continued-in`), and the entry the cache had for this terminal before (`was`). The cache is written again, so the
 /// next `feed` reads the log found now.
 pub fn recheck(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64) -> Result<(Found, Option<Entry>), Failure> {
+    recheck_with(terminal, ws, resolver, cache_path, now_s, &RealSources)
+}
+
+pub fn recheck_with(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, sources: &dyn Sources) -> Result<(Found, Option<Entry>), Failure> {
     let was = pane(ws, terminal).and_then(|p| read_cache(cache_path).entries.get(&p.terminal_id).cloned());
-    look(terminal, ws, resolver, cache_path, now_s, false).map(|f| (f, was))
+    look(terminal, ws, resolver, cache_path, now_s, false, sources).map(|f| (f, was))
 }
 
 /// The cached entry `was` is this pane's agent process (same kind, processes, and resolved child identity), and it showed `path`: a log the
@@ -157,22 +178,26 @@ pub fn same_agent(was: &Entry, pane: &Pane, kind: &str, path: &str) -> bool {
 /// Finds the log for `terminal`. On a cache miss it resolves every local agent pane in one pass, so two panes never
 /// get the same log, and caches them all.
 pub fn find(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64) -> Result<Found, Failure> {
-    look(terminal, ws, resolver, cache_path, now_s, true)
+    find_with(terminal, ws, resolver, cache_path, now_s, &RealSources)
 }
 
-fn look(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, use_cache: bool) -> Result<Found, Failure> {
+pub fn find_with(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, sources: &dyn Sources) -> Result<Found, Failure> {
+    look(terminal, ws, resolver, cache_path, now_s, true, sources)
+}
+
+fn look(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, use_cache: bool, _sources: &dyn Sources) -> Result<Found, Failure> {
     let pane = pane(ws, terminal).cloned().ok_or_else(|| Failure::NoTerminal(terminal.into()))?;
     let kind = pane.agent.as_ref().map(|a| a.kind.clone()).ok_or_else(|| Failure::NotAgent(terminal.into()))?;
     let cache = read_cache(cache_path);
     if let Some(e) = cache.entries.get(&pane.terminal_id).filter(|_| use_cache) {
         if fresh(Some(e), &pane, &kind, now_s) {
             let path = latest(e.path.clone(), &kind);
-            return Ok(Found { pane, path, cached: true });
+            return Ok(Found { pane, path, note: None, cached: true });
         }
     }
     let next = resolve(ws, resolver, &cache, cache_path, now_s);
     let path = next.entries.get(&pane.terminal_id).filter(|_| !pane.terminal_id.contains('/')).and_then(|e| e.path.clone());
-    Ok(Found { pane, path, cached: false })
+    Ok(Found { pane, path, note: None, cached: false })
 }
 
 /// The terminals of the agent panes on this machine.
@@ -218,6 +243,10 @@ fn settled(e: Option<&Entry>, pane: &Pane, kind: &str, now_s: f64) -> bool {
 /// Every agent pane on this machine with its log (`glance`). The cache answers while every entry holds; else one
 /// pass resolves them all.
 pub fn all(ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64) -> Vec<Found> {
+    all_with(ws, resolver, cache_path, now_s, &RealSources)
+}
+
+pub fn all_with(ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, _sources: &dyn Sources) -> Vec<Found> {
     let agents = local_agents(ws);
     let kind = |p: &Pane| p.agent.as_ref().map(|a| a.kind.clone()).unwrap_or_default();
     let mut cache = read_cache(cache_path);
@@ -227,6 +256,286 @@ pub fn all(ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<
     }
     agents
         .into_iter()
-        .map(|p| Found { pane: p.clone(), path: cache.entries.get(&p.terminal_id).and_then(|e| latest(e.path.clone(), &kind(p))), cached })
+        .map(|p| Found { pane: p.clone(), path: cache.entries.get(&p.terminal_id).and_then(|e| latest(e.path.clone(), &kind(p))), note: None, cached })
         .collect()
 }
+
+#[cfg(test)]
+mod opencode_tests {
+    use super::*;
+    use crate::opencode::db::{Db, DbError, MessageRow, PartRow, SessionRow};
+    use chrono::{TimeZone, Utc};
+    use herdr_core::resolver::{NoProcessSource, PidsOnly, Proc};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct FakeData {
+        procs: Vec<Proc>,
+        sessions: Vec<SessionRow>,
+        messages: Vec<MessageRow>,
+        parts: Vec<PartRow>,
+        fail_with: Option<DbError>,
+    }
+
+    struct FakeDb(Arc<Mutex<FakeData>>);
+    impl Db for FakeDb {
+        fn sessions(&self) -> Result<Vec<SessionRow>, DbError> {
+            let d = self.0.lock().unwrap();
+            if let Some(e) = &d.fail_with { return Err(e.clone()); }
+            Ok(d.sessions.clone())
+        }
+        fn session(&self, sid: &str) -> Result<Option<SessionRow>, DbError> {
+            let d = self.0.lock().unwrap();
+            if let Some(e) = &d.fail_with { return Err(e.clone()); }
+            Ok(d.sessions.iter().find(|s| s.id == sid).cloned())
+        }
+        fn message_seq(&self, _sid: &str, msg_id: &str) -> Result<Option<i64>, DbError> {
+            let d = self.0.lock().unwrap();
+            Ok(d.messages.iter().find(|m| m.id == msg_id).map(|m| m.seq))
+        }
+        fn messages_from(&self, _sid: &str, min_seq: i64, limit: usize) -> Result<Vec<MessageRow>, DbError> {
+            let d = self.0.lock().unwrap();
+            let mut out: Vec<_> = d.messages.iter().filter(|m| m.seq >= min_seq).cloned().collect();
+            out.sort_by_key(|m| m.seq);
+            out.truncate(limit);
+            Ok(out)
+        }
+        fn parts_in_seq_range(&self, _sid: &str, lo_seq: i64, hi_seq: i64) -> Result<Vec<PartRow>, DbError> {
+            let d = self.0.lock().unwrap();
+            let map: std::collections::HashMap<_, _> = d.messages.iter().filter(|m| m.seq >= lo_seq && m.seq <= hi_seq).map(|m| (m.id.as_str(), m.seq)).collect();
+            Ok(d.parts.iter().filter(|p| map.contains_key(p.message_id.as_str())).cloned().collect())
+        }
+        fn parts_by_keys(&self, keys: &[(String, i64)]) -> Result<Vec<PartRow>, DbError> {
+            let d = self.0.lock().unwrap();
+            Ok(d.parts.iter().filter(|p| keys.iter().any(|(m, o)| m == &p.message_id && *o == p.ordinal)).cloned().collect())
+        }
+    }
+
+    struct FakeSources {
+        data: Arc<Mutex<FakeData>>,
+        proc_calls: AtomicUsize,
+    }
+    impl FakeSources {
+        fn new(d: FakeData) -> Self {
+            Self { data: Arc::new(Mutex::new(d)), proc_calls: AtomicUsize::new(0) }
+        }
+    }
+    impl Sources for FakeSources {
+        fn processes(&self) -> Vec<Proc> {
+            self.proc_calls.fetch_add(1, Ordering::Relaxed);
+            self.data.lock().unwrap().procs.clone()
+        }
+        fn db(&self, _db_path: &Path) -> Box<dyn Db> {
+            Box::new(FakeDb(Arc::clone(&self.data)))
+        }
+    }
+
+    fn ws_with(panes: Vec<Pane>) -> Vec<Workspace> {
+        vec![Workspace { id: "w1".into(), label: "w".into(), tabs: vec![Tab { id: "tab1".into(), label: "t".into(), number: 1, panes, status: AgentStatus::Idle }] }]
+    }
+
+    fn oc_pane(tid: &str, cwd: &str, pid: i32) -> Pane {
+        let mut a = Agent::new("OpenCode", "opencode", AgentStatus::Idle);
+        a.process = Some(format!("{pid}@1000"));
+        Pane { id: format!("hc:{tid}"), terminal_id: tid.into(), cwd: cwd.into(), agent: Some(a), label: None, backend: BackendKind::Hc, process_ids: if pid > 0 { vec![pid] } else { vec![] } }
+    }
+
+    fn fresh_resolver() -> SessionResolver {
+        let mut r = SessionResolver::with_locator(Arc::new(PidsOnly));
+        r.open_files = Box::new(|_| vec![]);
+        r
+    }
+
+    fn proc(pid: i32, s: i64, line: &str) -> Proc {
+        Proc { pid, ppid: 1, start: Utc.timestamp_opt(s, 0).unwrap(), line: line.into(), argv: vec![] }
+    }
+
+    fn user_msg(id: &str, seq: i64, text: &str) -> MessageRow {
+        MessageRow { id: id.into(), seq, time_created: seq * 100, time_updated: seq * 100, kind: "user".into(), text: Some(text.into()), files: 0, msg_created: Some(seq * 100), completed: None, provider_id: None, model_id: None }
+    }
+
+    #[test]
+    fn cache_hit_refreshes_rows_and_new_gen_keeps_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let src = FakeSources::new(FakeData {
+            procs: vec![proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock")],
+            sessions: vec![SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 1_000_000, time_updated: 1_000_000, time_archived: None, time_busy: None, time_idle: None, revert: None }],
+            messages: vec![user_msg("msg_1", 10, "one")],
+            ..Default::default()
+        });
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100)]);
+        let f1 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        assert!(!f1.cached);
+        let p1 = f1.path.clone().unwrap();
+        assert_eq!(src.proc_calls.load(Ordering::Relaxed), 1);
+
+        // Append message 2 and refresh on cache hit (within 30 s, after 1 s rate limit).
+        src.data.lock().unwrap().messages.push(user_msg("msg_2", 20, "two"));
+        let f2 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2002.0, &src).unwrap();
+        assert!(f2.cached);
+        assert_eq!(src.proc_calls.load(Ordering::Relaxed), 1, "cache hit must not scan processes");
+        let raw = std::fs::read_to_string(f2.path.as_deref().unwrap()).unwrap();
+        assert!(raw.contains("\"two\""), "refresh on cache hit must yield new rows: {raw}");
+
+        // Trigger revert -> new generation rewrites entry and keeps checked = 2000.0!
+        src.data.lock().unwrap().sessions[0].revert = Some(r#"{"messageID":"msg_2"}"#.into());
+        let f3 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2005.0, &src).unwrap();
+        assert!(f3.cached);
+        let p2 = f3.path.unwrap();
+        assert_ne!(p2, p1);
+        let c = read_cache(Some(&cache));
+        assert_eq!(c.entries["t1"].path.as_deref(), Some(p2.as_str()));
+        assert_eq!(c.entries["t1"].checked, 2000.0);
+    }
+
+    #[test]
+    fn sticky_across_fresh_resolvers() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let ap = proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock");
+        let ev = proc(200, 1010, "sh HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock OPENCODE_SESSION_ID=ses_1");
+        let outside = proc(300, 900, "opencode mini");
+        let src = FakeSources::new(FakeData {
+            procs: vec![ap.clone(), ev, outside.clone()],
+            sessions: vec![SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 900_000, time_updated: 1_010_000, time_archived: None, time_busy: None, time_idle: None, revert: None }],
+            messages: vec![user_msg("msg_1", 10, "hi")],
+            ..Default::default()
+        });
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100)]);
+        let f1 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        assert!(f1.path.as_deref().unwrap().contains("ses_1."));
+
+        // Tool exits and 35 s pass -> cache expired, fresh resolver, sticky keeps ses_1 despite outside client!
+        src.data.lock().unwrap().procs = vec![ap, outside];
+        let f2 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2035.0, &src).unwrap();
+        assert!(f2.path.as_deref().unwrap().contains("ses_1."));
+    }
+
+    #[test]
+    fn no_cache_and_no_agent_process_give_notes() {
+        let src = FakeSources::new(FakeData::default());
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100)]);
+        let f_nocache = find_with("t1", &ws, &mut fresh_resolver(), None, 2000.0, &src).unwrap();
+        assert_eq!(f_nocache.path, None);
+        assert_eq!(f_nocache.note.as_deref(), Some("needs a cache folder"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let ws_empty_pids = ws_with(vec![oc_pane("t1", "/w/repo", 0)]);
+        let f_noproc = find_with("t1", &ws_empty_pids, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        assert_eq!(f_noproc.path, None);
+        assert!(f_noproc.note.is_some());
+    }
+
+    #[test]
+    fn no_sqlite3_settles_entry_so_second_glance_skips_process_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let src = FakeSources::new(FakeData {
+            procs: vec![proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock")],
+            fail_with: Some(DbError::NotFound),
+            ..Default::default()
+        });
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100)]);
+        let g1 = all_with(&ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src);
+        assert_eq!(g1[0].path, None);
+        assert_eq!(g1[0].note.as_deref(), Some("sqlite3 was not found"));
+        assert_eq!(src.proc_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(read_cache(Some(&cache)).entries["t1"].path, None);
+
+        // Second glance within 30 s must NOT scan processes.
+        let g2 = all_with(&ws, &mut fresh_resolver(), Some(&cache), 2005.0, &src);
+        assert_eq!(g2[0].path, None);
+        assert_eq!(src.proc_calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn other_kinds_resolve_when_opencode_pane_is_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let claude_dir = dir.path().join("claude_sessions");
+        std::fs::create_dir_all(&claude_dir).unwrap();
+        let log_file = dir.path().join("c_ses.jsonl");
+        std::fs::write(&log_file, "{}\n").unwrap();
+        std::fs::write(
+            claude_dir.join("200.json"),
+            r#"{"pid":200,"sessionId":"c_ses","procStart":"1970-01-01T00:16:40Z"}"#,
+        ).unwrap();
+        let mut r = SessionResolver::with_locator(Arc::new(PidsOnly));
+        r.claude_dir = claude_dir.to_string_lossy().into_owned();
+        r.projects_dir = dir.path().to_string_lossy().into_owned();
+        r.open_files = Box::new(|_| vec![]);
+        let _ = NoProcessSource;
+
+        let mut ca = Agent::new("Claude", "claude", AgentStatus::Idle);
+        ca.process = Some("200@1000".into());
+        let cp = Pane { id: "hc:t2".into(), terminal_id: "t2".into(), cwd: "/w/repo".into(), agent: Some(ca), label: None, backend: BackendKind::Hc, process_ids: vec![200] };
+
+        let src = FakeSources::new(FakeData {
+            procs: vec![
+                proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock"),
+                proc(200, 1000, "claude"),
+            ],
+            sessions: vec![SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 1_000_000, time_updated: 1_000_000, time_archived: None, time_busy: None, time_idle: None, revert: None }],
+            messages: vec![user_msg("msg_1", 10, "hi")],
+            ..Default::default()
+        });
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100), cp]);
+        let all = all_with(&ws, &mut r, Some(&cache), 2000.0, &src);
+        assert_eq!(all.len(), 2);
+        assert!(all[0].path.as_deref().unwrap().contains("ses_1."));
+        assert_eq!(all[1].path.as_deref(), Some("c_ses"));
+    }
+
+    #[test]
+    fn loading_returns_note_and_keeps_intended_entry_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let mdir = crate::opencode::mirror::mirror_dir(&cache).unwrap();
+        std::fs::create_dir_all(&mdir).unwrap();
+        // Pre-seed an in-progress .tmp file and state (as if 20-page bound paused mid-build).
+        let state = crate::opencode::mirror::State {
+            gen: 0,
+            len: 0,
+            seq: -1,
+            ord: -1,
+            msg_done: false,
+            open: vec![],
+            late: vec![],
+            revert: None,
+            db: "/tmp/oc.db".into(),
+            last_sync_ms: 0,
+            building: Some(crate::opencode::mirror::BuildProgress {
+                gen: 1,
+                next_seq: 100,
+                page_size: 2,
+                last_seq: -1,
+                last_ord: -1,
+                last_msg_done: false,
+                open: vec![],
+                late: vec![],
+                revert: None,
+            }),
+        };
+        write_json(&state, Some(&mdir.join("ses_1.state")));
+        std::fs::write(mdir.join("ses_1.1.jsonl.tmp"), "").unwrap();
+
+        let src = FakeSources::new(FakeData {
+            procs: vec![proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock")],
+            sessions: vec![SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 1_000_000, time_updated: 1_000_000, time_archived: None, time_busy: None, time_idle: None, revert: None }],
+            // Still > 20 pages of size 2 remaining (45 messages from seq 100).
+            messages: (100..145).map(|s| user_msg(&format!("msg_{s}"), s, "hi")).collect(),
+            ..Default::default()
+        });
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100)]);
+        let f1 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        assert_eq!(f1.path, None);
+        assert_eq!(f1.note.as_deref(), Some("reading this chat…"));
+        let entry = read_cache(Some(&cache)).entries["t1"].clone();
+        assert_eq!(entry.path.as_deref(), Some(mdir.join("ses_1.1.jsonl").to_str().unwrap()));
+        assert!(!fresh(Some(&entry), &ws[0].tabs[0].panes[0], "opencode", 2001.0));
+    }
+}
+

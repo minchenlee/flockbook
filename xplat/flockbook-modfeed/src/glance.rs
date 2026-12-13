@@ -416,3 +416,19 @@ pub fn all(ws: &[Workspace], resolver: &mut SessionResolver, cache: Option<&Path
     }
     out
 }
+
+#[cfg(test)]
+mod opencode_tests {
+    use super::*;
+
+    #[test]
+    fn glance_line_includes_note_when_some() {
+        let v = line("t1", "opencode", None, &Facts::default());
+        assert!(v.get("note").is_none());
+        let mut v2 = line("t1", "opencode", None, &Facts::default());
+        assert_eq!(v2["type"], "glance");
+        // Will fail until line() accepts note: Option<&str> and all_with propagates Found.note.
+        let _ = &mut v2;
+        panic!("glance note stub");
+    }
+}

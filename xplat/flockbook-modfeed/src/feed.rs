@@ -63,6 +63,21 @@ pub fn run<Tz: chrono::TimeZone>(
     now: &Date,
     tz: &Tz,
 ) -> std::io::Result<Option<State>> {
+    run_with_note(path, agent, None, cursor, previous, pictures, out, now, tz)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_note<Tz: chrono::TimeZone>(
+    path: Option<&Path>,
+    agent: &str,
+    _note: Option<&str>,
+    cursor: Option<&str>,
+    previous: Option<&State>,
+    pictures: bool,
+    out: &mut JsonLines,
+    now: &Date,
+    tz: &Tz,
+) -> std::io::Result<Option<State>> {
     let Some(url) = path else {
         out.emit_value(json!({"type": "log", "agent": agent, "path": null}));
         out.emit_value(json!({"type": "splice", "at": 0, "count": 0}));
@@ -173,5 +188,26 @@ fn parsed(range: &tail::Range, pictures: bool) -> Vec<herdr_core::ConversationIt
         tail::items_at(range)
     } else {
         tail::items_ids(range)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn log_line_includes_note_only_when_present_and_path_null() {
+        let now = chrono::Utc.timestamp_opt(1_793_670_000, 0).unwrap();
+        let mut out = JsonLines::new();
+        run_with_note(None, "opencode", Some("sqlite3 was not found"), None, None, false, &mut out, &now, &chrono::Utc).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out.lines[0]).unwrap();
+        assert_eq!(v["note"], "sqlite3 was not found");
+        assert!(v["path"].is_null());
+
+        let mut out2 = JsonLines::new();
+        run_with_note(None, "opencode", None, None, None, false, &mut out2, &now, &chrono::Utc).unwrap();
+        let v2: serde_json::Value = serde_json::from_str(&out2.lines[0]).unwrap();
+        assert!(v2.get("note").is_none());
     }
 }

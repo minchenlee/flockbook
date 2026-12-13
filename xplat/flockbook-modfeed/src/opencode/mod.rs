@@ -2,6 +2,7 @@
 
 pub mod db;
 pub mod mirror;
+pub mod pick;
 
 fn next_env_key_offset(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
