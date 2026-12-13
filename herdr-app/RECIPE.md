@@ -47,13 +47,19 @@ Left to right:
        label (13 px, at most 170 px, cut with an ellipsis). The shown tab is `selected`, semibold,
        with a × to close it. The capsule scrolls sideways when the tabs do not fit.
      - The tools capsule has **+** (new tab) and a terminal button (the agent's terminal). With the
-       setting Usage on and a reading for the shown agent's account: two rings (18 px), one inside
-       the other, last in the capsule. Outer: the week; inner: five hours. Each ring is a track
-       (`border`) with an arc for the share left, clockwise from the top, drawn to the nearest 5%
-       (never empty while something is left, never full when something is used); the arc is
-       `blocked` (orange) under 20% left. A reading older than 10 minutes is dim. The tooltip has
-       the numbers: "Claude Code: 5h 15% left (again in 2h), 7d 81% left (again in 4d 2h)". No
-       reading (or an agent that is not Claude Code or Codex): no rings.
+       setting Usage on and an account found: two rings (18 px), one inside the other, last in the
+       capsule, for one account: the pinned one (config.json `quota_pin`: `claude` or `codex`), or
+       with `auto` (the default) the shown agent's account, else the first with a reading. Outer:
+       the week; inner: five hours. Each ring is a track (`border`) with an arc for the share left,
+       clockwise from the top, drawn to the nearest 5% (never empty while something is left, never
+       full when something is used); the arc is `blocked` (orange) under 20% left. A reading older
+       than 10 minutes is dim; an account without a reading shows the tracks alone. The tooltip
+       has the numbers. A click opens the **usage card**, a 300 px popup at the pointer: "Usage
+       left", then a block for each account (rings, name, a **Pin** button; a row for each window
+       with its label, a 118 px bar of the share left, "81% left" and when it starts again; under
+       them each model's own limit, by its name or id, with the same rows; or one line of why
+       there is no reading), then "Top bar: follow the shown agent" with its own Pin (`auto`).
+       Pin saves `quota_pin`; the pinned one says "Pinned".
    - **Chat**: a reading column at most 760 px wide, 24 px gutters, centered.
      - User message: a right-aligned bubble, at most 78% of the column, 16 px corners, `raised`.
        "1 image" or "N images" under it when it had pictures.

@@ -13,10 +13,8 @@ use std::time::SystemTime;
 /// What `quota` says while the setting is off.
 pub const QUOTA_OFF: &str = "Usage is off. To change it: Flockbook settings, Usage: On.";
 
-fn reading(r: &UsageReading, now: i64) -> Value {
-    let windows: Vec<Value> = r
-        .windows
-        .iter()
+fn windows(w: &[usage::UsageWindow], now: i64) -> Vec<Value> {
+    w.iter()
         .map(|w| {
             json!({
                 "minutes": w.minutes,
@@ -28,7 +26,11 @@ fn reading(r: &UsageReading, now: i64) -> Value {
                 "resets_in": w.resets_at.map(|t| usage::countdown(t, now)),
             })
         })
-        .collect();
+        .collect()
+}
+
+fn reading(r: &UsageReading, now: i64) -> Value {
+    let windows = windows(&r.windows, now);
     json!({"type": "quota", "agent": r.agent, "source": r.source, "at": r.at, "age": (now - r.at).max(0), "tightest": r.tightest().map(|w| w.minutes), "windows": windows})
 }
 
@@ -51,6 +53,15 @@ pub fn run(env: &HashMap<String, String>, out: &mut JsonLines, now: SystemTime) 
     }
     let codex = herdr_core::session_log::default_dir_in("codex", env, Path::new(&herdr_core::hc::session::home_dir(env)));
     if codex.is_dir() {
-        out.emit_value(usage::codex_latest(&codex, now).map(|r| reading(&r, n)).unwrap_or_else(|| none("codex", "no-reading")));
+        let mut line = usage::codex_latest(&codex, now).map(|r| reading(&r, n)).unwrap_or_else(|| none("codex", "no-reading"));
+        // The limits that are one model's own, beside the account's.
+        let models: Vec<Value> = usage::codex_models(&codex, now)
+            .iter()
+            .map(|m| json!({"id": m.id, "name": m.name, "at": m.at, "age": (n - m.at).max(0), "windows": windows(&m.windows, n)}))
+            .collect();
+        if !models.is_empty() {
+            line["models"] = Value::Array(models);
+        }
+        out.emit_value(line);
     }
 }

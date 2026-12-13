@@ -5,7 +5,7 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
-import { pollQuota, forgetQuota, quotaLines, quotaFor, quotaText, quotaTip, ringsOf, step, rings, stale, tell, KEY_QUOTA } from "../mods/flockbook/quota.js";
+import { QuotaCard, pinnedLine, cardHeight, pollQuota, forgetQuota, quotaLines, quotaFor, quotaText, quotaTip, ringsOf, step, rings, stale, tell, KEY_QUOTA } from "../mods/flockbook/quota.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
 import { OverviewView } from "../mods/flockbook/overview.js";
 import { TopView } from "../mods/flockbook/top.js";
@@ -21,7 +21,7 @@ const claude = (five, week, extra = {}) => ({ type: "quota", agent: "claude", so
 const codexOff = { type: "quota", agent: "codex", source: "none", why: "no-reading", windows: [] };
 const tab = (id, index, extra = {}) => ({ id, index, name: String(index), named: false, active: false, status: null, panes: 1, zoomed: false, settled: false, settled_at: null, changed_at: null, working_since: null, ...extra });
 
-let lines, asked, commands;
+let lines, asked, commands, file;
 const config = (file) => { fake.shared[KEY_CONFIG] = parseConfig(JSON.stringify(file)); };
 beforeEach(() => {
   reset(); forgetQuota(); sidecar.forgetCommands();
@@ -94,6 +94,8 @@ test("the top bar's mark and the Overview's row", async () => {
   const top = new TopView(fakeCx()).render(fakeCx());
   assert.ok(byId(top, "quota-mark"));
   assert.match(byId(top, "quota-mark")._a.tooltip, /5h 15% left/);
+  byId(top, "quota-mark")._h.on_click({}, fakeCx());
+  assert.deepEqual(log.overlays.at(-1).props, { view: "quota" }, "a click opens the card");
   const ov = new OverviewView(fakeCx()).render(fakeCx());
   assert.match(textOf(byId(ov, "quota-claude")), /Claude Code.*5h 15% left · 7d 81% left/s);
   assert.equal(byId(ov, "quota-codex"), null, "no reading, no card");
@@ -127,4 +129,31 @@ test("the notice: once a level, again when lower, again after the window starts 
   config({ quota_notice: "off" });
   const again = claude(2, 81); again.windows[0].resets_at = 7;
   tell({ claude: again }); assert.equal(log.notify.length, 4);
+});
+
+test("the pin: the shown agent's account, or the one picked on the card", async () => {
+  lines = [claude(15, 81), { type: "quota", agent: "codex", source: "rollout", age: 3, windows: [win(300, "5h", 60)],
+    models: [{ id: "codex_bengalfox", name: null, age: 3, windows: [win(300, "5h", 7)] }] }];
+  await pollQuota(fakeCx(), true);
+  const codexAgent = agent("t3", "idle", { program: { key: "codex" } });
+  assert.equal(pinnedLine(agent("t1", "idle")).agent, "claude");
+  assert.equal(pinnedLine(codexAgent).agent, "codex");
+  assert.equal(pinnedLine(null).agent, "claude", "no agent shown: the first with a reading");
+  const card = new QuotaCard(fakeCx());
+  let el = card.render(fakeCx());
+  assert.match(textOf(byId(el, "card-claude")), /Claude Code.*5h.*15% left.*7d.*81% left/s);
+  assert.match(textOf(byId(el, "card-codex")), /Codex.*60% left.*codex_bengalfox.*7% left/s);
+  assert.equal(textOf(byId(el, "pin-auto")), "Pinned");
+  config({});
+  file = "{}\n";
+  fake.readText = () => file;
+  fake.writeText = (_p, text) => { file = text; return null; };
+  byId(el, "pin-codex")._h.on_click({}, fakeCx());
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(JSON.parse(file).quota_pin, "codex");
+  assert.equal(pinnedLine(agent("t1", "idle")).agent, "codex", "pinned: not the shown agent's");
+  el = card.render(fakeCx());
+  assert.equal(textOf(byId(el, "pin-codex")), "Pinned");
+  assert.equal(textOf(byId(el, "pin-auto")), "Pin");
+  assert.ok(cardHeight() > 200);
 });

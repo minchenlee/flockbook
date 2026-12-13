@@ -133,10 +133,17 @@ pub fn claude_windows(json: &[u8], now: i64) -> Vec<UsageWindow> {
     sorted([("five_hour", 300), ("seven_day", 10_080)].iter().filter_map(|(k, m)| window(rl.get(*k), *m, "used_percentage", now)).collect())
 }
 
-/// The windows of one rollout line, and when it was written (Unix seconds); None when the line is not a
-/// `token_count` event with the account's limits. A limit with another `limit_id` than "codex" is one model's own
-/// and is left out.
-pub fn codex_windows(line: &str, now: i64) -> Option<(Vec<UsageWindow>, Option<i64>)> {
+/// One rollout line's limits: whose they are (`limit_id`; None or "codex" is the account's own), their name when the
+/// line gives one (`limit_name`), the windows, and when the line was written (Unix seconds). None when the line is
+/// not a `token_count` event with limits.
+pub struct CodexLimit {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub windows: Vec<UsageWindow>,
+    pub at: Option<i64>,
+}
+
+pub fn codex_limit(line: &str, now: i64) -> Option<CodexLimit> {
     if !line.contains("\"rate_limits\"") {
         return None;
     }
@@ -146,9 +153,7 @@ pub fn codex_windows(line: &str, now: i64) -> Option<(Vec<UsageWindow>, Option<i
         return None;
     }
     let rl = p.get("rate_limits")?.as_object()?;
-    if rl.get("limit_id").and_then(Value::as_str).is_some_and(|id| id != "codex") {
-        return None;
-    }
+    let text = |k: &str| rl.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty() && s.len() <= 80).map(String::from);
     let w: Vec<UsageWindow> = ["primary", "secondary"]
         .iter()
         .filter_map(|k| {
@@ -160,7 +165,17 @@ pub fn codex_windows(line: &str, now: i64) -> Option<(Vec<UsageWindow>, Option<i
         return None;
     }
     let at = o.get("timestamp").and_then(Value::as_str).and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp());
-    Some((sorted(w), at))
+    Some(CodexLimit { id: text("limit_id"), name: text("limit_name"), windows: sorted(w), at })
+}
+
+/// The account's windows of one rollout line, and when it was written; None for another line, or for a limit with
+/// another `limit_id` than "codex" (one model's own: `codex_models`).
+pub fn codex_windows(line: &str, now: i64) -> Option<(Vec<UsageWindow>, Option<i64>)> {
+    let l = codex_limit(line, now)?;
+    if l.id.as_deref().is_some_and(|id| id != "codex") {
+        return None;
+    }
+    Some((l.windows, l.at))
 }
 
 fn secs(t: SystemTime) -> i64 {
@@ -268,6 +283,48 @@ pub fn codex_latest(sessions: &Path, now: SystemTime) -> Option<UsageReading> {
         }
     }
     best
+}
+
+/// A limit that is one model's own (a `limit_id` other than "codex"), as Codex reports it beside the account's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelUsage {
+    pub id: String,
+    /// The name the provider gives it, when it gives one.
+    pub name: Option<String>,
+    pub windows: Vec<UsageWindow>,
+    pub at: i64,
+}
+
+/// The newest reading of each model's own limit in the same logs `codex_latest` reads, by id.
+pub fn codex_models(sessions: &Path, now: SystemTime) -> Vec<ModelUsage> {
+    let n = secs(now);
+    let mut files: Vec<(PathBuf, SystemTime, u64)> =
+        codex_days(sessions, CODEX_DAYS).iter().flat_map(|d| newest(d, |f| f.starts_with("rollout-") && f.ends_with(".jsonl"))).collect();
+    files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut out: Vec<ModelUsage> = vec![];
+    for (path, t, len) in files.into_iter().take(CODEX_FILES) {
+        if n - secs(t) > CODEX_MAX_AGE {
+            break;
+        }
+        let Some(text) = tail(&path, len, CODEX_TAIL) else { continue };
+        let mut seen: Vec<String> = vec![];
+        for l in text.lines().rev().filter_map(|l| codex_limit(l, n)) {
+            let Some(id) = l.id.filter(|id| id != "codex") else { continue };
+            // The last line of this log for the id is its newest here.
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id.clone());
+            let at = l.at.unwrap_or_else(|| secs(t)).min(n);
+            match out.iter_mut().find(|m| m.id == id) {
+                Some(m) if m.at >= at => {}
+                Some(m) => *m = ModelUsage { id, name: l.name, windows: l.windows, at },
+                None => out.push(ModelUsage { id, name: l.name, windows: l.windows, at }),
+            }
+        }
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
 }
 
 #[cfg(test)]
@@ -393,5 +450,18 @@ mod tests {
         touch(&d.path().join("2026/12/20/rollout-old.jsonl"), &format!("{}\n", line(61.0, "2027-01-15T07:59:00Z")), NOW - 60);
         let r = codex_latest(d.path(), now).unwrap();
         assert_eq!((r.windows[0].used, r.at), (61.0, NOW - 60));
+    }
+
+    #[test]
+    fn a_models_own_limit_is_kept_apart() {
+        let d = tempfile::tempdir().unwrap();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(NOW as u64);
+        let own = |id: &str, used: f64, ts: &str| rollout(Some(id), (used, 300, NOW + 600), None).replace("2027-01-15T08:00:00.000Z", ts);
+        touch(&d.path().join("2027/01/15/rollout-a.jsonl"), &format!("{}\n{}\n{}\n", own("codex_bengalfox", 10.0, "2027-01-15T07:00:00Z"), own("codex", 30.0, "2027-01-15T07:10:00Z"), own("codex_bengalfox", 44.0, "2027-01-15T07:20:00Z")), NOW - 50);
+        touch(&d.path().join("2027/01/14/rollout-b.jsonl"), &format!("{}\n", own("codex_bengalfox", 5.0, "2027-01-14T07:00:00Z")), NOW - 90_000);
+        let m = codex_models(d.path(), now);
+        assert_eq!(m.len(), 1);
+        assert_eq!((m[0].id.as_str(), m[0].windows[0].used, m[0].at), ("codex_bengalfox", 44.0, NOW - 2400));
+        assert_eq!(codex_latest(d.path(), now).unwrap().windows[0].used, 30.0, "the account's own is not the model's");
     }
 }

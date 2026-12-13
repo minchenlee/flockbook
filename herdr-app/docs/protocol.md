@@ -438,6 +438,7 @@ each agent program found here (Claude Code: its config folder exists; Codex: `~/
 | `at`, `age` | When the reading was taken (Unix seconds), and how many seconds ago. The mod marks one older than 10 minutes as old. |
 | `windows[]` | `minutes` (300: five hours; 10080: a week), `label` (`5h`, `7d`), `used` and `left` (percent, whole numbers, 0 to 100), `level` (20, 10 or 5 when that little or less is left, else `null`), `resets_at` (Unix seconds or `null`), `resets_in` (`2h 14m`, `4d 3h`, `12m`, `now`, or `null`). A window whose reset time has passed is left out: its number is from the window before. |
 | `tightest` | `minutes` of the window with the least left. |
+| `models[]` | Codex only, when its logs have them: the limits that are one model's own (a `limit_id` other than `codex`), newest reading of each: `id`, `name` (the provider's `limit_name`, or `null`), `at`, `age`, `windows[]` as above. |
 
 Error: `quota-off`.
 

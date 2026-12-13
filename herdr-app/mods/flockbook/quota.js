@@ -3,9 +3,9 @@
 // is asked over the network. The setting Usage off: the helper is not asked, and nothing of this shows.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { shared, setShared, notify } from "herdr";
+import { shared, setShared, notify, theme, props, openOverlay, closeOverlay } from "herdr";
 import * as sidecar from "./sidecar.js";
-import { setting } from "./config.js";
+import { setting, setSetting } from "./config.js";
 import { icon } from "./state.js";
 
 export const KEY_QUOTA = "flockbook.quota";        // { on, by: { agent: quota line }, got }: `got` is when it came (ms)
@@ -136,12 +136,95 @@ export function quotaRow(t, now = Date.now()) {
   return h_flex().id("quota-row").flex_wrap().gap(10).children(lines.map(one));
 }
 
-// The top bar's mark for the shown agent's account: the rings, the numbers in a tooltip. Null without a reading.
-export function quotaMark(t, agent, now = Date.now()) {
-  const line = quotaFor(agent);
-  if (!line) return null;
-  return div().id("quota-mark").size(30).flex_none().flex().items_center().justify_center().tooltip(quotaTip(line, now)).child(rings(t, line, 18, now));
+// The account the top bar's mark shows: the pinned one (the setting quota_pin: "claude", "codex"), or with "auto"
+// the shown agent's account, else the first with a reading. Null when the helper found no account.
+export function pinnedLine(agent) {
+  const lines = quotaLines();
+  if (!lines.length) return null;
+  const pin = setting("quota_pin");
+  if (pin !== "auto") return lines.find((l) => l.agent === pin) ?? null;
+  return quotaFor(agent) ?? quotaShown()[0] ?? lines[0];
 }
+
+// The bar's width in px: what the card's width leaves beside the label, the number and the time (a mod sets widths in px).
+const CARD_W = 300, BAR_W = 118;
+// The card's height for what it lists: a header, each account (its name, a row for each window, a row for each
+// model's own limit or a line of why there is none), and the "follow the shown agent" row.
+export function cardHeight(lines = quotaLines()) {
+  const rows = (l) => (l.windows?.length ? l.windows.length : 1) + (l.models ?? []).reduce((n, m) => n + 1 + (m.windows?.length ?? 0), 0);
+  return 12 + 30 + lines.reduce((h, l) => h + 34 + rows(l) * 22 + 12, 0) + 9 + 30 + 8;
+}
+// Opens the card under the pointer: every account and every model's own limit, and which one is pinned.
+export function openQuotaCard() {
+  return openOverlay({ mod: "flockbook", props: { view: "quota" }, kind: "popup", at: "pointer", width: CARD_W, height: cardHeight() });
+}
+
+// The top bar's mark: the rings of one account (pinnedLine). A click opens the card with all of them. Null while
+// the setting is off or the helper found no account.
+export function quotaMark(t, agent, now = Date.now()) {
+  const line = pinnedLine(agent);
+  if (!line) return null;
+  return div().id("quota-mark").size(30).flex_none().flex().items_center().justify_center().rounded(15)
+    .hover((s) => s.bg(t.hover)).tooltip(`${quotaTip(line, now)}. Click for all`)
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation?.())
+    .on_click(() => openQuotaCard())
+    .child(rings(t, line, 18, now));
+}
+
+// The card (the "quota" view, a popup): a block for each account with its rings, a bar for each window (the share
+// left, when it starts again) and each model's own limit under it; Pin makes it the one the top bar shows.
+export class QuotaCard {
+  constructor(cx) {
+    this.overlay = props()?.overlay ?? null;
+    cx?.spawn?.(async (cx) => { await pollQuota(cx); cx.notify?.(); });
+  }
+
+  pin(value, cx) {
+    cx?.spawn?.(async (cx) => { await setSetting("quota_pin", value); cx.notify?.(); });
+  }
+
+  render(_cx) {
+    const t = theme(), now = Date.now(), pin = setting("quota_pin");
+    const bar = (id, w, old) => h_flex().id(id).h(22).gap(8).items_center()
+      .child(div().w(22).flex_none().text_size(11.5).text_color(t.muted).child(w.label))
+      .child(div().w(BAR_W).flex_none().h(5).rounded(3).bg(t.border).relative()
+        .child(div().absolute().left(0).top(0).h(5).w(Math.round(BAR_W * Math.max(0, Math.min(100, w.left)) / 100)).rounded(3).bg(w.left < 20 ? t.blocked : old ? t.muted : t.foreground)))
+      .child(div().w(58).flex_none().text_size(11.5).text_color(w.left < 20 ? t.blocked : t.foreground).child(`${w.left}% left`))
+      .child(div().w(54).flex_none().text_size(11).text_color(t.muted).child(w.resets_in ?? ""));
+    const pinButton = (id, on, value) => div().id(id).h(20).px(8).flex().items_center().rounded(10).text_size(11)
+      .text_color(on ? t.background : t.muted).bg(on ? t.accent : t.chrome).border(1).border_color(on ? t.accent : t.border)
+      .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
+      .on_click((_e, cx) => this.pin(value, cx)).child(on ? "Pinned" : "Pin");
+    const block = (l) => {
+      const old = stale(l, now);
+      const el = v_flex().id(`card-${l.agent}`).w_full().pb(12)
+        .child(h_flex().h(34).gap(8).items_center()
+          .child(rings(t, l, 18, now))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground)
+            .child((NAMES[l.agent] ?? l.agent) + (l.windows?.length && old ? " · old" : "")))
+          .child(pinButton(`pin-${l.agent}`, pin === l.agent, l.agent)));
+      if (l.windows?.length) el.children([...l.windows].sort((a, b) => a.minutes - b.minutes).map((w) => bar(`bar-${l.agent}-${w.minutes}`, w, old)));
+      else el.child(div().h(22).text_size(11.5).text_color(t.muted).truncate().child(l.why === "statusline-off" ? "Not turned on: needs Flockbook's status line" : "No reading yet"));
+      for (const m of l.models ?? []) {
+        el.child(div().h(22).flex().items_center().text_size(11.5).text_color(t.muted).truncate().child(m.name ?? m.id));
+        el.children((m.windows ?? []).map((w) => bar(`bar-${l.agent}-${m.id}-${w.minutes}`, w, (m.age ?? 0) > STALE_S)));
+      }
+      return el;
+    };
+    const lines = quotaLines();
+    return v_flex().id("quota-card").size_full().px(12).pt(12).pb(8)
+      .child(h_flex().h(30).items_center()
+        .child(div().flex_1().text_size(13.5).font_semibold().text_color(t.foreground).child("Usage left"))
+        .child(div().text_size(11).text_color(t.muted).child("as each provider reports it")))
+      .children(lines.map(block))
+      .when(!lines.length, (el) => el.child(div().py(8).text_size(12).text_color(t.muted).child("No Claude Code or Codex account was found on this computer.")))
+      .child(div().h(1).my(4).bg(t.border))
+      .child(h_flex().id("pin-auto-row").h(30).gap(8).items_center()
+        .child(div().flex_1().text_size(12).text_color(t.muted).child("Top bar: follow the shown agent"))
+        .child(pinButton("pin-auto", pin === "auto", "auto")));
+  }
+}
+
 // For the settings: a line for each account the helper found, "" when it found none or was not asked.
 export function quotaAbout() {
   return quotaLines().map((l) => `${NAMES[l.agent] ?? l.agent}: ${quotaText(l)}`).join("\n");
