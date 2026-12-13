@@ -20,9 +20,12 @@ fn empty() -> &'static Obj {
     EMPTY.get_or_init(Obj::new)
 }
 
-/// Copilot CLI events carry dotted `type` names (e.g. `user.message`, `tool.execution_start`) and no `uuid`.
+/// Copilot CLI events carry dotted `type` names (e.g. `user.message`, `tool.execution_start`), an object
+/// `data` field, and no `uuid`.
 pub fn is_copilot(o: &Obj) -> bool {
-    !o.contains_key("uuid") && json::str_(o.get("type")).is_some_and(|t| t.contains('.'))
+    !o.contains_key("uuid")
+        && json::obj(o.get("data")).is_some()
+        && json::str_(o.get("type")).is_some_and(|t| t.contains('.'))
 }
 
 /// Copilot CLI's tools under Claude Code's names, so chips read the same.
@@ -171,7 +174,11 @@ mod tests {
         assert!(!is_copilot(&obj(r#"{"type":"foo.bar"}"#)));
         assert!(!is_copilot(&obj(r#"{"type":"foo.bar","data":"text"}"#)));
         assert!(!is_copilot(&obj(r#"{"type":"foo.bar","data":null}"#)));
-        assert!(is_copilot(&obj(r#"{"type":"user.message","data":{"content":"hi"}}"#)));
-        assert!(!is_copilot(&obj(r#"{"type":"user.message","data":{},"uuid":"u1"}"#)));
+        assert!(is_copilot(&obj(
+            r#"{"type":"user.message","data":{"content":"hi"}}"#
+        )));
+        assert!(!is_copilot(&obj(
+            r#"{"type":"user.message","data":{},"uuid":"u1"}"#
+        )));
     }
 }
