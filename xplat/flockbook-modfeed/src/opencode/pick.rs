@@ -1169,7 +1169,22 @@ mod tests {
             "opencode HC_TERMINAL_ID=tA HC_TERMINAL_SOCKET=/s.sock",
         );
         let sessions = vec![sess("ses_B", None, "/w", 1000, 1005)];
-        let r_no_ev = pick_all(
+        // After `opencode /w` calls chdir, tB's live pane.cwd is /w (same as tA).
+        let r_live = pick_all(
+            &[
+                pane("tB", "/w", Some(a_b.clone()), None),
+                pane("tA", "/w", Some(a_a.clone()), None),
+            ],
+            &[a_b.clone(), a_a.clone()],
+            &sessions,
+            &HashSet::new(),
+        );
+        assert_eq!(r_live[0].session_id, None);
+        assert_eq!(r_live[1].session_id, None, "A must NOT steal B's session");
+        assert_eq!(r_live[1].note.as_deref(), Some(AMBIGUOUS_NOTE));
+
+        // If pane cwd is still /v while argv says /w, dir is unknown (mismatch), turning off (c) for tA.
+        let r_mismatch = pick_all(
             &[
                 pane("tB", "/v", Some(a_b.clone()), None),
                 pane("tA", "/w", Some(a_a.clone()), None),
@@ -1178,11 +1193,14 @@ mod tests {
             &sessions,
             &HashSet::new(),
         );
-        assert_eq!(r_no_ev[0].session_id, None);
-        assert_eq!(r_no_ev[1].session_id, None, "A must NOT steal B's session");
-        assert_eq!(r_no_ev[1].note.as_deref(), Some(AMBIGUOUS_NOTE));
+        assert_eq!(r_mismatch[0].session_id, None);
+        assert_eq!(
+            r_mismatch[0].note.as_deref(),
+            Some("cannot tell this pane's OpenCode directory")
+        );
+        assert_eq!(r_mismatch[1].session_id, None, "A must NOT steal B's session");
 
-        // Once B runs a tool in ses_B, B claims ses_B because B's effective dir is /w.
+        // Once B runs a tool in ses_B, B claims ses_B via own evidence even if dir was unknown.
         let ev_b = proc(
             201,
             100,
@@ -1192,16 +1210,16 @@ mod tests {
         let r_ev = pick_all(
             &[
                 pane("tB", "/v", Some(a_b.clone()), None),
-                pane("tA", "/w", Some(a_a.clone()), None),
+                pane("tA", "/w", Some(a_a), None),
             ],
-            &[a_b.clone(), a_a.clone(), ev_b],
+            &[a_b.clone(), ev_b],
             &sessions,
             &HashSet::new(),
         );
         assert_eq!(r_ev[0].session_id.as_deref(), Some("ses_B"));
         assert_eq!(r_ev[1].session_id, None);
 
-        // Plain pane in /v is alone in /v when B (cwd=/v) runs `opencode /w`.
+        // Plain pane in /v is alone in /v when B (live cwd=/w) runs `opencode /w`.
         let a_c = proc(
             102,
             1,
@@ -1214,7 +1232,7 @@ mod tests {
         ];
         let r_plain = pick_all(
             &[
-                pane("tB", "/v", Some(a_b.clone()), None),
+                pane("tB", "/w", Some(a_b.clone()), None),
                 pane("tC", "/v", Some(a_c.clone()), None),
             ],
             &[a_b, a_c],
@@ -1226,7 +1244,7 @@ mod tests {
 
     #[test]
     fn positional_dir_flags_relative_argv_and_unknown_flag_conservative() {
-        // Value flags (-s, -m, -p) must not be mistaken for the positional directory, and relative dir resolves against pane cwd.
+        // Relative positional (`../w` when live cwd is `/v/sub`) must be unknown (`None`), never joined again.
         let a_rel = proc(
             100,
             1,
@@ -1240,9 +1258,13 @@ mod tests {
             &s_rel,
             &HashSet::new(),
         );
-        assert_eq!(r1[0].session_id.as_deref(), Some("ses_rel"));
+        assert_eq!(r1[0].session_id, None);
+        assert_eq!(
+            r1[0].note.as_deref(),
+            Some("cannot tell this pane's OpenCode directory")
+        );
 
-        // `Proc.argv` handles spaces in directory name.
+        // `Proc.argv` handles spaces in an absolute directory matching live cwd.
         let mut a_sp = proc(
             101,
             1,
@@ -1252,7 +1274,7 @@ mod tests {
         a_sp.argv = vec!["opencode".into(), "/tmp/my dir".into()];
         let s_sp = vec![sess("ses_sp", None, "/tmp/my dir", 1000, 1001)];
         let r2 = pick_all(
-            &[pane("t1", "/v", Some(a_sp.clone()), None)],
+            &[pane("t1", "/tmp/my dir", Some(a_sp.clone()), None)],
             &[a_sp],
             &s_sp,
             &HashSet::new(),
@@ -1310,6 +1332,10 @@ mod tests {
             &HashSet::new(),
         );
         assert_eq!(
+            r4[0].note.as_deref(),
+            Some("cannot tell this pane's OpenCode directory")
+        );
+        assert_eq!(
             r4[1].session_id, None,
             "heuristic (c) refused when another pane's dir is unknown"
         );
@@ -1318,5 +1344,126 @@ mod tests {
             Some("ses_old_z"),
             "/new override refused when another pane's dir is unknown"
         );
+    }
+
+    #[test]
+    fn relative_after_chdir_and_multiword_prompt_fail_closed() {
+        // `opencode sub` started in `/v` has live pane.cwd `/v/sub`: relative arg must give unknown dir,
+        // and a second pane in `/v/sub` must NOT get its session via (c).
+        let a_sub = proc(
+            100,
+            1,
+            1000,
+            "opencode sub HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock",
+        );
+        let a_other = proc(
+            101,
+            1,
+            1001,
+            "opencode HC_TERMINAL_ID=t2 HC_TERMINAL_SOCKET=/s.sock",
+        );
+        let sessions = vec![sess("ses_sub", None, "/v/sub", 1000, 1005)];
+        let r_rel = pick_all(
+            &[
+                pane("t1", "/v/sub", Some(a_sub.clone()), None),
+                pane("t2", "/v/sub", Some(a_other.clone()), None),
+            ],
+            &[a_sub, a_other],
+            &sessions,
+            &HashSet::new(),
+        );
+        assert_eq!(r_rel[0].session_id, None);
+        assert_eq!(
+            r_rel[0].note.as_deref(),
+            Some("cannot tell this pane's OpenCode directory")
+        );
+        assert_eq!(r_rel[1].session_id, None);
+
+        // `opencode -p hello world` splits in ps line -> `world` looks positional -> unknown dir.
+        let a_prompt = proc(
+            102,
+            1,
+            1000,
+            "opencode -p hello world HC_TERMINAL_ID=tP HC_TERMINAL_SOCKET=/s.sock",
+        );
+        let s_p = vec![sess("ses_p", None, "/v", 1000, 1005)];
+        let r_p = pick_all(
+            &[pane("tP", "/v", Some(a_prompt.clone()), None)],
+            &[a_prompt],
+            &s_p,
+            &HashSet::new(),
+        );
+        assert_eq!(r_p[0].session_id, None);
+        assert_eq!(
+            r_p[0].note.as_deref(),
+            Some("cannot tell this pane's OpenCode directory")
+        );
+    }
+
+    #[test]
+    fn missing_boolean_flags_and_lowercase_env_tokens_keep_known_dir() {
+        for cmd in [
+            "opencode --yolo HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock",
+            "opencode --dangerously-skip-permissions HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock",
+            "opencode mini --demo HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock",
+            "opencode http_proxy=http://127.0.0.1:8080 npm_config_x=1 HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock",
+        ] {
+            let ap = proc(100, 1, 1000, cmd);
+            let sessions = vec![sess("ses_ok", None, "/v", 1000, 1005)];
+            let r = pick_all(
+                &[pane("t1", "/v", Some(ap.clone()), None)],
+                &[ap],
+                &sessions,
+                &HashSet::new(),
+            );
+            assert_eq!(r[0].session_id.as_deref(), Some("ses_ok"), "cmd: {cmd}");
+        }
+    }
+
+    #[test]
+    fn non_directory_positional_is_unknown_and_unknown_dir_still_accepts_own_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.txt");
+        std::fs::write(&file, "hi").unwrap();
+        let file_s = file.to_string_lossy().into_owned();
+        let ap_file = proc(
+            100,
+            1,
+            1000,
+            &format!("opencode {file_s} HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock"),
+        );
+        let s_file = vec![sess("ses_f", None, &file_s, 1000, 1005)];
+        let r_file = pick_all(
+            &[pane("t1", &file_s, Some(ap_file.clone()), None)],
+            &[ap_file],
+            &s_file,
+            &HashSet::new(),
+        );
+        assert_eq!(r_file[0].session_id, None);
+        assert_eq!(
+            r_file[0].note.as_deref(),
+            Some("cannot tell this pane's OpenCode directory")
+        );
+
+        let ap_unk = proc(
+            101,
+            1,
+            1000,
+            "opencode --future-flag foo HC_TERMINAL_ID=t2 HC_TERMINAL_SOCKET=/s.sock",
+        );
+        let ev = proc(
+            201,
+            101,
+            1010,
+            "sh HC_TERMINAL_ID=t2 HC_TERMINAL_SOCKET=/s.sock OPENCODE_SESSION_ID=ses_ev",
+        );
+        let s_ev = vec![sess("ses_ev", None, "/other/place", 900, 1010)];
+        let r_ev = pick_all(
+            &[pane("t2", "/v", Some(ap_unk.clone()), None)],
+            &[ap_unk, ev],
+            &s_ev,
+            &HashSet::new(),
+        );
+        assert_eq!(r_ev[0].session_id.as_deref(), Some("ses_ev"));
     }
 }
