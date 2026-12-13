@@ -570,7 +570,7 @@ export class ResourcesView {
       const fresh = isNew(it, this.seenAtOpen);
       const sub = gone ? `${it.detail} · File not found` : it.detail;
       // A pull request: what GitHub says (prstatus.js), in place of the small line; its details open in place.
-      const pr = it.kind === "pr" && prOn() ? prFor(it.target) : null;
+      const pr = it.kind === "pr" && prOn() ? prFor(it.target, address) : null;
       const ps = pr?.status ?? null, parts = prParts(ps), why = ps ? null : prWhy(pr?.error);
       const TONE = { bad: t.blocked, wait: t.working ?? t.accent, good: t.done ?? t.muted, plain: t.muted };
       const prOpen = Boolean(ps) && this.openPrs.has(it.id);

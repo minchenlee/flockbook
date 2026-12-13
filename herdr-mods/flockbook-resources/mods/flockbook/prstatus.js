@@ -5,6 +5,7 @@
 import { shared, setShared } from "herdr";
 import * as sidecar from "./sidecar.js";
 import { setting } from "./config.js";
+import { machineOf } from "./state.js";
 
 export const PR_MS = 60_000;      // one pull request is asked again after this
 export const PR_MAX = 8;          // the newest pull requests of a list that are asked
@@ -17,26 +18,28 @@ export function prUrl(target) {
   return m ? `https://github.com/${m[1]}/${m[2]}/pull/${m[3]}` : null;
 }
 
-// url → { at, status | error, busy }: module data, shared by every copy of the mod in this run.
+// (machine, url) → { at, status | error }: module data, shared by every copy of the mod in this run. The machine is
+// the one whose `gh` answers (the agent's): another machine has another login, and maybe no `gh`.
 const cache = new Map();
+const keyOf = (url, address) => `${machineOf(address) ?? ""}\n${url}`;
 let busy = false;
 export const forgetPrs = () => { cache.clear(); busy = false; };
-export const prFor = (target) => { const u = prUrl(target); return u ? cache.get(u) ?? null : null; };
+export const prFor = (target, address = null) => { const u = prUrl(target); return u ? cache.get(keyOf(u, address)) ?? null : null; };
 
 // Asks the helper about the pull requests of `items` that are due: the newest first, one each call.
 export async function pollPrs(cx, items, address, now = Date.now()) {
   if (!prOn() || busy) return false;
   const urls = [...new Set((items ?? []).filter((i) => i.kind === "pr").map((i) => prUrl(i.target)).filter(Boolean))].slice(0, PR_MAX);
-  const due = urls.find((u) => now - (cache.get(u)?.at ?? 0) >= PR_MS);
+  const due = urls.find((u) => now - (cache.get(keyOf(u, address))?.at ?? 0) >= PR_MS);
   if (!due) return false;
   busy = true;
   try {
-    if (!(await sidecar.hasCommand("pr-status"))) { for (const u of urls) cache.set(u, { at: now, error: { code: "old", message: "Update the Flockbook helper to see pull request status." } }); return false; }
+    if (!(await sidecar.hasCommand("pr-status"))) { for (const u of urls) cache.set(keyOf(u, address), { at: now, error: { code: "old", message: "Update the Flockbook helper to see pull request status." } }); return false; }
     const r = await sidecar.prStatus(due, address);
     const line = r.lines?.find((l) => l.type === "pr");
-    const had = cache.get(due);
+    const had = cache.get(keyOf(due, address));
     // A failure keeps the last answer (shown as it was); with none, the reason shows.
-    cache.set(due, r.error || !line ? { at: now, status: had?.status ?? null, error: r.error ?? { code: "none", message: "No answer." } } : { at: now, status: line, error: null });
+    cache.set(keyOf(due, address), r.error || !line ? { at: now, status: had?.status ?? null, error: r.error ?? { code: "none", message: "No answer." } } : { at: now, status: line, error: null });
     cx?.notify?.();
     return true;
   } finally { busy = false; }

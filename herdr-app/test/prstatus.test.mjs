@@ -70,7 +70,7 @@ test("asked one at a time, again only after a minute, never with the setting off
   const items = [ITEM, { ...ITEM, id: "r2", target: "https://github.com/acme/app/pull/13" }, { ...ITEM, id: "r3", kind: "link", target: "https://example.com" }];
   assert.equal(await P.pollPrs(fakeCx(), items, "t1", 1_000_000), true);
   assert.deepEqual(asked().map((c) => c[2]), [URL]);
-  assert.equal(P.prFor(ITEM.target).status.number, 12);
+  assert.equal(P.prFor(ITEM.target, "t1").status.number, 12);
   await P.pollPrs(fakeCx(), items, "t1", 1_000_100);
   assert.deepEqual(asked().map((c) => c[2]), [URL, "https://github.com/acme/app/pull/13"]);
   assert.equal(await P.pollPrs(fakeCx(), items, "t1", 1_030_000), false, "nothing is due");
@@ -78,8 +78,10 @@ test("asked one at a time, again only after a minute, never with the setting off
   // A failure later keeps the last answer.
   answer = { type: "error", code: "gh-failed", message: "HTTP 502" };
   await P.pollPrs(fakeCx(), [ITEM], "t1", 1_070_000);
-  assert.equal(P.prFor(URL).status.number, 12);
-  assert.equal(P.prFor(URL).error.code, "gh-failed");
+  assert.equal(P.prFor(URL, "t1").status.number, 12);
+  assert.equal(P.prFor(URL, "t1").error.code, "gh-failed");
+  // The same pull request for an agent on another machine: that machine is asked too.
+  assert.equal(P.prFor(URL, "box/t2"), null);
   fake.shared[KEY_CONFIG] = parseConfig(JSON.stringify({ pr_status: "off" }));
   const n = asked().length;
   assert.equal(await P.pollPrs(fakeCx(), items, "t1", 9_000_000), false);

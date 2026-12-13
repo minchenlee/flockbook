@@ -61,7 +61,7 @@ public struct PRStatus: Equatable, Sendable {
 
     /// The arguments for `gh` (after its name).
     public static func arguments(_ r: Ref) -> [String] {
-        ["api", "graphql", "-f", "query=\(query)", "-F", "o=\(r.owner)", "-F", "r=\(r.repo)", "-F", "n=\(r.number)"]
+        ["api", "graphql", "-f", "query=\(query)", "-f", "o=\(r.owner)", "-f", "r=\(r.repo)", "-F", "n=\(r.number)"]
     }
 
     static func cut(_ s: String) -> String {
@@ -99,6 +99,13 @@ public struct PRStatus: Equatable, Sendable {
                     s.failing.append(Check(name: c[stat ? "context" : "name"] as? String ?? "", url: c[stat ? "targetUrl" : "detailsUrl"] as? String))
                 }
             }
+        }
+        // GitHub's own verdict over every check: the list is the first 100 only, so a failure or a running check past
+        // them still counts (as one, without a name).
+        switch (commit?["statusCheckRollup"] as? [String: Any])?["state"] as? String {
+        case "FAILURE", "ERROR": if s.failed == 0 { s.failed = 1; s.failing.append(Check(name: "a check past the first 100", url: nil)) }
+        case "PENDING", "EXPECTED": if s.failed == 0, s.pending == 0 { s.pending = 1 }
+        default: break
         }
         let open = nodes(pr["reviewThreads"]).filter { ($0["isResolved"] as? Bool) == false }
         s.unresolved = open.count

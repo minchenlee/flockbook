@@ -12,7 +12,7 @@ func checksPRStatus() {
     }
     if let r {
         let a = PRStatus.arguments(r)
-        check(Array(a.prefix(3)) == ["api", "graphql", "-f"] && a[3].hasPrefix("query=query(") && Array(a.suffix(6)) == ["-F", "o=acme", "-F", "r=app", "-F", "n=12"],
+        check(Array(a.prefix(3)) == ["api", "graphql", "-f"] && a[3].hasPrefix("query=query(") && Array(a.suffix(6)) == ["-f", "o=acme", "-f", "r=app", "-F", "n=12"],
               "pr status: gh is asked one GraphQL read with the owner, the repository and the number")
     }
 
@@ -49,5 +49,7 @@ func checksPRStatus() {
     check(run.parts.map(\.text) == ["Draft", "1 check runs", "Review needed", "Conflicts"], "pr status: a draft whose checks run (\(run.line))")
     var merged = s; merged.state = "merged"
     check(merged.parts.first?.text == "Merged" && !merged.needsWork, "pr status: a merged one needs no work")
+    let over = Data(#"{"data":{"repository":{"pullRequest":{"state":"OPEN","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"}]}}}}]}}}}}"#.utf8)
+    check(PRStatus.parse(over, ref: ref)?.failed == 1, "pr status: GitHub's verdict counts when the failing check is past the listed ones")
     check(PRStatus.parse(Data(#"{"data":{"repository":{"pullRequest":null}}}"#.utf8), ref: ref) == nil && PRStatus.parse(Data("x".utf8), ref: ref) == nil, "pr status: no pull request, no status")
 }

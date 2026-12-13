@@ -101,6 +101,16 @@ pub fn line(answer: &Value, r: &PrRef) -> Option<Value> {
             }
         }
     }
+    // GitHub's own verdict over every check: the list above is the first 100 only, so a failure or a running check
+    // past them still counts (as one, without a name).
+    match pr.pointer("/commits/nodes/0/commit/statusCheckRollup/state").and_then(Value::as_str) {
+        Some("FAILURE" | "ERROR") if failed == 0 => {
+            failed = 1;
+            failing.push(json!({"name": "a check past the first 100", "url": null}));
+        }
+        Some("PENDING" | "EXPECTED") if failed == 0 && pending == 0 => pending = 1,
+        _ => {}
+    }
     let check_state = if failed > 0 {
         "failure"
     } else if pending > 0 {
@@ -231,7 +241,7 @@ fn gh(args: &[String]) -> Result<Vec<u8>, (&'static str, String)> {
 /// The `pr` line for `url`, or (code, message): `bad-url`, `no-gh`, `gh-failed`.
 pub fn run(url: &str) -> Result<Value, (&'static str, String)> {
     let Some(r) = parse_url(url) else { return Err(("bad-url", "Not a GitHub pull request address.".into())) };
-    let args: Vec<String> = ["api", "graphql", "-f", &format!("query={QUERY}"), "-F", &format!("o={}", r.owner), "-F", &format!("r={}", r.repo), "-F", &format!("n={}", r.number)]
+    let args: Vec<String> = ["api", "graphql", "-f", &format!("query={QUERY}"), "-f", &format!("o={}", r.owner), "-f", &format!("r={}", r.repo), "-F", &format!("n={}", r.number)]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -308,5 +318,12 @@ mod tests {
         assert_eq!(l["threads"], json!({"unresolved": 0, "items": []}));
         assert_eq!(line(&json!({"data": {"repository": {"pullRequest": null}}}), &r), None);
         assert_eq!(line(&json!({"errors": [{"message": "x"}]}), &r), None);
+        // More than 100 checks: GitHub's verdict counts where the listed ones all passed.
+        let over = |state: &str| pr(json!({"state": "OPEN", "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": state, "contexts": {"nodes": [
+            {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"}]}}}}]}}));
+        let l = line(&over("FAILURE"), &r).expect("a line");
+        assert_eq!((l["checks"]["state"].as_str(), l["checks"]["failed"].as_u64()), (Some("failure"), Some(1)));
+        assert_eq!(line(&over("PENDING"), &r).expect("a line")["checks"]["state"], "pending");
+        assert_eq!(line(&over("SUCCESS"), &r).expect("a line")["checks"]["state"], "success");
     }
 }

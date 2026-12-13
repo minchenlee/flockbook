@@ -39,7 +39,7 @@ fn a_pull_request() {
     let args: Vec<&str> = args.lines().collect();
     assert_eq!(&args[..3], ["api", "graphql", "-f"]);
     assert!(args[3].starts_with("query=query("), "{}", args[3]);
-    assert_eq!(&args[4..], ["-F", "o=acme", "-F", "r=app", "-F", "n=12"]);
+    assert_eq!(&args[4..], ["-f", "o=acme", "-f", "r=app", "-F", "n=12"]);
 }
 
 #[test]
