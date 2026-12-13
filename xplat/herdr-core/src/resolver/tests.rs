@@ -1473,6 +1473,8 @@ fn copilot_resolver_open_and_lock_tree() {
     let sid_open = "00000000-0000-4000-8000-000000000010";
     let ev_open = format!("{home}/.copilot/session-state/{sid_open}/events.jsonl");
     let lock_open = format!("{home}/.copilot/session-state/{sid_open}/inuse.201.lock");
+    fs::create_dir_all(format!("{home}/.copilot/session-state/{sid_open}")).unwrap();
+    fs::write(&ev_open, "").unwrap();
     let procs_open = vec![
         proc_(200, 1, Utc::now(), "node /opt/homebrew/bin/copilot HC_TERMINAL_ID=t1"),
         proc_(201, 200, Utc::now(), "/opt/copilot/copilot"),
@@ -1502,9 +1504,20 @@ fn copilot_resolver_open_and_lock_tree() {
         "open lock file resolves copilot session"
     );
 
+    // Open-file route requires mapped events.jsonl to exist on disk.
+    let sid_missing = "00000000-0000-4000-8000-000000000012";
+    let lock_missing = format!("{home}/.copilot/session-state/{sid_missing}/inuse.201.lock");
+    assert_eq!(
+        copilot_open_path(&[lock_missing], &[format!("{home}/.copilot")]),
+        None,
+        "copilot_open_path returns None when mapped events.jsonl does not exist"
+    );
+
     // Two open sessions -> ambiguous (None); claimed session -> excluded.
     let sid_other = "00000000-0000-4000-8000-000000000011";
     let ev_other = format!("{home}/.copilot/session-state/{sid_other}/events.jsonl");
+    fs::create_dir_all(format!("{home}/.copilot/session-state/{sid_other}")).unwrap();
+    fs::write(&ev_other, "").unwrap();
     let both = vec![ev_open.clone(), ev_other];
     let mut r_two = resolver(|r| {
         r.home = home.clone();
