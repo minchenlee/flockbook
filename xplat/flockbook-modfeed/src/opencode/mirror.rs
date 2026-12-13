@@ -27,6 +27,12 @@ pub struct OpenCall {
     pub call_id: String,
 }
 
+const MISSING_TMP_LEN: u64 = u64::MAX;
+
+const fn missing_tmp_len() -> u64 {
+    MISSING_TMP_LEN
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BuildProgress {
     pub gen: u64,
@@ -38,7 +44,7 @@ pub struct BuildProgress {
     pub open: Vec<OpenCall>,
     pub late: Vec<OpenCall>,
     pub revert: Option<String>,
-    #[serde(default)]
+    #[serde(default = "missing_tmp_len")]
     pub tmp_len: u64,
 }
 
@@ -192,6 +198,12 @@ fn ensure_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 fn open_private(path: &Path, append: bool, truncate: bool) -> std::io::Result<File> {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to follow symlink",
+        ));
+    }
     let mut o = OpenOptions::new();
     o.write(true).create(true);
     if append {
@@ -208,6 +220,13 @@ fn open_private(path: &Path, append: bool, truncate: bool) -> std::io::Result<Fi
 }
 
 fn acquire_lock(dir: &Path, sid: &str) -> std::io::Result<Option<File>> {
+    let lp = lock_path(dir, sid);
+    if std::fs::symlink_metadata(&lp).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to follow symlink",
+        ));
+    }
     let mut o = OpenOptions::new();
     o.read(true).write(true).create(true);
     #[cfg(unix)]
@@ -215,7 +234,7 @@ fn acquire_lock(dir: &Path, sid: &str) -> std::io::Result<Option<File>> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let f = o.open(lock_path(dir, sid))?;
+    let f = o.open(lp)?;
     let deadline = Instant::now() + LOCK_WAIT;
     loop {
         match f.try_lock() {
@@ -459,11 +478,62 @@ fn emit_tool_and_maybe_result(
     }
 }
 
+fn next_page_has_finishing(
+    db: &dyn Db,
+    sid: &str,
+    msgs: &[MessageRow],
+    next_raw: Option<&MessageRow>,
+    revert_seq: Option<i64>,
+    page_size: usize,
+) -> Result<bool, DbError> {
+    let Some(first) = next_raw else {
+        return Ok(false);
+    };
+    if revert_seq.is_some_and(|rs| first.seq >= rs) {
+        return Ok(false);
+    }
+    let mut needs_check = false;
+    for m in msgs.iter().rev() {
+        if is_finishing_message(&m.kind) {
+            needs_check = m.completed.is_none()
+                && (m.kind == "assistant"
+                    || (m.kind == "compaction"
+                        && m.status.as_deref() != Some("completed")
+                        && m.status.as_deref() != Some("failed")));
+            break;
+        }
+    }
+    if !needs_check || is_finishing_message(&first.kind) {
+        return Ok(is_finishing_message(&first.kind));
+    }
+    let step = page_size.max(1);
+    let mut probe_seq = first.seq.saturating_add(1);
+    for _ in 0..MAX_PAGES_PER_CALL {
+        let batch = db.messages_from(sid, probe_seq, step)?;
+        if batch.is_empty() {
+            return Ok(false);
+        }
+        for m in &batch {
+            if revert_seq.is_some_and(|rs| m.seq >= rs) {
+                return Ok(false);
+            }
+            if is_finishing_message(&m.kind) {
+                return Ok(true);
+            }
+        }
+        if batch.len() < step {
+            return Ok(false);
+        }
+        probe_seq = batch[batch.len() - 1].seq.saturating_add(1);
+    }
+    Ok(false)
+}
+
 /// Walks `msgs` in `seq` order, updating `cur`. Returns `true` if walking stopped on an unfinished assistant message.
 fn walk_messages(
     msgs: &[MessageRow],
     parts: &[PartRow],
-    next_page_exists: bool,
+    next_page_finishing: bool,
     session_busy: bool,
     now_ms: i64,
     cur: &mut WalkCursor,
@@ -511,7 +581,7 @@ fn walk_messages(
                     let has_later = msgs[i + 1..]
                         .iter()
                         .any(|later| is_finishing_message(&later.kind))
-                        || next_page_exists;
+                        || next_page_finishing;
                     if !is_message_finished(m, has_later, session_busy, now_ms) {
                         return true;
                     }
@@ -537,7 +607,7 @@ fn walk_messages(
                 let has_later = msgs[i + 1..]
                     .iter()
                     .any(|later| is_finishing_message(&later.kind))
-                    || next_page_exists;
+                    || next_page_finishing;
                 let finished = is_message_finished(m, has_later, session_busy, now_ms);
                 let model = model_string(m);
                 let mparts = by_msg.get(m.id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
@@ -813,7 +883,9 @@ pub fn sync_with_page_size(
 
     if let Some(b) = &state.building {
         let tp = tmp_path(dir, sid, b.gen);
-        let len_ok = std::fs::metadata(&tp).is_ok_and(|m| m.len() >= b.tmp_len);
+        let len_ok = b.tmp_len != MISSING_TMP_LEN
+            && std::fs::symlink_metadata(&tp)
+                .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file() && m.len() >= b.tmp_len);
         if b.revert == sess.revert && len_ok {
             need_rebuild = false;
         } else {
@@ -850,14 +922,18 @@ pub fn sync_with_page_size(
         };
 
         let tp = tmp_path(dir, sid, build.gen);
-        if std::fs::metadata(&tp).is_ok_and(|m| m.len() != build.tmp_len) {
-            if let Err(e) = OpenOptions::new()
-                .write(true)
-                .open(&tp)
-                .and_then(|f| f.set_len(build.tmp_len))
-            {
-                return hard_err(DbError::OpenFailed(e.to_string()));
+        match std::fs::symlink_metadata(&tp) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return hard_err(DbError::OpenFailed("refusing to follow symlink".into()));
             }
+            Ok(m) if m.len() != build.tmp_len => {
+                if let Err(e) =
+                    open_private(&tp, false, false).and_then(|f| f.set_len(build.tmp_len))
+                {
+                    return hard_err(DbError::OpenFailed(e.to_string()));
+                }
+            }
+            _ => {}
         }
         let mut tmp_file = match open_private(&tp, true, false) {
             Ok(f) => f,
@@ -886,7 +962,8 @@ pub fn sync_with_page_size(
                 Err(e) => return db_err(e, dir, sid, &state),
             };
 
-            let next_raw_seq = raw_msgs.get(build.page_size).map(|m| m.seq);
+            let next_raw = raw_msgs.get(build.page_size).cloned();
+            let next_raw_seq = next_raw.as_ref().map(|m| m.seq);
             let mut msgs = raw_msgs;
             if msgs.len() > build.page_size {
                 msgs.truncate(build.page_size);
@@ -901,6 +978,21 @@ pub fn sync_with_page_size(
             }
             let next_page_exists =
                 !hit_revert && next_raw_seq.is_some_and(|s| revert_seq.is_none_or(|rs| s < rs));
+            let next_page_finishing = if next_page_exists {
+                match next_page_has_finishing(
+                    db,
+                    sid,
+                    &msgs,
+                    next_raw.as_ref(),
+                    revert_seq,
+                    build.page_size,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => return db_err(e, dir, sid, &state),
+                }
+            } else {
+                false
+            };
 
             let parts = if let (Some(first), Some(last)) = (msgs.first(), msgs.last()) {
                 match db.parts_in_seq_range(sid, first.seq, last.seq) {
@@ -920,7 +1012,7 @@ pub fn sync_with_page_size(
             let stopped_unfinished = walk_messages(
                 &msgs,
                 &parts,
-                next_page_exists,
+                next_page_finishing,
                 session_busy,
                 now_ms,
                 &mut cur,
@@ -1020,7 +1112,8 @@ pub fn sync_with_page_size(
             }
             Err(e) => return db_err(e, dir, sid, &state),
         };
-        let next_raw_seq = raw_msgs.get(cur_page_size).map(|m| m.seq);
+        let next_raw = raw_msgs.get(cur_page_size).cloned();
+        let next_raw_seq = next_raw.as_ref().map(|m| m.seq);
         let mut msgs = raw_msgs;
         if msgs.len() > cur_page_size {
             msgs.truncate(cur_page_size);
@@ -1034,6 +1127,21 @@ pub fn sync_with_page_size(
         }
         let next_page_exists =
             !hit_revert && next_raw_seq.is_some_and(|s| revert_seq.is_none_or(|rs| s < rs));
+        let next_page_finishing = if next_page_exists {
+            match next_page_has_finishing(
+                db,
+                sid,
+                &msgs,
+                next_raw.as_ref(),
+                revert_seq,
+                cur_page_size,
+            ) {
+                Ok(v) => v,
+                Err(e) => return db_err(e, dir, sid, &state),
+            }
+        } else {
+            false
+        };
 
         let parts = if let (Some(first), Some(last)) = (msgs.first(), msgs.last()) {
             match db.parts_in_seq_range(sid, first.seq, last.seq) {
@@ -1052,7 +1160,7 @@ pub fn sync_with_page_size(
         let stopped = walk_messages(
             &msgs,
             &parts,
-            next_page_exists,
+            next_page_finishing,
             session_busy,
             now_ms,
             &mut cur,
