@@ -596,12 +596,8 @@ struct SearchView: View {
         switch command {
         case "needs": model.screen = .inbox
         case "overview": model.screen = .overview
-<<<<<<< HEAD
         case "history": if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { model.screen = .history }
-        case "resources": model.screen = .tab; model.toggleResources()
-=======
         case "resources": model.toggleResources()   // it goes to the tab screen itself, and keeps an open panel open
->>>>>>> claude/palette
         case "terminal": model.screen = .tab; model.showTerminal = true
         case "sidebar": model.toggleSidebar()
         case "find": model.screen = .tab; model.openFind()
