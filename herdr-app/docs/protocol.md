@@ -239,7 +239,7 @@ into PNG). Pastes older than a day in that folder are removed; other files never
 
 | Field | Meaning |
 |---|---|
-| `agent` | The agent kind: `claude`, `codex`, `pi`, `omp`, `cursor`, `grok`, … |
+| `agent` | The agent kind: `claude`, `codex`, `pi`, `omp`, `cursor`, `grok`, `copilot`, … |
 | `path` | The session log, or `null` when none was found yet (then `splice` has `count` 0). |
 | `start`, `size` | The byte range read: from `start` (a line start) to `size`. |
 | `cursor` | Opaque. Pass it back as `--cursor` on the next `feed` for this terminal. |
@@ -329,7 +329,7 @@ the SHA-256 of its base64. A picture the agent keeps as a file (agy's step media
 pictures (`picture`); a terminal on another machine shows the count only.
 
 One per conversation row, in order. `id` names the same message whatever range was read: the tail, a page
-with `--before`, or Resources (which reads from the file's start). Claude ids come from the log; Codex, Grok and
+with `--before`, or Resources (which reads from the file's start). Claude and Copilot ids come from the log; Codex, Grok and
 Cursor ids from the message's line offset (`cx@1290`). The mod keys row heights by it.
 
 | `k` | Fields | Shown as |

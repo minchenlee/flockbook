@@ -34,7 +34,7 @@ Each agent shows as a chat: Markdown replies with code boxes and tables, and too
 
 More screenshots are in the [repository README](../README.md#flockbook-for-the-herdr-app).
 
-Agents it reads: Claude Code, Codex, Grok Build, Cursor, pi, oh-my-pi (omp 18.9 or later) and Antigravity CLI (agy). It runs on macOS and Linux.
+Agents it reads: Claude Code, Codex, Grok Build, Cursor, pi, oh-my-pi (omp 18.9 or later), Antigravity CLI (agy) and GitHub Copilot CLI (copilot). It runs on macOS and Linux.
 
 Flockbook is unofficial. It is not affiliated with Herdr, Inc.
 

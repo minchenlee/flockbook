@@ -5,6 +5,7 @@ One short line: what this release is about.
 
 ### ✨ New
 
+- Herdr app mod: tabs running GitHub Copilot CLI (`copilot`) show their conversation: your messages, its replies and its tool calls. Needs the Flockbook helper of this release; Flockbook for Mac does not know `copilot` yet.
 - Herdr mod: the Chat and Resources screens can go into a layout of your own as single blocks (`{"mod": "flockbook", "props": {"view": "chat"}}` or `"resources"`); each has a card folder for the Herdr gallery. They follow the tab you show; Resources says when the helper is missing.
 
 ### 🔒 Security
