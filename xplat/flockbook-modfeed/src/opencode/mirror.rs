@@ -2425,4 +2425,315 @@ mod tests {
         assert_eq!(items_first.len(), 1);
         assert!(matches!(&items_first[0].kind, ItemKind::Status(t) if t == "Context compacted"));
     }
+
+    #[test]
+    fn old_state_without_tmp_len_restarts_build_from_scratch() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("oc.db");
+        let mdir = dir.path().join("opencode");
+        std::fs::create_dir_all(&mdir).unwrap();
+        let old_state = serde_json::json!({
+            "gen": 0,
+            "len": 0,
+            "seq": -1,
+            "ord": -1,
+            "msg_done": false,
+            "open": [],
+            "late": [],
+            "revert": null,
+            "db": db_file.to_string_lossy(),
+            "last_sync_ms": 0,
+            "building": {
+                "gen": 1,
+                "next_seq": 30,
+                "page_size": 2,
+                "last_seq": 20,
+                "last_ord": -1,
+                "last_msg_done": true,
+                "open": [],
+                "late": [],
+                "revert": null
+            }
+        });
+        std::fs::write(
+            mdir.join("ses_1.state"),
+            serde_json::to_vec(&old_state).unwrap(),
+        )
+        .unwrap();
+        // Existing non-empty tmp file would have been kept from seq 30 if tmp_len defaulted to 0.
+        std::fs::write(mdir.join("ses_1.1.jsonl.tmp"), "stale-tmp-bytes\n").unwrap();
+
+        let (db, _, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_1")],
+            messages: vec![
+                user_msg("msg_1", 10, 1000, "first"),
+                user_msg("msg_2", 20, 2000, "second"),
+                user_msg("msg_3", 30, 3000, "third"),
+            ],
+            ..Default::default()
+        });
+        let s = sync_with_page_size("ses_1", &db_file, &mdir, &db, 5000, 10);
+        let p = s.path.unwrap();
+        let items = parse_mirror(&p);
+        assert_eq!(
+            items.len(),
+            3,
+            "old state without tmp_len must restart build from seq 0: {items:?}"
+        );
+        assert!(matches!(&items[0].kind, ItemKind::UserText(t) if t == "first"));
+        assert!(matches!(&items[1].kind, ItemKind::UserText(t) if t == "second"));
+        assert!(matches!(&items[2].kind, ItemKind::UserText(t) if t == "third"));
+    }
+
+    #[test]
+    fn page_boundary_synthetic_does_not_finish_assistant_early() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("oc.db");
+        let mdir = dir.path().join("opencode");
+        let (db, shared, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_1")],
+            messages: vec![
+                user_msg("msg_1", 10, 1000, "hi"),
+                asst_msg("msg_2", 20, 2000, None),
+                other_msg("msg_3", 30, 2500, "synthetic"),
+            ],
+            parts: vec![
+                tool_part(
+                    "msg_2",
+                    0,
+                    "c1",
+                    "bash",
+                    "running",
+                    "{\"command\":\"sleep 1\"}",
+                    "",
+                ),
+                text_part("msg_2", 1, "draft"),
+            ],
+            ..Default::default()
+        });
+
+        let s1 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 5000, 2);
+        let p = s1.path.unwrap();
+        let items1 = parse_mirror(&p);
+        assert!(
+            !items1
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::AssistantText(t) if t == "draft")),
+            "synthetic across page boundary must not finish msg_2 early: {items1:?}"
+        );
+        assert!(
+            items1
+                .iter()
+                .any(|i| matches!(i.kind, ItemKind::PermissionRequest(_))),
+            "running call must stay open across page-boundary synthetic: {items1:?}"
+        );
+
+        {
+            let mut d = shared.lock().unwrap();
+            d.parts[0] = tool_part(
+                "msg_2",
+                0,
+                "c1",
+                "bash",
+                "completed",
+                "{\"command\":\"sleep 1\"}",
+                "slept",
+            );
+            d.parts.push(text_part("msg_2", 2, "final"));
+            d.messages
+                .push(other_msg("msg_3b", 35, 2600, "model-switched"));
+            d.messages.push(user_msg("msg_4", 40, 3000, "next"));
+        }
+        let s2 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 7000, 2);
+        assert_eq!(s2.path.as_deref(), Some(p.as_str()));
+        let items2 = parse_mirror(&p);
+        assert!(
+            items2
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::AssistantText(t) if t == "draft")),
+            "draft must appear once finished: {items2:?}"
+        );
+        assert!(
+            items2
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::AssistantText(t) if t == "final")),
+            "final must appear: {items2:?}"
+        );
+        assert!(
+            items2
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::UserText(t) if t == "next")),
+            "user message after consecutive non-finishing messages must appear: {items2:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_sqlite3_text_without_time_falls_back_to_message_time() {
+        let sqlite = crate::opencode::db::find_sqlite3().expect("sqlite3 must exist on unix");
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("opencode.db");
+        let mdir = dir.path().join("opencode");
+        let inline_data = serde_json::json!({
+            "time": {"created": 2000, "completed": 2500},
+            "model": {"providerID": "anthropic", "id": "claude-opus-4"},
+            "content": [{"type": "text", "text": "Inline no time"}]
+        })
+        .to_string();
+        let schema = format!(
+            "{}{}{}{}{}",
+            crate::opencode::testdb::SCHEMA,
+            crate::opencode::testdb::session(
+                "ses_nt1",
+                None,
+                "/w/r",
+                1000,
+                4000,
+                None,
+                Some(2000),
+                Some(4000),
+                None,
+            ),
+            crate::opencode::testdb::message(
+                "msg_1",
+                "ses_nt1",
+                "assistant",
+                10,
+                1900,
+                2500,
+                &inline_data,
+            ),
+            crate::opencode::testdb::message(
+                "msg_2",
+                "ses_nt1",
+                "assistant",
+                20,
+                3000,
+                3500,
+                r#"{"model":{"providerID":"anthropic","id":"claude-opus-4"},"content":[]}"#,
+            ),
+            crate::opencode::testdb::part(
+                "msg_2",
+                "ses_nt1",
+                0,
+                "text",
+                None,
+                3100,
+                3100,
+                r#"{"type":"text","text":"Part no time"}"#,
+            ),
+        );
+        let out = std::process::Command::new(sqlite)
+            .args(["-init", "/dev/null", "-batch", "-bail"])
+            .arg(&db_file)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                if let Some(mut s) = c.stdin.take() {
+                    s.write_all(schema.as_bytes())?;
+                }
+                c.wait_with_output()
+            })
+            .unwrap();
+        assert!(out.status.success());
+
+        let db = SqliteCliDb::new(db_file.clone());
+        let s = sync("ses_nt1", &db_file, &mdir, &db, 700_000);
+        let p = s.path.unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        let lines: Vec<Value> = raw
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["ts"].as_i64(), Some(2000));
+        assert_eq!(lines[1]["ts"].as_i64(), Some(3000));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_at_tmp_is_refused_without_touching_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("oc.db");
+        let mdir = dir.path().join("opencode");
+        std::fs::create_dir_all(&mdir).unwrap();
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, "keep me intact").unwrap();
+        let victim_len = std::fs::metadata(&victim).unwrap().len();
+
+        // 1) Resume where tmp length matches `tmp_len`: `open_private` must refuse symlink before appending.
+        let st1 = State {
+            gen: 0,
+            len: 0,
+            seq: -1,
+            ord: -1,
+            msg_done: false,
+            open: vec![],
+            late: vec![],
+            revert: None,
+            db: db_file.to_string_lossy().into_owned(),
+            last_sync_ms: 0,
+            building: Some(BuildProgress {
+                gen: 1,
+                next_seq: 10,
+                page_size: 2,
+                last_seq: -1,
+                last_ord: -1,
+                last_msg_done: false,
+                open: vec![],
+                late: vec![],
+                revert: None,
+                tmp_len: victim_len,
+            }),
+        };
+        write_json(&st1, Some(&mdir.join("ses_1.state")));
+        std::os::unix::fs::symlink(&victim, mdir.join("ses_1.1.jsonl.tmp")).unwrap();
+        let (db1, _, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_1")],
+            messages: vec![user_msg("msg_1", 10, 1000, "hi")],
+            ..Default::default()
+        });
+        let s1 = sync("ses_1", &db_file, &mdir, &db1, 2000);
+        assert!(s1.hard_error || s1.path.as_deref() != Some(victim.to_str().unwrap()));
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me intact");
+
+        // 2) Resume where tmp length differs from `tmp_len`: `set_len` must refuse symlink before truncating.
+        let st2 = State {
+            gen: 0,
+            len: 0,
+            seq: -1,
+            ord: -1,
+            msg_done: false,
+            open: vec![],
+            late: vec![],
+            revert: None,
+            db: db_file.to_string_lossy().into_owned(),
+            last_sync_ms: 0,
+            building: Some(BuildProgress {
+                gen: 1,
+                next_seq: 10,
+                page_size: 2,
+                last_seq: -1,
+                last_ord: -1,
+                last_msg_done: false,
+                open: vec![],
+                late: vec![],
+                revert: None,
+                tmp_len: 4,
+            }),
+        };
+        write_json(&st2, Some(&mdir.join("ses_2.state")));
+        std::os::unix::fs::symlink(&victim, mdir.join("ses_2.1.jsonl.tmp")).unwrap();
+        let (db2, _, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_2")],
+            messages: vec![user_msg("msg_1", 10, 1000, "hi")],
+            ..Default::default()
+        });
+        let _ = sync("ses_2", &db_file, &mdir, &db2, 2000);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me intact");
+    }
 }

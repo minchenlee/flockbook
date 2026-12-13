@@ -860,8 +860,7 @@ mod tests {
                 },
                 {
                     "type": "text",
-                    "text": "Inline reply",
-                    "time": {"created": 2100}
+                    "text": "Inline reply"
                 },
                 {
                     "type": "tool",
@@ -916,7 +915,7 @@ mod tests {
         })
         .to_string();
         let schema = format!(
-            "{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}",
             crate::opencode::testdb::SCHEMA,
             crate::opencode::testdb::session(
                 "ses_inline",
@@ -976,6 +975,16 @@ mod tests {
                 3200,
                 &part_error_data,
             ),
+            crate::opencode::testdb::part(
+                "msg_3",
+                "ses_inline",
+                2,
+                "text",
+                None,
+                3200,
+                3200,
+                r#"{"type":"text","text":"Part reply"}"#,
+            ),
         );
         let out = std::process::Command::new(sqlite)
             .args(["-init", "/dev/null", "-batch", "-bail"])
@@ -996,7 +1005,7 @@ mod tests {
 
         let db = SqliteCliDb::new(db_file);
         let parts = db.parts_in_seq_range("ses_inline", 10, 30).unwrap();
-        assert_eq!(parts.len(), 6, "4 inline + 2 session_part rows: {parts:?}");
+        assert_eq!(parts.len(), 7, "4 inline + 3 session_part rows: {parts:?}");
 
         assert_eq!(parts[0].message_id, "msg_2");
         assert_eq!(parts[0].ordinal, 0);
@@ -1007,6 +1016,7 @@ mod tests {
         assert_eq!(parts[1].ordinal, 1);
         assert_eq!(parts[1].kind, "text");
         assert_eq!(parts[1].text.as_deref(), Some("Inline reply"));
+        assert_eq!(parts[1].time_created, None);
 
         assert_eq!(parts[2].message_id, "msg_2");
         assert_eq!(parts[2].ordinal, 2);
@@ -1028,6 +1038,11 @@ mod tests {
 
         assert_eq!(parts[5].message_id, "msg_3");
         assert_eq!(parts[5].output.as_deref(), Some("part command failed"));
+
+        assert_eq!(parts[6].message_id, "msg_3");
+        assert_eq!(parts[6].kind, "text");
+        assert_eq!(parts[6].text.as_deref(), Some("Part reply"));
+        assert_eq!(parts[6].time_created, None);
     }
 
     #[test]
