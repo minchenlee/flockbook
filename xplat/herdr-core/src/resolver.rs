@@ -1309,6 +1309,10 @@ fn trim_dir(p: &str) -> String {
     }
 }
 
+fn has_parent_ref(p: &str) -> bool {
+    p.contains("/../") || p.ends_with("/..") || (cfg!(windows) && (p.contains("\\..\\") || p.ends_with("\\..")))
+}
+
 /// Copilot CLI data directory candidates, in order, deduplicated: `$COPILOT_HOME`, `$XDG_STATE_HOME/.copilot`, then
 /// `<home>/.copilot`.
 pub fn copilot_dirs(proc_line: &str, home: &str) -> Vec<String> {
@@ -1319,11 +1323,14 @@ pub fn copilot_dirs(proc_line: &str, home: &str) -> Vec<String> {
         }
     };
     if let Some(ch) = env_value_last(proc_line, "COPILOT_HOME") {
-        push(trim_dir(&ch));
+        let dir = trim_dir(&ch);
+        if is_abs_path(&dir) && !has_parent_ref(&dir) {
+            push(dir);
+        }
     }
     if let Some(xdg) = env_value_last(proc_line, "XDG_STATE_HOME") {
         let base = trim_dir(&xdg);
-        if !base.is_empty() {
+        if is_abs_path(&base) && !has_parent_ref(&base) {
             push(if base == "/" { "/.copilot".into() } else { format!("{base}/.copilot") });
         }
     }
