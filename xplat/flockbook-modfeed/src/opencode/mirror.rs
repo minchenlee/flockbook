@@ -2221,4 +2221,47 @@ mod tests {
         let items = parse_mirror(&p1);
         assert_eq!(items.len(), 45, "no duplicate rows after crash resume");
     }
+
+    #[test]
+    fn missing_session_reports_own_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("oc.db");
+        let mdir = dir.path().join("opencode");
+        let (db, _, _) = MockDb::new(MockData::default());
+        let s = sync("ses_missing", &db_file, &mdir, &db, 2000);
+        assert!(s.hard_error);
+        assert_eq!(s.path, None);
+        assert_eq!(
+            s.note.as_deref(),
+            Some("cannot find this session in OpenCode's database")
+        );
+    }
+
+    #[test]
+    fn transient_db_error_keeps_committed_mirror_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("oc.db");
+        let mdir = dir.path().join("opencode");
+        let (db, shared, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_1")],
+            messages: vec![user_msg("msg_1", 10, 1000, "hi")],
+            ..Default::default()
+        });
+        let s1 = sync("ses_1", &db_file, &mdir, &db, 2000);
+        let p1 = s1.path.unwrap();
+
+        shared.lock().unwrap().fail_with =
+            Some(DbError::OpenFailed("database is locked".into()));
+        let s2 = sync("ses_1", &db_file, &mdir, &db, 4000);
+        assert!(!s2.hard_error, "busy error must be transient");
+        assert_eq!(s2.path.as_deref(), Some(p1.as_str()));
+        assert_eq!(s2.note, None);
+
+        shared.lock().unwrap().fail_with =
+            Some(DbError::OpenFailed("database file does not exist".into()));
+        let s3 = sync("ses_1", &db_file, &mdir, &db, 6000);
+        assert!(s3.hard_error, "missing db file must remain hard error");
+        assert_eq!(s3.path, None);
+        assert_eq!(s3.note.as_deref(), Some("cannot open OpenCode's database"));
+    }
 }

@@ -689,9 +689,10 @@ mod opencode_tests {
         assert_eq!(src.proc_calls.load(Ordering::Relaxed), 1);
         assert_eq!(read_cache(Some(&cache)).entries["t1"].path, None);
 
-        // Second glance within 30 s must NOT scan processes.
+        // Second glance within 30 s must NOT scan processes and must keep the cached note.
         let g2 = all_with(&ws, &mut fresh_resolver(), Some(&cache), 2005.0, &src);
         assert_eq!(g2[0].path, None);
+        assert_eq!(g2[0].note.as_deref(), Some("sqlite3 was not found"));
         assert_eq!(src.proc_calls.load(Ordering::Relaxed), 1);
     }
 
@@ -782,6 +783,263 @@ mod opencode_tests {
         let entry = read_cache(Some(&cache)).entries["t1"].clone();
         assert_eq!(entry.path.as_deref(), Some(mdir.join("ses_1.1.jsonl").to_str().unwrap()));
         assert!(!fresh(Some(&entry), &ws[0].tabs[0].panes[0], "opencode", 2001.0));
+    }
+
+    #[test]
+    fn transient_sqlite_error_keeps_sticky_path_while_hard_errors_drop_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let ap = proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock");
+        let ev = proc(200, 1010, "sh HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock OPENCODE_SESSION_ID=ses_1");
+        let outside = proc(300, 900, "opencode mini");
+        let src = FakeSources::new(FakeData {
+            procs: vec![ap.clone(), ev, outside.clone()],
+            sessions: vec![SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 900_000, time_updated: 1_010_000, time_archived: None, time_busy: None, time_idle: None, revert: None }],
+            messages: vec![user_msg("msg_1", 10, "hi")],
+            ..Default::default()
+        });
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100)]);
+        let f1 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        let p1 = f1.path.unwrap();
+
+        // Tool exits and sqlite3 times out (transient OpenFailed):
+        // 1) Cache hit (refresh_opencode) keeps the sticky path.
+        {
+            let mut d = src.data.lock().unwrap();
+            d.procs = vec![ap, outside];
+            d.fail_with = Some(DbError::OpenFailed("sqlite3 timed out".into()));
+        }
+        let f2 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2002.0, &src).unwrap();
+        assert_eq!(f2.path.as_deref(), Some(p1.as_str()));
+        assert_eq!(read_cache(Some(&cache)).entries["t1"].path.as_deref(), Some(p1.as_str()));
+
+        // 2) Cache expires -> resolve_opencode sessions() fails transiently -> sticky path STILL kept.
+        let f3 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2035.0, &src).unwrap();
+        assert_eq!(f3.path.as_deref(), Some(p1.as_str()));
+        assert_eq!(read_cache(Some(&cache)).entries["t1"].path.as_deref(), Some(p1.as_str()));
+
+        // 3) Once DB recovers, sticky still resolves ses_1 despite outside client and no tool process.
+        src.data.lock().unwrap().fail_with = None;
+        let f4 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2070.0, &src).unwrap();
+        assert_eq!(f4.path.as_deref(), Some(p1.as_str()));
+
+        // 4) Hard error (missing DB file / missing sqlite3) drops the sticky path.
+        src.data.lock().unwrap().fail_with = Some(DbError::OpenFailed("database file does not exist".into()));
+        let f5 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2075.0, &src).unwrap();
+        assert_eq!(f5.path, None);
+        assert_eq!(f5.note.as_deref(), Some("cannot open OpenCode's database"));
+        assert_eq!(read_cache(Some(&cache)).entries["t1"].path, None);
+    }
+
+    #[test]
+    fn recheck_with_bypasses_cache_and_returns_previous_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let ap = proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock");
+        let ev1 = proc(200, 1010, "sh HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock OPENCODE_SESSION_ID=ses_1");
+        let src = FakeSources::new(FakeData {
+            procs: vec![ap.clone(), ev1],
+            sessions: vec![
+                SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 900_000, time_updated: 1_010_000, time_archived: None, time_busy: None, time_idle: None, revert: None },
+                SessionRow { id: "ses_2".into(), parent_id: None, directory: "/w/repo".into(), time_created: 1_020_000, time_updated: 1_025_000, time_archived: None, time_busy: None, time_idle: None, revert: None },
+            ],
+            messages: vec![user_msg("msg_1", 10, "hi")],
+            ..Default::default()
+        });
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100)]);
+        let f1 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        let p1 = f1.path.unwrap();
+        assert!(p1.contains("ses_1."));
+
+        // New tool evidence switches session to ses_2 while cache is still within 30 s.
+        let ev2 = proc(201, 1025, "sh HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock OPENCODE_SESSION_ID=ses_2");
+        src.data.lock().unwrap().procs = vec![ap, ev2];
+        let (f_recheck, was) = recheck_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2005.0, &src).unwrap();
+        assert!(!f_recheck.cached);
+        assert!(f_recheck.path.as_deref().unwrap().contains("ses_2."));
+        assert_eq!(was.and_then(|e| e.path).as_deref(), Some(p1.as_str()));
+        assert_eq!(src.proc_calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn loading_new_generation_keeps_showing_previous_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let mdir = crate::opencode::mirror::mirror_dir(&cache).unwrap();
+        std::fs::create_dir_all(&mdir).unwrap();
+        let gen1 = mdir.join("ses_1.1.jsonl");
+        std::fs::write(&gen1, "{\"oc\":1,\"k\":\"user\",\"id\":\"msg_1\",\"ts\":100,\"text\":\"hi\",\"files\":0}\n").unwrap();
+        let gen1_len = std::fs::metadata(&gen1).unwrap().len();
+        let revert = Some(r#"{"messageID":"msg_none"}"#.to_string());
+        let state = crate::opencode::mirror::State {
+            gen: 1,
+            len: gen1_len,
+            seq: 10,
+            ord: -1,
+            msg_done: true,
+            open: vec![],
+            late: vec![],
+            revert: revert.clone(),
+            db: "/tmp/oc.db".into(),
+            last_sync_ms: 0,
+            building: Some(crate::opencode::mirror::BuildProgress {
+                gen: 2,
+                next_seq: 100,
+                page_size: 2,
+                last_seq: -1,
+                last_ord: -1,
+                last_msg_done: false,
+                open: vec![],
+                late: vec![],
+                revert: revert.clone(),
+                tmp_len: 0,
+            }),
+        };
+        write_json(&state, Some(&mdir.join("ses_1.state")));
+        std::fs::write(mdir.join("ses_1.2.jsonl.tmp"), "").unwrap();
+
+        let src = FakeSources::new(FakeData {
+            procs: vec![proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock")],
+            sessions: vec![SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 1_000_000, time_updated: 1_000_000, time_archived: None, time_busy: None, time_idle: None, revert }],
+            messages: (100..145).map(|s| user_msg(&format!("msg_{s}"), s, "hi")).collect(),
+            ..Default::default()
+        });
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100)]);
+        let f1 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        assert_eq!(f1.path.as_deref(), Some(gen1.to_str().unwrap()));
+        assert_eq!(f1.note, None);
+        assert_eq!(
+            read_cache(Some(&cache)).entries["t1"].path.as_deref(),
+            Some(mdir.join("ses_1.2.jsonl").to_str().unwrap())
+        );
+    }
+
+    #[test]
+    fn budget_exhausted_non_opencode_request_does_not_sync_pane_zero() {
+        struct SlowDb {
+            inner: FakeDb,
+            delay_sessions_ms: u64,
+            delay_session_ms: u64,
+        }
+        impl Db for SlowDb {
+            fn sessions(&self) -> Result<Vec<SessionRow>, DbError> {
+                if self.delay_sessions_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(self.delay_sessions_ms));
+                }
+                self.inner.sessions()
+            }
+            fn session(&self, sid: &str) -> Result<Option<SessionRow>, DbError> {
+                if self.delay_session_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(self.delay_session_ms));
+                }
+                self.inner.session(sid)
+            }
+            fn message_seq(&self, sid: &str, msg_id: &str) -> Result<Option<i64>, DbError> {
+                self.inner.message_seq(sid, msg_id)
+            }
+            fn messages_from(&self, sid: &str, min_seq: i64, limit: usize) -> Result<Vec<MessageRow>, DbError> {
+                self.inner.messages_from(sid, min_seq, limit)
+            }
+            fn parts_in_seq_range(&self, sid: &str, lo_seq: i64, hi_seq: i64) -> Result<Vec<PartRow>, DbError> {
+                self.inner.parts_in_seq_range(sid, lo_seq, hi_seq)
+            }
+            fn parts_by_keys(&self, keys: &[(String, i64)]) -> Result<Vec<PartRow>, DbError> {
+                self.inner.parts_by_keys(keys)
+            }
+        }
+        struct SlowSources {
+            data: Arc<Mutex<FakeData>>,
+            delay_sessions_ms: u64,
+            delay_session_ms: u64,
+        }
+        impl Sources for SlowSources {
+            fn processes(&self) -> Vec<Proc> {
+                self.data.lock().unwrap().procs.clone()
+            }
+            fn db(&self, _db_path: &Path) -> Box<dyn Db> {
+                Box::new(SlowDb {
+                    inner: FakeDb(Arc::clone(&self.data)),
+                    delay_sessions_ms: self.delay_sessions_ms,
+                    delay_session_ms: self.delay_session_ms,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let mdir = crate::opencode::mirror::mirror_dir(&cache).unwrap();
+
+        // Setup a Claude pane and an OpenCode pane.
+        let claude_cfg = dir.path().join("claude_cfg");
+        let claude_sessions = claude_cfg.join("sessions");
+        let claude_proj = claude_cfg.join("projects").join("-w-c");
+        std::fs::create_dir_all(&claude_sessions).unwrap();
+        std::fs::create_dir_all(&claude_proj).unwrap();
+        std::fs::write(claude_proj.join("c_ses.jsonl"), "{}\n").unwrap();
+        std::fs::write(
+            claude_sessions.join("200.json"),
+            r#"{"pid":200,"sessionId":"c_ses","procStart":"Thu Jan  1 00:16:40 1970"}"#,
+        )
+        .unwrap();
+        let mut ca = Agent::new("Claude", "claude", AgentStatus::Idle);
+        ca.process = Some("200@1000".into());
+        let cp = Pane {
+            id: "hc:t_claude".into(),
+            terminal_id: "t_claude".into(),
+            cwd: "/w/c".into(),
+            agent: Some(ca),
+            label: None,
+            backend: BackendKind::Hc,
+            process_ids: vec![200],
+        };
+
+        let src = SlowSources {
+            data: Arc::new(Mutex::new(FakeData {
+                procs: vec![
+                    proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock"),
+                    proc(200, 1000, &format!("claude CLAUDE_CONFIG_DIR={}", claude_cfg.display())),
+                ],
+                sessions: vec![SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 1_000_000, time_updated: 1_000_000, time_archived: None, time_busy: None, time_idle: None, revert: None }],
+                messages: vec![user_msg("msg_1", 10, "hi")],
+                ..Default::default()
+            })),
+            delay_sessions_ms: 3100,
+            delay_session_ms: 0,
+        };
+        let ws = ws_with(vec![oc_pane("t1", "/w/repo", 100), cp]);
+        let _ = find_with("t_claude", &ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        assert!(
+            !mdir.join("ses_1.1.jsonl").exists(),
+            "pane 0 must NOT sync unconditionally when requested pane is not OpenCode and 3 s budget is spent"
+        );
+        assert!(crate::opencode::mirror::in_progress(&mdir, "ses_1"));
+
+        // Requesting t2 (OpenCode) syncs t2 first even past 3 s, while t1 is deferred via mark_picked.
+        let dir2 = tempfile::tempdir().unwrap();
+        let cache2 = dir2.path().join("cache.json");
+        let mdir2 = crate::opencode::mirror::mirror_dir(&cache2).unwrap();
+        let src2 = SlowSources {
+            data: Arc::new(Mutex::new(FakeData {
+                procs: vec![
+                    proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock"),
+                    proc(101, 1001, "opencode HC_TERMINAL_ID=t2 HC_TERMINAL_SOCKET=/s.sock"),
+                ],
+                sessions: vec![
+                    SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/r1".into(), time_created: 1_000_000, time_updated: 1_000_000, time_archived: None, time_busy: None, time_idle: None, revert: None },
+                    SessionRow { id: "ses_2".into(), parent_id: None, directory: "/w/r2".into(), time_created: 1_001_000, time_updated: 1_001_000, time_archived: None, time_busy: None, time_idle: None, revert: None },
+                ],
+                messages: vec![user_msg("msg_1", 10, "hi")],
+                ..Default::default()
+            })),
+            delay_sessions_ms: 0,
+            delay_session_ms: 3100,
+        };
+        let ws2 = ws_with(vec![oc_pane("t1", "/w/r1", 100), oc_pane("t2", "/w/r2", 101)]);
+        let f_t2 = find_with("t2", &ws2, &mut fresh_resolver(), Some(&cache2), 2000.0, &src2).unwrap();
+        assert!(f_t2.path.as_deref().unwrap().contains("ses_2."));
+        assert!(mdir2.join("ses_2.1.jsonl").exists());
+        assert!(!mdir2.join("ses_1.1.jsonl").exists(), "t1 must be deferred after 3 s budget");
+        assert!(crate::opencode::mirror::in_progress(&mdir2, "ses_1"));
     }
 }
 
