@@ -375,7 +375,7 @@ pub fn run(argv: &[String]) -> String {
                     // What the last call kept (resources/<hash of the terminal>.json beside the cache): only the new lines are parsed.
                     let kept_at = cache_url.and_then(crate::resources::state_dir).map(|d| d.join(format!("{}.json", crate::protocol::fnv1a(&found.pane.terminal_id))));
                     let kept: Option<crate::resources::Kept> = kept_at.as_deref().and_then(|p| std::fs::read(p).ok()).and_then(|d| serde_json::from_slice(&d).ok());
-                    let linear = matches!(kind.as_str(), "claude" | "codex" | "cursor" | "grok");
+                    let linear = matches!(kind.as_str(), "claude" | "codex" | "cursor" | "grok" | "opencode");
                     // The pane's folder: where a relative doc path in a reply opens (when the log names none that has it).
                     let cwd = Some(found.pane.cwd.as_str()).filter(|c| !c.is_empty()).map(PathBuf::from);
                     // `--chunk <bytes>` (optional): a long log read for the first time is read in parts, newest first.
@@ -454,7 +454,7 @@ pub fn run(argv: &[String]) -> String {
             }
             let mut cache = locate::read_cache(cache_url);
             let tid = found.pane.terminal_id.clone();
-            match feed::run(log, &kind, opt("--cursor").as_deref(), cache.feeds.get(&tid), has("--pictures"), &mut r.out, &now, &tz) {
+            match feed::run_with_note(log, &kind, found.note.as_deref(), opt("--cursor").as_deref(), cache.feeds.get(&tid), has("--pictures"), &mut r.out, &now, &tz) {
                 Ok(state) => {
                     if cache_url.is_some() && cache.feeds.get(&tid) != state.as_ref() {
                         match state {

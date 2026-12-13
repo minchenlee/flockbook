@@ -2,12 +2,14 @@
 //! skip the process scan.
 
 use crate::feed;
+use crate::opencode::{db, mirror, pick};
 use herdr_core::*;
 use herdr_core::session_log;
 use herdr_core::resolver::{Need, SessionResolver};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -185,19 +187,56 @@ pub fn find_with(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolve
     look(terminal, ws, resolver, cache_path, now_s, true, sources)
 }
 
-fn look(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, use_cache: bool, _sources: &dyn Sources) -> Result<Found, Failure> {
+fn look(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, use_cache: bool, sources: &dyn Sources) -> Result<Found, Failure> {
     let pane = pane(ws, terminal).cloned().ok_or_else(|| Failure::NoTerminal(terminal.into()))?;
     let kind = pane.agent.as_ref().map(|a| a.kind.clone()).ok_or_else(|| Failure::NotAgent(terminal.into()))?;
-    let cache = read_cache(cache_path);
-    if let Some(e) = cache.entries.get(&pane.terminal_id).filter(|_| use_cache) {
-        if fresh(Some(e), &pane, &kind, now_s) {
-            let path = latest(e.path.clone(), &kind);
+    let mut cache = read_cache(cache_path);
+    if let Some(e) = cache.entries.get(&pane.terminal_id).cloned().filter(|_| use_cache) {
+        if fresh(Some(&e), &pane, &kind, now_s) {
+            if kind == "opencode" {
+                let (path, note) = refresh_opencode(&pane.terminal_id, &e, &mut cache, cache_path, sources, now_s);
+                return Ok(Found { pane, path, note, cached: true });
+            }
+            let path = latest(e.path, &kind);
             return Ok(Found { pane, path, note: None, cached: true });
         }
     }
-    let next = resolve(ws, resolver, &cache, cache_path, now_s);
+    let (next, notes) = resolve_with(ws, resolver, &cache, cache_path, now_s, sources, Some(&pane.terminal_id));
+    if kind == "opencode" {
+        let (path, note) = notes.get(&pane.terminal_id).cloned().unwrap_or((None, None));
+        return Ok(Found { pane, path, note, cached: false });
+    }
     let path = next.entries.get(&pane.terminal_id).filter(|_| !pane.terminal_id.contains('/')).and_then(|e| e.path.clone());
     Ok(Found { pane, path, note: None, cached: false })
+}
+
+fn refresh_opencode(
+    tid: &str,
+    entry: &Entry,
+    cache: &mut Cache,
+    cache_path: Option<&Path>,
+    sources: &dyn Sources,
+    now_s: f64,
+) -> (Option<String>, Option<String>) {
+    let Some(ep) = entry.path.as_deref() else {
+        return (None, None);
+    };
+    let now_ms = (now_s * 1000.0) as i64;
+    let st = mirror::refresh(ep, cache_path, &|p| Ok(sources.db(p)), now_ms);
+    if st.hard_error {
+        if let Some(slot) = cache.entries.get_mut(tid) {
+            slot.path = None;
+        }
+        write_cache(cache, cache_path);
+        return (None, st.note);
+    }
+    if st.entry_path.as_deref() != Some(ep) {
+        if let Some(slot) = cache.entries.get_mut(tid) {
+            slot.path = st.entry_path;
+        }
+        write_cache(cache, cache_path);
+    }
+    (st.path, st.note)
 }
 
 /// The terminals of the agent panes on this machine.
@@ -210,24 +249,196 @@ fn local_agents(ws: &[Workspace]) -> Vec<&Pane> {
     herdr_core::all_panes(ws).into_iter().filter(|p| p.agent.is_some() && !p.terminal_id.contains('/')).collect()
 }
 
+type OcResults = BTreeMap<String, (Option<String>, Option<String>)>;
+
 /// Resolves every local agent pane in one pass, writes the cache (the feed states kept) and returns it.
-fn resolve(ws: &[Workspace], resolver: &mut SessionResolver, cache: &Cache, cache_path: Option<&Path>, now_s: f64) -> Cache {
+fn resolve_with(
+    ws: &[Workspace],
+    resolver: &mut SessionResolver,
+    cache: &Cache,
+    cache_path: Option<&Path>,
+    now_s: f64,
+    sources: &dyn Sources,
+    requested_terminal: Option<&str>,
+) -> (Cache, OcResults) {
     let agents = local_agents(ws);
-    let needs: Vec<Need> = agents
-        .iter()
-        .map(|p| Need::new(&p.id, &p.agent.as_ref().unwrap().kind, &p.cwd, p.process_ids.clone()))
-        .collect();
-    let found = resolver.resolve(&needs, &HashSet::new());
-    let mut next = Cache { feeds: cache.feeds.clone(), ..Default::default() };
+    let mut oc_agents: Vec<&Pane> = Vec::new();
+    let mut other_agents: Vec<&Pane> = Vec::new();
     for p in &agents {
-        let k = &p.agent.as_ref().unwrap().kind;
+        if p.agent.as_ref().is_some_and(|a| a.kind == "opencode") {
+            oc_agents.push(*p);
+        } else {
+            other_agents.push(*p);
+        }
+    }
+
+    let procs = if agents.is_empty() { Vec::new() } else { sources.processes() };
+    let other_needs: Vec<Need> = other_agents
+        .iter()
+        .map(|p| Need::new(&p.id, &p.agent.as_ref().expect("agent checked").kind, &p.cwd, p.process_ids.clone()))
+        .collect();
+    let found = if other_needs.is_empty() {
+        HashMap::new()
+    } else {
+        resolver.resolve_with(&other_needs, &HashSet::new(), &HashMap::new(), Some(&procs))
+    };
+
+    let mut next = Cache { feeds: cache.feeds.clone(), ..Default::default() };
+    let mut claimed: HashSet<String> = HashSet::new();
+    for p in &other_agents {
+        let k = &p.agent.as_ref().expect("agent checked").kind;
+        let resolved = latest(absolute(found.get(&p.id), k), k);
+        if let Some(ref r) = resolved {
+            claimed.insert(r.clone());
+        }
         next.entries.insert(
             p.terminal_id.clone(),
-            Entry { kind: k.clone(), cwd: p.cwd.clone(), pids: p.process_ids.clone(), process: pane_process(p).map(String::from), path: latest(absolute(found.get(&p.id), k), k), checked: now_s },
+            Entry { kind: k.clone(), cwd: p.cwd.clone(), pids: p.process_ids.clone(), process: pane_process(p).map(String::from), path: resolved, checked: now_s },
         );
     }
+
+    let mut oc_results: OcResults = BTreeMap::new();
+    if !oc_agents.is_empty() {
+        resolve_opencode(&oc_agents, &procs, &claimed, cache, cache_path, now_s, sources, requested_terminal, &mut next, &mut oc_results);
+    }
+
     write_cache(&next, cache_path);
-    next
+    (next, oc_results)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_opencode(
+    oc_agents: &[&Pane],
+    procs: &[herdr_core::resolver::Proc],
+    claimed: &HashSet<String>,
+    cache: &Cache,
+    cache_path: Option<&Path>,
+    now_s: f64,
+    sources: &dyn Sources,
+    requested_terminal: Option<&str>,
+    next: &mut Cache,
+    oc_results: &mut OcResults,
+) {
+    let Some(dir) = cache_path.and_then(mirror::mirror_dir) else {
+        for p in oc_agents {
+            next.entries.insert(
+                p.terminal_id.clone(),
+                Entry { kind: "opencode".into(), cwd: p.cwd.clone(), pids: p.process_ids.clone(), process: pane_process(p).map(String::from), path: None, checked: now_s },
+            );
+            oc_results.insert(p.terminal_id.clone(), (None, Some("needs a cache folder".into())));
+        }
+        return;
+    };
+
+    let home = session_log::home_dir();
+    let now_ms = (now_s * 1000.0) as i64;
+
+    struct PaneMeta<'a> {
+        pane: &'a Pane,
+        agent_proc: Option<herdr_core::resolver::Proc>,
+        db_path: Option<PathBuf>,
+        prev_session: Option<String>,
+    }
+
+    let mut metas: Vec<PaneMeta<'_>> = Vec::with_capacity(oc_agents.len());
+    for &p in oc_agents {
+        let ap = if p.process_ids.is_empty() {
+            None
+        } else {
+            herdr_core::resolver::hc_agent_process(&p.process_ids, "opencode", procs)
+        };
+        let dp = ap.as_ref().map(|a| db::db_path(&a.line, &home));
+        let prev_session = cache.entries.get(&p.terminal_id).and_then(|was| {
+            let wp = was.path.as_deref()?;
+            same_agent(was, p, "opencode", wp)
+                .then(|| mirror::parse_mirror_path(wp).map(|(_, sid, _)| sid))
+                .flatten()
+        });
+        metas.push(PaneMeta { pane: p, agent_proc: ap, db_path: dp, prev_session });
+    }
+
+    // Query sessions per distinct DB path (typically one DB for all panes).
+    let mut sessions_by_db: HashMap<PathBuf, Result<Vec<db::SessionRow>, String>> = HashMap::new();
+    let mut all_sessions: Vec<db::SessionRow> = Vec::new();
+    let mut seen_sids: HashSet<String> = HashSet::new();
+    for m in &metas {
+        let Some(ref dp) = m.db_path else { continue };
+        if !sessions_by_db.contains_key(dp) {
+            let res = sources.db(dp).sessions().map_err(|e| e.note().to_string());
+            if let Ok(ref rows) = res {
+                for r in rows {
+                    if seen_sids.insert(r.id.clone()) {
+                        all_sessions.push(r.clone());
+                    }
+                }
+            }
+            sessions_by_db.insert(dp.clone(), res);
+        }
+    }
+
+    let mut pick_inputs: Vec<pick::PaneInput> = Vec::new();
+    let mut pick_indices: Vec<usize> = Vec::new();
+    for (i, m) in metas.iter().enumerate() {
+        if let Some(ref dp) = m.db_path {
+            if let Some(Err(note)) = sessions_by_db.get(dp) {
+                next.entries.insert(
+                    m.pane.terminal_id.clone(),
+                    Entry { kind: "opencode".into(), cwd: m.pane.cwd.clone(), pids: m.pane.process_ids.clone(), process: pane_process(m.pane).map(String::from), path: None, checked: now_s },
+                );
+                oc_results.insert(m.pane.terminal_id.clone(), (None, Some(note.clone())));
+                continue;
+            }
+        }
+        pick_inputs.push(pick::PaneInput {
+            terminal_id: m.pane.terminal_id.clone(),
+            cwd: m.pane.cwd.clone(),
+            agent_proc: m.agent_proc.clone(),
+            prev_session: m.prev_session.clone(),
+        });
+        pick_indices.push(i);
+    }
+
+    let picked = pick::pick_all(&pick_inputs, procs, &all_sessions, claimed);
+
+    // Sync requested pane first; sync remaining picked panes while total elapsed time < 3 s (C4).
+    let mut sync_order: Vec<usize> = (0..picked.len()).collect();
+    sync_order.sort_by_key(|&k| usize::from(requested_terminal != Some(picked[k].terminal_id.as_str())));
+
+    let budget_start = Instant::now();
+    for (pos, &k) in sync_order.iter().enumerate() {
+        let m = &metas[pick_indices[k]];
+        let res = &picked[k];
+        let mut entry_path = None;
+        let mut found_path = None;
+        let mut note = res.note.clone();
+
+        if let (Some(sid), Some(dp)) = (res.session_id.as_deref(), m.db_path.as_deref()) {
+            if pos == 0 || budget_start.elapsed() < Duration::from_secs(3) {
+                let db = sources.db(dp);
+                let st = mirror::sync(sid, dp, &dir, db.as_ref(), now_ms);
+                if st.hard_error {
+                    entry_path = None;
+                    found_path = None;
+                    note = st.note;
+                } else {
+                    entry_path = st.entry_path;
+                    found_path = st.path;
+                    note = st.note;
+                }
+            } else {
+                let intended = mirror::mark_picked(&dir, sid, dp);
+                entry_path = Some(intended);
+                found_path = None;
+                note = Some("reading this chat…".into());
+            }
+        }
+
+        next.entries.insert(
+            m.pane.terminal_id.clone(),
+            Entry { kind: "opencode".into(), cwd: m.pane.cwd.clone(), pids: m.pane.process_ids.clone(), process: pane_process(m.pane).map(String::from), path: entry_path, checked: now_s },
+        );
+        oc_results.insert(m.pane.terminal_id.clone(), (found_path, note));
+    }
 }
 
 /// As `fresh`, but an agent with no log yet also counts: `glance` asks for every agent, and one without a log must
@@ -246,18 +457,51 @@ pub fn all(ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<
     all_with(ws, resolver, cache_path, now_s, &RealSources)
 }
 
-pub fn all_with(ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, _sources: &dyn Sources) -> Vec<Found> {
+pub fn all_with(ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Option<&Path>, now_s: f64, sources: &dyn Sources) -> Vec<Found> {
     let agents = local_agents(ws);
     let kind = |p: &Pane| p.agent.as_ref().map(|a| a.kind.clone()).unwrap_or_default();
     let mut cache = read_cache(cache_path);
     let cached = agents.iter().all(|p| settled(cache.entries.get(&p.terminal_id), p, &kind(p), now_s));
     if !cached {
-        cache = resolve(ws, resolver, &cache, cache_path, now_s);
+        let (next, oc_results) = resolve_with(ws, resolver, &cache, cache_path, now_s, sources, None);
+        return agents
+            .into_iter()
+            .map(|p| {
+                let k = kind(p);
+                if k == "opencode" {
+                    let (path, note) = oc_results.get(&p.terminal_id).cloned().unwrap_or((None, None));
+                    Found { pane: p.clone(), path, note, cached: false }
+                } else {
+                    Found { pane: p.clone(), path: next.entries.get(&p.terminal_id).and_then(|e| latest(e.path.clone(), &k)), note: None, cached: false }
+                }
+            })
+            .collect();
     }
-    agents
-        .into_iter()
-        .map(|p| Found { pane: p.clone(), path: cache.entries.get(&p.terminal_id).and_then(|e| latest(e.path.clone(), &kind(p))), note: None, cached })
-        .collect()
+
+    let budget_start = Instant::now();
+    let mut out = Vec::with_capacity(agents.len());
+    for p in agents {
+        let k = kind(p);
+        if k == "opencode" {
+            let entry = cache.entries.get(&p.terminal_id).cloned();
+            let (path, note) = match entry {
+                Some(ref e) if e.path.is_some() => {
+                    if budget_start.elapsed() < Duration::from_secs(3) {
+                        refresh_opencode(&p.terminal_id, e, &mut cache, cache_path, sources, now_s)
+                    } else {
+                        let existing = e.path.clone().filter(|ep| Path::new(ep).exists());
+                        let note = existing.is_none().then(|| "reading this chat…".into());
+                        (existing, note)
+                    }
+                }
+                _ => (None, None),
+            };
+            out.push(Found { pane: p.clone(), path, note, cached: true });
+        } else {
+            out.push(Found { pane: p.clone(), path: cache.entries.get(&p.terminal_id).and_then(|e| latest(e.path.clone(), &k)), note: None, cached: true });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -455,17 +699,18 @@ mod opencode_tests {
     fn other_kinds_resolve_when_opencode_pane_is_present() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("cache.json");
-        let claude_dir = dir.path().join("claude_sessions");
-        std::fs::create_dir_all(&claude_dir).unwrap();
-        let log_file = dir.path().join("c_ses.jsonl");
+        let claude_cfg = dir.path().join("claude_cfg");
+        let claude_sessions = claude_cfg.join("sessions");
+        let claude_proj = claude_cfg.join("projects").join("-w-repo");
+        std::fs::create_dir_all(&claude_sessions).unwrap();
+        std::fs::create_dir_all(&claude_proj).unwrap();
+        let log_file = claude_proj.join("c_ses.jsonl");
         std::fs::write(&log_file, "{}\n").unwrap();
         std::fs::write(
-            claude_dir.join("200.json"),
-            r#"{"pid":200,"sessionId":"c_ses","procStart":"1970-01-01T00:16:40Z"}"#,
+            claude_sessions.join("200.json"),
+            r#"{"pid":200,"sessionId":"c_ses","procStart":"Thu Jan  1 00:16:40 1970"}"#,
         ).unwrap();
         let mut r = SessionResolver::with_locator(Arc::new(PidsOnly));
-        r.claude_dir = claude_dir.to_string_lossy().into_owned();
-        r.projects_dir = dir.path().to_string_lossy().into_owned();
         r.open_files = Box::new(|_| vec![]);
         let _ = NoProcessSource;
 
@@ -476,7 +721,7 @@ mod opencode_tests {
         let src = FakeSources::new(FakeData {
             procs: vec![
                 proc(100, 1000, "opencode HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock"),
-                proc(200, 1000, "claude"),
+                proc(200, 1000, &format!("claude CLAUDE_CONFIG_DIR={}", claude_cfg.display())),
             ],
             sessions: vec![SessionRow { id: "ses_1".into(), parent_id: None, directory: "/w/repo".into(), time_created: 1_000_000, time_updated: 1_000_000, time_archived: None, time_busy: None, time_idle: None, revert: None }],
             messages: vec![user_msg("msg_1", 10, "hi")],
@@ -486,7 +731,7 @@ mod opencode_tests {
         let all = all_with(&ws, &mut r, Some(&cache), 2000.0, &src);
         assert_eq!(all.len(), 2);
         assert!(all[0].path.as_deref().unwrap().contains("ses_1."));
-        assert_eq!(all[1].path.as_deref(), Some("c_ses"));
+        assert_eq!(all[1].path.as_deref(), Some(log_file.to_string_lossy().as_ref()));
     }
 
     #[test]

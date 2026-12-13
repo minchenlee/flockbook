@@ -375,12 +375,15 @@ struct Kept {
     v: u32,
 }
 
-fn line(terminal: &str, agent: &str, path: Option<&str>, facts: &Facts) -> Value {
+fn line(terminal: &str, agent: &str, path: Option<&str>, note: Option<&str>, facts: &Facts) -> Value {
     let mut v = serde_json::to_value(facts).unwrap_or_else(|_| json!({}));
     v["type"] = json!("glance");
     v["terminal"] = json!(terminal);
     v["agent"] = json!(agent);
     v["path"] = json!(path);
+    if let Some(n) = note {
+        v["note"] = json!(n);
+    }
     v
 }
 
@@ -395,7 +398,7 @@ pub fn all(ws: &[Workspace], resolver: &mut SessionResolver, cache: Option<&Path
         let agent = found.pane.agent.as_ref().map(|a| a.kind.clone()).unwrap_or_else(|| "agent".into());
         let tid = found.pane.terminal_id.clone();
         let Some(path) = found.path else {
-            out.push(line(&tid, &agent, None, &Facts::default()));
+            out.push(line(&tid, &agent, None, found.note.as_deref(), &Facts::default()));
             continue;
         };
         let meta = std::fs::metadata(&path).ok();
@@ -405,7 +408,7 @@ pub fn all(ws: &[Workspace], resolver: &mut SessionResolver, cache: Option<&Path
             Some(k) => k.line.clone(),
             None => {
                 let f = facts_at(Path::new(&path), &agent);
-                line(&tid, &agent, Some(&path), &f)
+                line(&tid, &agent, Some(&path), None, &f)
             }
         };
         next.insert(tid, Kept { path, size, modified, line: l.clone(), v: KEPT_VERSION });
@@ -423,12 +426,10 @@ mod opencode_tests {
 
     #[test]
     fn glance_line_includes_note_when_some() {
-        let v = line("t1", "opencode", None, &Facts::default());
+        let v = line("t1", "opencode", None, None, &Facts::default());
         assert!(v.get("note").is_none());
-        let mut v2 = line("t1", "opencode", None, &Facts::default());
+        let v2 = line("t1", "opencode", None, Some("sqlite3 was not found"), &Facts::default());
         assert_eq!(v2["type"], "glance");
-        // Will fail until line() accepts note: Option<&str> and all_with propagates Found.note.
-        let _ = &mut v2;
-        panic!("glance note stub");
+        assert_eq!(v2["note"], "sqlite3 was not found");
     }
 }

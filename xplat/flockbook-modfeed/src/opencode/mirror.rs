@@ -1047,13 +1047,13 @@ pub fn sync_with_page_size(
     }
 }
 
-pub type MakeDb = dyn Fn(&Path) -> Result<Box<dyn Db>, DbError>;
+pub type MakeDb<'a> = dyn Fn(&Path) -> Result<Box<dyn Db>, DbError> + 'a;
 
 /// Refreshes an existing OpenCode entry path on every read call (cache hit or miss).
 pub fn refresh(
     entry_path: &str,
     cache_path: Option<&Path>,
-    make_db: &MakeDb,
+    make_db: &MakeDb<'_>,
     now_ms: i64,
 ) -> SyncStatus {
     let Some(cache) = cache_path else {

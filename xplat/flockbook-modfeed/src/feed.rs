@@ -70,7 +70,7 @@ pub fn run<Tz: chrono::TimeZone>(
 pub fn run_with_note<Tz: chrono::TimeZone>(
     path: Option<&Path>,
     agent: &str,
-    _note: Option<&str>,
+    note: Option<&str>,
     cursor: Option<&str>,
     previous: Option<&State>,
     pictures: bool,
@@ -79,7 +79,11 @@ pub fn run_with_note<Tz: chrono::TimeZone>(
     tz: &Tz,
 ) -> std::io::Result<Option<State>> {
     let Some(url) = path else {
-        out.emit_value(json!({"type": "log", "agent": agent, "path": null}));
+        let mut log = json!({"type": "log", "agent": agent, "path": null});
+        if let Some(n) = note {
+            log["note"] = json!(n);
+        }
+        out.emit_value(log);
         out.emit_value(json!({"type": "splice", "at": 0, "count": 0}));
         return Ok(None);
     };
