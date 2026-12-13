@@ -217,6 +217,10 @@ test("messages for a missing sidecar, a wrong protocol and a non-agent terminal"
   const nolog = await show(() => jl(header, logLine("c1", null), { type: "splice", at: 0, count: 0 }, end));
   assert.match(nolog, /has not found this agent's log/);
   assert.doesNotMatch(nolog, /No conversation yet|Send the first message/);
+  // OpenCode / sidecar note when path is null: shows the note instead of the generic message.
+  const noted = await show(() => jl(header, { ...logLine("c1", null), note: "several OpenCode sessions here; cannot tell which one is this pane's" }, { type: "splice", at: 0, count: 0 }, end));
+  assert.match(noted, /several OpenCode sessions here/);
+  assert.doesNotMatch(noted, /has not found this agent's log/);
 });
 
 test("switching agents shows the other agent's rows", async () => {
