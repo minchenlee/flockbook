@@ -421,7 +421,7 @@ impl Db for SqliteCliDb {
                seq, \
                time_created, \
                time_updated, \
-               coalesce(json_extract(data, '$.type'), '') AS kind, \
+               type AS kind, \
                substr(json_extract(data, '$.text'), 1, 262145) AS text, \
                coalesce(CASE WHEN json_type(data, '$.files') = 'array' THEN json_array_length(data, '$.files') ELSE 0 END, 0) AS files, \
                CASE WHEN json_type(data, '$.time') IN ('integer', 'real') THEN json_extract(data, '$.time') ELSE json_extract(data, '$.time.created') END AS msg_created, \
