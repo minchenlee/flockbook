@@ -346,8 +346,10 @@ fn run_sqlite3(db_path: &Path, sql: &str) -> Result<Vec<u8>, DbError> {
 
 #[cfg(unix)]
 fn classify_sqlite3_stderr(status: String, msg: String) -> DbError {
-    let lower = msg.to_ascii_lowercase();
-    if lower.contains("database is locked") || lower.contains("busy") {
+    // Only sqlite's own message on the FIRST line counts: on an SQL error the following lines echo a slice of
+    // our SQL, which names columns such as `time_busy`. These are SQLite's texts for SQLITE_BUSY / SQLITE_LOCKED.
+    let first = msg.lines().next().unwrap_or("").to_ascii_lowercase();
+    if first.contains("database is locked") || first.contains("database table is locked") {
         DbError::Transient(msg)
     } else {
         DbError::OpenFailed(if msg.is_empty() {

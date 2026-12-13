@@ -244,13 +244,16 @@ fn effective_dir(pane_cwd: &str, ap: &Proc) -> Option<String> {
             // OpenCode calls `process.chdir` on its positional directory and herdr's `pane.cwd` is the
             // live foreground cwd, so never re-join relative paths. Only accept an absolute positional
             // directory that normalises to `pane_cwd` (and is not an existing non-directory file).
-            if Path::new(d).is_absolute() && !(Path::new(d).exists() && !Path::new(d).is_dir()) {
-                let live = norm_dir(pane_cwd);
-                if norm_dir(d) == live {
-                    Some(live)
-                } else {
-                    None
-                }
+            let live = norm_dir(pane_cwd);
+            if d == "." || d == "./" {
+                // `chdir(".")` cannot change the directory: as known as no positional at all.
+                Some(live)
+            } else if Path::new(d).is_absolute()
+                && norm_dir(d) == live
+                && !(Path::new(d).exists() && !Path::new(d).is_dir())
+            {
+                // Compared before touching the file system (an automount or NFS path could block a stat).
+                Some(live)
             } else {
                 None
             }
