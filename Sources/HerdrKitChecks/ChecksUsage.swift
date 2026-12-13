@@ -101,6 +101,27 @@ func checksUsage() {
         check(Usage.codexLatest(sessions: d, now: date) == nil, "usage codex folder: logs older than a week are not read")
     }
 
+    // A model's own limit is kept apart from the account's; the pin.
+    do {
+        let d = tmp("models")
+        defer { try? FileManager.default.removeItem(at: d) }
+        let date = Date(timeIntervalSince1970: TimeInterval(now))
+        let f = d.appendingPathComponent("2027/01/15/rollout-a.jsonl")
+        try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let text = [codex(10, 20, id: "codex_bengalfox", time: "2027-01-15T07:00:00Z"), codex(30, 20, time: "2027-01-15T07:10:00Z"), codex(44, 20, id: "codex_bengalfox", time: "2027-01-15T07:20:00Z")].joined(separator: "\n") + "\n"
+        try? Data(text.utf8).write(to: f)
+        try? FileManager.default.setAttributes([.modificationDate: date.addingTimeInterval(-50)], ofItemAtPath: f.path)
+        let m = Usage.codexModels(sessions: d, now: date)
+        check(m.map(\.id) == ["codex_bengalfox"] && m.first?.windows.first?.left == 56 && m.first?.at == now - 2400, "usage codex models: the newest reading of a model's own limit (\(m))")
+        check(Usage.codexLatest(sessions: d, now: date)?.windows.first?.left == 70, "usage codex models: the account's own is not the model's")
+        let a = UsageReading(agent: "claude", source: "statusline", windows: [UsageWindow(minutes: 300, used: 1, resetsAt: nil)], at: now)
+        let b = UsageReading(agent: "codex", source: "rollout", windows: [UsageWindow(minutes: 300, used: 2, resetsAt: nil)], at: now)
+        check(Usage.pinned([a, b], pin: "auto", kind: "codex") == b && Usage.pinned([a, b], pin: "auto", kind: "pi") == a && Usage.pinned([a, b], pin: "auto", kind: nil) == a,
+              "usage pin: auto is the shown agent's account, else the first")
+        check(Usage.pinned([a, b], pin: "codex", kind: "claude") == b && Usage.pinned([a], pin: "codex", kind: "claude") == nil && Usage.pinned([], pin: "auto", kind: nil) == nil,
+              "usage pin: a pinned account stays; none without its reading")
+    }
+
     // The notice: once a level, again when lower, again after the window starts over; not for an old reading.
     do {
         var n = UsageNotices()

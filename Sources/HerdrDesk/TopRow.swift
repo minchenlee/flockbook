@@ -465,7 +465,7 @@ struct TopRowActions: ToolbarContent {
             .accessibilityValue(model.resources.badge(model.resourcesKey) > 0 ? "\(model.resources.badge(model.resourcesKey)) new" : "")
             // What is left of the shown agent's limits (`UsageView.swift`): only with a reading and Usage on.
             if let r = model.usage.reading(kind: model.tab?.primaryAgent?.kind) {
-                UsageRings(reading: r, size: 18, now: model.usage.now).help(r.tip(now: model.usage.now))
+                UsageButton(usage: model.usage, reading: r)
             }
         }
     }
@@ -535,8 +535,7 @@ struct FullScreenTopRow: View {
                 .help("Resources (⌘⇧R)")
                 .accessibilityLabel("Resources")
                 if let r = model.usage.reading(kind: model.tab?.primaryAgent?.kind) {
-                    UsageRings(reading: r, size: 18, now: model.usage.now).frame(width: 36, height: TopRow.height)
-                        .help(r.tip(now: model.usage.now))
+                    UsageButton(usage: model.usage, reading: r).frame(width: 36, height: TopRow.height)
                 }
             }
             .buttonStyle(.borderless)

@@ -86,6 +86,15 @@ public enum Usage {
     /// The defaults keys of the two switches (Settings > General > Usage); both on unless stored off.
     public static let onKey = "usage"
     public static let noticeKey = "usageNotice"
+    /// The account the toolbar shows: "auto" (the shown agent's), "claude" or "codex".
+    public static let pinKey = "usagePin"
+
+    /// The account to show: the pinned one, or with "auto" (or an unknown value) the shown agent's when it has a
+    /// reading, else the first reading. Nil when the pinned account has no reading, or there is none at all.
+    public static func pinned(_ readings: [UsageReading], pin: String, kind: String?) -> UsageReading? {
+        if pin == "claude" || pin == "codex" { return readings.first { $0.agent == pin } }
+        return readings.first { $0.agent == kind } ?? readings.first
+    }
 
     public static func name(_ agent: String) -> String { agent == "claude" ? "Claude Code" : agent == "codex" ? "Codex" : agent }
 
@@ -145,21 +154,31 @@ public enum Usage {
         return sorted([("five_hour", fiveHours), ("seven_day", week)].compactMap { window(rl[$0.0], minutes: $0.1, usedKey: "used_percentage", now: now) })
     }
 
-    /// The windows of one rollout line, and when it was written (Unix seconds); nil when the line is not a
-    /// `token_count` event with the account's limits. A limit with another `limit_id` than "codex" is one model's own
-    /// and is left out.
-    public static func codexWindows(line: String, now: Int) -> (windows: [UsageWindow], at: Int?)? {
+    /// One rollout line's limits: whose they are (`limit_id`; nil or "codex" is the account's own), their name when
+    /// the line gives one (`limit_name`), the windows, and when the line was written. Nil when the line is not a
+    /// `token_count` event with limits.
+    public static func codexLimit(line: String, now: Int) -> (id: String?, name: String?, windows: [UsageWindow], at: Int?)? {
         guard line.contains("\"rate_limits\""), let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
               let p = o["payload"] as? [String: Any], p["type"] as? String == "token_count",
               let rl = p["rate_limits"] as? [String: Any] else { return nil }
-        if let id = rl["limit_id"] as? String, id != "codex" { return nil }
+        func text(_ k: String) -> String? {
+            guard let t = (rl[k] as? String)?.trimmingCharacters(in: .whitespaces), !t.isEmpty, t.utf8.count <= 80 else { return nil }
+            return t
+        }
         let w = ["primary", "secondary"].compactMap { k -> UsageWindow? in
             guard let minutes = number((rl[k] as? [String: Any])?["window_minutes"]).flatMap(whole) else { return nil }
             return window(rl[k], minutes: minutes, usedKey: "used_percent", now: now)
         }
         guard !w.isEmpty else { return nil }
-        let at = (o["timestamp"] as? String).flatMap(time)
-        return (sorted(w), at)
+        return (text("limit_id"), text("limit_name"), sorted(w), (o["timestamp"] as? String).flatMap(time))
+    }
+
+    /// The account's windows of one rollout line, and when it was written; nil for another line, or for a limit with
+    /// another `limit_id` than "codex" (one model's own: `codexModels`).
+    public static func codexWindows(line: String, now: Int) -> (windows: [UsageWindow], at: Int?)? {
+        guard let l = codexLimit(line: line, now: now) else { return nil }
+        if let id = l.id, id != "codex" { return nil }
+        return (l.windows, l.at)
     }
 
     /// An RFC 3339 time, with or without fractions of a second, as Unix seconds.
@@ -249,6 +268,37 @@ public enum Usage {
             if best == nil || at > best!.at { best = UsageReading(agent: "codex", source: "rollout", windows: found.windows, at: at) }
         }
         return best
+    }
+}
+
+/// A limit that is one model's own (a `limit_id` other than "codex"), as Codex reports it beside the account's.
+public struct ModelUsage: Hashable, Sendable {
+    public var id: String
+    /// The name the provider gives it, when it gives one.
+    public var name: String?
+    public var windows: [UsageWindow]
+    public var at: Int
+}
+
+extension Usage {
+    /// The newest reading of each model's own limit in the same logs `codexLatest` reads, by id.
+    public static func codexModels(sessions: URL, now: Date = Date()) -> [ModelUsage] {
+        let n = Int(now.timeIntervalSince1970)
+        let files = codexDays(sessions, count: codexDayFolders).flatMap { newest($0, keep: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }) }
+            .sorted { $0.time != $1.time ? $0.time > $1.time : $0.url.path < $1.url.path }
+        var out: [String: ModelUsage] = [:]
+        for f in files.prefix(codexFiles) {
+            if n - f.time > codexMaxAge { break }
+            guard let text = tail(f.url, bytes: codexTail) else { continue }
+            var seen = Set<String>()
+            for line in text.split(separator: "\n", omittingEmptySubsequences: true).reversed() {
+                guard let l = codexLimit(line: String(line), now: n), let id = l.id, id != "codex", seen.insert(id).inserted else { continue }
+                let at = min(l.at ?? f.time, n)
+                if let had = out[id], had.at >= at { continue }
+                out[id] = ModelUsage(id: id, name: l.name, windows: l.windows, at: at)
+            }
+        }
+        return out.values.sorted { $0.id < $1.id }
     }
 }
 
