@@ -11,6 +11,7 @@ pub mod install;
 pub mod locate;
 pub mod mdsplit;
 pub mod models;
+pub mod opencode;
 pub mod paste;
 pub mod picture;
 pub mod protocol;
