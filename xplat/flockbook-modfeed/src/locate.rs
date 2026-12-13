@@ -424,7 +424,9 @@ fn resolve_with(
         }
     }
 
-    let procs = if agents.is_empty() {
+    // Only OpenCode panes need the shared process table. Without one, the resolver lists processes through
+    // its own source, exactly as before OpenCode support.
+    let procs = if oc_agents.is_empty() {
         Vec::new()
     } else {
         sources.processes()
@@ -443,7 +445,16 @@ fn resolve_with(
     let found = if other_needs.is_empty() {
         HashMap::new()
     } else {
-        resolver.resolve_with(&other_needs, &HashSet::new(), &HashMap::new(), Some(&procs))
+        resolver.resolve_with(
+            &other_needs,
+            &HashSet::new(),
+            &HashMap::new(),
+            if oc_agents.is_empty() {
+                None
+            } else {
+                Some(&procs)
+            },
+        )
     };
 
     let mut next = Cache {
