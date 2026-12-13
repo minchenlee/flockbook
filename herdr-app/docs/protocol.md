@@ -59,6 +59,7 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `quota` | (Rust sidecar only; this machine) | one `quota` per agent program found here, only with the setting `quota` on |
 | `history` | `[--folder <cwd>] [--limit <n>]` (Rust sidecar only; this machine) | one `session` per conversation, newest first, only with the setting `history` on |
 | `history-show` | `--path <log>` (Rust sidecar only; this machine) | `shown`, then one `turn` per message |
+| `pr-status` | `--url <pull request>` `[--terminal <addr>]` (Rust sidecar only) | `pr`, only with the setting `pr_status` on |
 | `resources` | `--terminal <addr>` `[--since <cursor>]` `[--cache <file>]` (Rust sidecar only) | one `res` per resource; `end` has `cursor` and `full` |
 | `open-check` | `--path <file>` (Rust sidecar only; this machine) | `openable` |
 | `picture` | `--log <file> --pic <json> --dir <folder>` and `--box <w>x<h>`, `--view` or `--full` (Rust sidecar only; this machine) | `picture` |
@@ -167,13 +168,17 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `universal-a
 | `remote-off` | The person chose Never for the helper on other machines (config.json `remote_helper`). Nothing ran there. |
 | `remote_failed` | hc could not run it there: unknown machine, no answer in 30 s, or too much output. |
 | `quota-off` | `quota`: the person turned Usage off (config.json `quota`). Nothing was read. |
+| `pr-status-off` | `pr-status`: the person turned PR status off (config.json `pr_status`). Nothing ran. |
+| `bad-url` | `pr-status`: not `https://github.com/<owner>/<repo>/pull/<n>`. Nothing ran. |
+| `no-gh` | `pr-status`: GitHub's command line tool (`gh`) is not installed on that machine. |
+| `gh-failed` | `pr-status`: `gh` failed (not signed in, no such pull request, no answer in 20 s); `message` has its first line. |
 | `history-off` | `history`, `history-show`: the person turned History off (config.json `history`). Nothing was read. |
 | `checksum` | `helper install`: the file is not the one the user said yes to, or it arrived changed. Nothing was installed. |
 
 ### `version`
 
 ```json
-{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search","picture","quota","history","history-show"],"release":"0.9.0","type":"version"}
+{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search","picture","quota","history","history-show","pr-status"],"release":"0.9.0","type":"version"}
 ```
 
 `commands`: the commands this sidecar has. The mod hides actions whose command is missing.
@@ -472,6 +477,28 @@ messages, oldest first: `turn` with `role` (`user` or `assistant`), `text` (at m
 (Unix milliseconds or `null`) and `tools` (how many tools that answer used, when any).
 
 Errors: `history-off`, `read`.
+
+### `pr-status` (`pr`)
+
+What GitHub says about one pull request, for its row in the Resources window. The helper runs the person's own
+`gh` (`gh api graphql`, one read) with the login `gh` already has: it stores no token and writes nothing. Only an
+address of the form `https://github.com/<owner>/<repo>/pull/<n>` is taken (what follows the number is ignored); the
+owner, the repository and the number go to `gh` as variables. With `--terminal` of an agent on another machine, the
+helper there answers (that machine's `gh`).
+
+```json
+{"branch":"fix-login","checks":{"failed":1,"failing":[{"name":"tests","url":"https://github.com/acme/app/actions/runs/1/job/2"}],"passed":4,"pending":0,"skipped":1,"state":"failure"},"draft":false,"mergeable":"mergeable","number":12,"repo":"acme/app","review":"changes_requested","reviews":[{"author":"ann","state":"changes_requested"}],"state":"open","threads":{"items":[{"author":"ann","line":40,"outdated":false,"path":"src/login.rs","text":"This can be empty."}],"unresolved":1},"title":"Fix the login flow","type":"pr","url":"https://github.com/acme/app/pull/12"}
+```
+
+| Field | Meaning |
+|---|---|
+| `state`, `draft` | `open`, `closed` or `merged`; a draft. |
+| `review`, `reviews[]` | GitHub's review decision: `approved`, `changes_requested`, `review_required` or `none`; and each reviewer's latest approval or request for changes (`author`, `state`). |
+| `mergeable` | `mergeable`, `conflicting` or `unknown` (GitHub has not worked it out yet). |
+| `checks` | The checks of the last commit: `state` (`failure` when any failed, else `pending` when any runs, else `success`, `none` without checks), the counts `passed`, `failed`, `pending`, `skipped`, and `failing[]` (at most 10: `name`, `url`). |
+| `threads` | The review comments not resolved: `unresolved` (of the first 100 threads) and `items[]` (at most 10: `path`, `line`, `outdated`, `author`, `text`: the first line of the first comment, at most 200 characters). |
+
+Errors: `pr-status-off`, `bad-url`, `no-gh`, `gh-failed`, `usage`, and for another machine `remote-off`, `no-core`, `remote_failed`.
 
 ### `glance` (`glance`)
 

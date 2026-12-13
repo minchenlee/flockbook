@@ -31,7 +31,7 @@
 //! A terminal `m/tN` on another machine: the command runs there, in the helper there (`remote`). Rust only.
 
 use crate::protocol::{JsonLines, PROTOCOL_VERSION, SIDECAR_VERSION};
-use crate::{cards, config, feed, glance, history, locate, paste, phone, queue, quota, remote, status, summary, update};
+use crate::{cards, config, feed, glance, history, locate, paste, phone, prstatus, queue, quota, remote, status, summary, update};
 use herdr_core::hc::{HcClient, HcSession};
 use herdr_core::PaneScreen;
 use herdr_core::resolver::SessionResolver;
@@ -93,7 +93,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -216,6 +216,37 @@ pub fn run(argv: &[String]) -> String {
             match history::show(&env, Path::new(&path), &mut r.out) {
                 Ok(()) => r.finish(true),
                 Err(why) => r.fail("read", why),
+            }
+        }
+        "pr-status" => {
+            // One pull request's checks and reviews, read by the person's own `gh`. Nothing is written or stored.
+            if !config::load(config::dir(home().as_deref()).as_deref()).pr_status {
+                return r.fail("pr-status-off", prstatus::PR_STATUS_OFF);
+            }
+            let Some(url) = opt("--url") else { return r.fail("usage", "pr-status needs --url <pull request>") };
+            if prstatus::parse_url(&url).is_none() {
+                return r.fail("bad-url", "Not a GitHub pull request address.");
+            }
+            // The agent on another machine: the helper there asks its own `gh` (the login that agent works with).
+            if let Some(terminal) = opt("--terminal") {
+                if let Ok(Some((machine, there))) = remote::split(&terminal) {
+                    if config::load(config::dir(home().as_deref()).as_deref()).remote_never {
+                        return r.fail("remote-off", config::REMOTE_OFF);
+                    }
+                    let session = HcSession::resolve_env();
+                    if !session.is_available() {
+                        return r.fail("no-core", "herdr-core is not running");
+                    }
+                    let client = HcClient::new(session, 8, 22);
+                    return remote::forward(&client, &cmd, &args, &machine, &there, opt("--cache").map(PathBuf::from).as_deref());
+                }
+            }
+            match prstatus::run(&url) {
+                Ok(line) => {
+                    r.out.emit_value(line);
+                    r.finish(true)
+                }
+                Err((code, message)) => r.fail(code, &message),
             }
         }
         "quota" => {

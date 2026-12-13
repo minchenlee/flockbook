@@ -18,6 +18,7 @@ final class AppModel {
     let usage = UsageModel()
     /// The Resources panel (`ResourcesPanel.swift`).
     let resources = ResourcesModel()
+    let prStatus = PRStatusModel()
     /// The chat's find bar (`FindBar.swift`).
     let find = FindModel()
     /// Remote access; nil in checks and previews (they never listen).

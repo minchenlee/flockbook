@@ -83,7 +83,7 @@ extension SnapshotRunner {
             for dark in [false, true] {
                 let path = "\(dir)/settings-\(name)-\(dark ? "dark" : "light").png"
                 let r = await shoot(SettingsSplit(fixed: .general, reduceTransparency: reduce ? true : nil), glass: glass, reduce: reduce, dark: dark, to: path)
-                let ok = r.ink > 0.02 && r.bytes > 5_000 && abs(r.size.width - width) < 4 && r.size.height >= 420 && r.size.height < 1400   // General ends with Summaries, Usage and History: about 1200 pt
+                let ok = r.ink > 0.02 && r.bytes > 5_000 && abs(r.size.width - width) < 4 && r.size.height >= 420 && r.size.height < 1500   // General ends with Summaries, Usage, History and PR status: about 1300 pt
                 if !ok { failures += 1 }
                 print("snapshot-settings: \(name)-\(dark ? "dark" : "light") \(Int(r.size.width))x\(Int(r.size.height)) pt, \(r.bytes / 1024) KB, window \(String(format: "%.1f", r.ink * 100))% ink \(ok ? "ok" : "FAIL")")
             }

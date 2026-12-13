@@ -144,5 +144,8 @@ export const quota = () => call("quota", []);
 // The conversations Claude Code and Codex kept on this computer, newest first (docs/protocol.md, history).
 // `folder`: only those that ran there. Refused while the setting History is off.
 export const history = (folder = null, limit = 200) => call("history", [...(folder ? ["--folder", folder] : []), "--limit", String(limit)]);
+// What GitHub says about one pull request (docs/protocol.md, pr-status): the helper runs the person's own `gh`, on the
+// machine of the agent at `terminal`. Refused while the setting PR status is off.
+export const prStatus = (url, terminal = null) => call("pr-status", ["--url", url, ...(terminal ? ["--terminal", terminal, "--cache", cachePath()] : [])]);
 // The last messages of one listed log.
 export const historyShow = (path) => call("history-show", ["--path", path]);

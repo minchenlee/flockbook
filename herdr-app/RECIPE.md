@@ -248,6 +248,18 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
     once for each pick. The command palette lists the newest 40 as "History · folder"; a pick shows
     that one here. Off (`"history": "off"`): no sidebar row, ⌘⇧H does nothing, the helper is not
     asked (and refuses, `history-off`).
+  - **PR status** On (the default): in the Resources window, a pull request's small line is what
+    GitHub says: a 7 px mark (red: something is wrong; working colour: something runs or waits;
+    done colour: all well) and the words, joined by " · " ("Draft" / "Merged" / "Closed", "2 checks
+    fail" / "1 check runs" / "Checks pass", "Approved" / "Changes requested" / "Review needed", "3
+    unresolved", "Conflicts"), with a chevron. A click on that line shows the details in place: the
+    failing checks, the review comments not resolved (file:line, who, the first line), and, when
+    something waits, **Hand to agent**: it puts a text that says what is wrong in the reply box of
+    the shown agent, after what is typed there, and sends nothing. The helper (`pr-status`) is
+    asked only while the window shows a pull request: the newest 8, one at a time, each at most
+    once a minute, on the agent's machine. A failure keeps the last answer; with none, the row's
+    small line ends with the reason ("gh is not installed"). Off (`"pr_status": "off"`): the rows
+    are as before and `gh` is never run.
   - **Phone page** On: the helper (`phone on`) writes the phone page's user service (a launchd agent
     on macOS, a systemd user unit on Linux, from `serve --print`, marked as Flockbook's) and loads
     it, so it keeps running after Herdr app quits and starts at login. Off stops it and removes that
