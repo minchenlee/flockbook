@@ -1,8 +1,14 @@
 //! Append-only JSONL mirror of one OpenCode session (`<cache>/opencode/<sid>.<gen>.jsonl`).
 
-use crate::opencode::db::{Db, DbError};
+use crate::locate::write_json;
+use crate::opencode::db::{valid_session_id, Db, DbError, MessageRow, PartRow, SessionRow};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 pub const MAX_OPEN_CALLS: usize = 200;
@@ -10,6 +16,9 @@ pub const MAX_LATE_CALLS: usize = 200;
 pub const DEFAULT_PAGE_SIZE: usize = 300;
 pub const MAX_PAGES_PER_CALL: usize = 20;
 pub const PRUNE_AGE_MS: i64 = 14 * 86_400 * 1000;
+const IDLE_FINISH_MS: i64 = 600 * 1000;
+const BUSY_FINISH_MS: i64 = 6 * 3600 * 1000;
+const LOCK_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenCall {
@@ -48,6 +57,24 @@ pub struct State {
     pub building: Option<BuildProgress>,
 }
 
+impl State {
+    fn empty(db: &Path) -> Self {
+        Self {
+            gen: 0,
+            len: 0,
+            seq: -1,
+            ord: -1,
+            msg_done: false,
+            open: Vec::new(),
+            late: Vec::new(),
+            revert: None,
+            db: db.to_string_lossy().into_owned(),
+            last_sync_ms: 0,
+            building: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncStatus {
     pub path: Option<String>,
@@ -56,24 +83,602 @@ pub struct SyncStatus {
     pub entry_path: Option<String>,
 }
 
-pub fn mirror_dir(_cache_path: &Path) -> Option<PathBuf> {
-    None
+/// The `<cache>/opencode` folder beside `cache_path`, or `None` if it is a symlink or non-directory.
+pub fn mirror_dir(cache_path: &Path) -> Option<PathBuf> {
+    let d = cache_path.with_file_name("opencode");
+    match std::fs::symlink_metadata(&d) {
+        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => None,
+        _ => Some(d),
+    }
 }
 
-pub fn parse_mirror_path(_path: &str) -> Option<(PathBuf, String, u64)> {
-    None
+/// Parses `<dir>/<sid>.<gen>.jsonl` when `<sid>` matches `^ses_[A-Za-z0-9]+$` and `<gen>` >= 1.
+pub fn parse_mirror_path(path: &str) -> Option<(PathBuf, String, u64)> {
+    let p = Path::new(path);
+    let dir = p.parent()?.to_path_buf();
+    let name = p.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".jsonl")?;
+    let (sid, gen_s) = stem.rsplit_once('.')?;
+    if !valid_session_id(sid) || gen_s.is_empty() || !gen_s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let gen: u64 = gen_s.parse().ok()?;
+    if gen == 0 {
+        return None;
+    }
+    Some((dir, sid.to_string(), gen))
 }
 
 pub fn intended_path(dir: &Path, sid: &str, gen: u64) -> String {
-    dir.join(format!("{sid}.{gen}.jsonl")).to_string_lossy().into_owned()
+    dir.join(format!("{sid}.{gen}.jsonl"))
+        .to_string_lossy()
+        .into_owned()
 }
 
-pub fn in_progress(_dir: &Path, _sid: &str) -> bool {
+fn state_path(dir: &Path, sid: &str) -> PathBuf {
+    dir.join(format!("{sid}.state"))
+}
+
+fn lock_path(dir: &Path, sid: &str) -> PathBuf {
+    dir.join(format!("{sid}.lock"))
+}
+
+fn tmp_path(dir: &Path, sid: &str, gen: u64) -> PathBuf {
+    dir.join(format!("{sid}.{gen}.jsonl.tmp"))
+}
+
+fn gen_path(dir: &Path, sid: &str, gen: u64) -> PathBuf {
+    dir.join(format!("{sid}.{gen}.jsonl"))
+}
+
+/// True when `<sid>.state` or any `<sid>.<gen>.jsonl.tmp` exists in `dir`.
+pub fn in_progress(dir: &Path, sid: &str) -> bool {
+    if !valid_session_id(sid) {
+        return false;
+    }
+    if state_path(dir, sid).exists() {
+        return true;
+    }
+    let prefix = format!("{sid}.");
+    std::fs::read_dir(dir).ok().is_some_and(|rd| {
+        rd.filter_map(|e| e.ok()).any(|e| {
+            let n = e.file_name();
+            let s = n.to_string_lossy();
+            s.starts_with(&prefix) && s.ends_with(".jsonl.tmp")
+        })
+    })
+}
+
+fn read_state(dir: &Path, sid: &str) -> Option<State> {
+    let bytes = std::fs::read(state_path(dir, sid)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Marks `sid` as picked when sync is deferred due to the call time budget, so the pick stays in progress.
+pub fn mark_picked(dir: &Path, sid: &str, db_path: &Path) -> String {
+    if !valid_session_id(sid) {
+        return intended_path(dir, sid, 1);
+    }
+    let _ = ensure_dir(dir);
+    if let Some(st) = read_state(dir, sid) {
+        if let Some(b) = &st.building {
+            return intended_path(dir, sid, b.gen);
+        }
+        if st.gen > 0 && gen_path(dir, sid, st.gen).exists() {
+            return intended_path(dir, sid, st.gen);
+        }
+    } else {
+        write_json(&State::empty(db_path), Some(&state_path(dir, sid)));
+    }
+    let next = max_existing_gen(dir, sid).saturating_add(1).max(1);
+    intended_path(dir, sid, next)
+}
+
+fn ensure_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)?;
+    if std::fs::symlink_metadata(dir)?.file_type().is_symlink() {
+        return Err(std::io::Error::other("mirror dir is a symlink"));
+    }
+    Ok(())
+}
+
+fn open_private(path: &Path, append: bool, truncate: bool) -> std::io::Result<File> {
+    let mut o = OpenOptions::new();
+    o.write(true).create(true);
+    if append {
+        o.append(true);
+    } else if truncate {
+        o.truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)
+}
+
+fn acquire_lock(dir: &Path, sid: &str) -> std::io::Result<Option<File>> {
+    let mut o = OpenOptions::new();
+    o.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let f = o.open(lock_path(dir, sid))?;
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(Some(f)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Ok(None);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+fn max_existing_gen(dir: &Path, sid: &str) -> u64 {
+    let prefix = format!("{sid}.");
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut max_g = 0u64;
+    for entry in rd.filter_map(|e| e.ok()) {
+        let name = entry.file_name();
+        let s = name.to_string_lossy();
+        let Some(rest) = s.strip_prefix(&prefix) else {
+            continue;
+        };
+        let num = rest
+            .strip_suffix(".jsonl")
+            .or_else(|| rest.strip_suffix(".jsonl.tmp"));
+        if let Some(g) = num.and_then(|n| n.parse::<u64>().ok()) {
+            max_g = max_g.max(g);
+        }
+    }
+    max_g
+}
+
+fn delete_generations_older_than(dir: &Path, sid: &str, keep_cur: u64, keep_prev: u64) {
+    let prefix = format!("{sid}.");
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.filter_map(|e| e.ok()) {
+        let name = entry.file_name();
+        let s = name.to_string_lossy();
+        let Some(rest) = s.strip_prefix(&prefix) else {
+            continue;
+        };
+        if let Some(num) = rest.strip_suffix(".jsonl") {
+            if let Ok(g) = num.parse::<u64>() {
+                if g != keep_cur && (keep_prev == 0 || g != keep_prev) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        } else if rest.ends_with(".jsonl.tmp") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn cut_256k(s: &str) -> String {
+    if s.len() <= MAX_TEXT_BYTES {
+        return s.to_string();
+    }
+    let mut i = MAX_TEXT_BYTES;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    format!("{}…[cut]", &s[..i])
+}
+
+fn revert_message_id(revert: Option<&str>) -> Option<String> {
+    let raw = revert?;
+    let val: Value = serde_json::from_str(raw).ok()?;
+    val.get("messageID")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn model_string(m: &MessageRow) -> Option<String> {
+    match (
+        m.provider_id.as_deref().filter(|s| !s.is_empty()),
+        m.model_id.as_deref().filter(|s| !s.is_empty()),
+    ) {
+        (Some(p), Some(id)) => Some(format!("{p}/{id}")),
+        (None, Some(id)) => Some(id.to_string()),
+        _ => None,
+    }
+}
+
+fn is_session_busy(sess: &SessionRow) -> bool {
+    match (sess.time_busy, sess.time_idle) {
+        (Some(b), Some(i)) => i < b,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+fn is_message_finished(
+    m: &MessageRow,
+    has_later_message: bool,
+    session_busy: bool,
+    now_ms: i64,
+) -> bool {
+    if m.completed.is_some() || has_later_message {
+        return true;
+    }
+    let age = now_ms.saturating_sub(m.time_updated);
+    if session_busy {
+        age > BUSY_FINISH_MS
+    } else {
+        age > IDLE_FINISH_MS
+    }
+}
+
+fn call_id_of(p: &PartRow) -> String {
+    p.call_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{}:{}", p.message_id, p.ordinal))
+}
+
+fn emit_line(out: &mut Vec<String>, v: Value) {
+    if let Ok(s) = serde_json::to_string(&v) {
+        out.push(s);
+    }
+}
+
+fn emit_result(out: &mut Vec<String>, id: &str, ok: bool, output: &str, ts: i64) {
+    emit_line(
+        out,
+        json!({
+            "oc": 1,
+            "k": "result",
+            "id": id,
+            "ok": ok,
+            "output": cut_256k(output),
+            "ts": ts,
+        }),
+    );
+}
+
+fn push_late(late: &mut Vec<OpenCall>, call: OpenCall) {
+    if late.len() >= MAX_LATE_CALLS {
+        late.remove(0);
+    }
+    late.push(call);
+}
+
+fn push_open(
+    open: &mut Vec<OpenCall>,
+    late: &mut Vec<OpenCall>,
+    out: &mut Vec<String>,
+    call: OpenCall,
+    ts: i64,
+) {
+    if open.len() >= MAX_OPEN_CALLS {
+        let oldest = open.remove(0);
+        emit_result(out, &oldest.call_id, false, "interrupted", ts);
+        push_late(late, oldest);
+    }
+    open.push(call);
+}
+
+fn part_result_ts(p: &PartRow, fallback: i64) -> i64 {
+    p.time_completed
+        .or(p.time_ran)
+        .or(p.time_created)
+        .unwrap_or(fallback)
+}
+
+struct WalkCursor {
+    seq: i64,
+    ord: i64,
+    msg_done: bool,
+    open: Vec<OpenCall>,
+    late: Vec<OpenCall>,
+}
+
+fn emit_tool_and_maybe_result(
+    p: &PartRow,
+    m: &MessageRow,
+    model: Option<&str>,
+    msg_finished: bool,
+    cur: &mut WalkCursor,
+    out: &mut Vec<String>,
+) {
+    let cid = call_id_of(p);
+    let name = p.tool_name.as_deref().unwrap_or("tool");
+    let input_val: Value = match p.input.as_deref() {
+        Some(raw) if !raw.is_empty() => match serde_json::from_str::<Value>(raw) {
+            Ok(v @ Value::Object(_)) => v,
+            _ => Value::String(cut_256k(raw)),
+        },
+        _ => json!({}),
+    };
+    let ts = p
+        .time_created
+        .or(p.time_ran)
+        .or(m.msg_created)
+        .unwrap_or(m.time_created);
+    let mut line = json!({
+        "oc": 1,
+        "k": "tool",
+        "id": cid,
+        "name": name,
+        "input": input_val,
+        "ts": ts,
+    });
+    if let Some(model_s) = model {
+        line["message"] = json!({"model": model_s});
+    }
+    emit_line(out, line);
+
+    let status = p.status.as_deref().unwrap_or("");
+    if status == "completed" || status == "error" {
+        let ok = status != "error";
+        let output = p.output.as_deref().unwrap_or("");
+        emit_result(out, &cid, ok, output, part_result_ts(p, m.time_updated));
+    } else if msg_finished {
+        let call = OpenCall {
+            message_id: p.message_id.clone(),
+            ordinal: p.ordinal,
+            call_id: cid.clone(),
+        };
+        emit_result(out, &cid, false, "interrupted", m.time_updated);
+        push_late(&mut cur.late, call);
+    } else {
+        let call = OpenCall {
+            message_id: p.message_id.clone(),
+            ordinal: p.ordinal,
+            call_id: cid,
+        };
+        push_open(&mut cur.open, &mut cur.late, out, call, ts);
+    }
+}
+
+/// Walks `msgs` in `seq` order, updating `cur`. Returns `true` if walking stopped on an unfinished assistant message.
+fn walk_messages(
+    msgs: &[MessageRow],
+    parts: &[PartRow],
+    next_page_exists: bool,
+    session_busy: bool,
+    now_ms: i64,
+    cur: &mut WalkCursor,
+    out: &mut Vec<String>,
+) -> bool {
+    let mut by_msg: HashMap<&str, Vec<&PartRow>> = HashMap::new();
+    for p in parts {
+        by_msg.entry(p.message_id.as_str()).or_default().push(p);
+    }
+    for list in by_msg.values_mut() {
+        list.sort_by_key(|p| p.ordinal);
+    }
+
+    for (i, m) in msgs.iter().enumerate() {
+        let (mut cur_ord, mut msg_done) = if m.seq == cur.seq {
+            (cur.ord, cur.msg_done)
+        } else {
+            (-1, false)
+        };
+        let ts = m.msg_created.unwrap_or(m.time_created);
+        match m.kind.as_str() {
+            "user" => {
+                if !msg_done {
+                    let text = cut_256k(m.text.as_deref().unwrap_or(""));
+                    emit_line(
+                        out,
+                        json!({
+                            "oc": 1,
+                            "k": "user",
+                            "id": m.id,
+                            "ts": ts,
+                            "text": text,
+                            "files": m.files,
+                        }),
+                    );
+                    msg_done = true;
+                }
+                cur.seq = m.seq;
+                cur.ord = cur_ord;
+                cur.msg_done = msg_done;
+            }
+            "compaction" => {
+                if !msg_done {
+                    emit_line(
+                        out,
+                        json!({
+                            "oc": 1,
+                            "k": "status",
+                            "id": m.id,
+                            "text": "Context compacted",
+                            "ts": ts,
+                        }),
+                    );
+                    msg_done = true;
+                }
+                cur.seq = m.seq;
+                cur.ord = cur_ord;
+                cur.msg_done = msg_done;
+            }
+            "assistant" => {
+                let has_later = (i + 1 < msgs.len()) || next_page_exists;
+                let finished = is_message_finished(m, has_later, session_busy, now_ms);
+                let model = model_string(m);
+                let mparts = by_msg.get(m.id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
+                let mut stopped_in_parts = false;
+                for (pi, p) in mparts.iter().enumerate() {
+                    if p.ordinal <= cur_ord {
+                        continue;
+                    }
+                    let has_later_part = pi + 1 < mparts.len();
+                    match p.kind.as_str() {
+                        "reasoning" => {
+                            cur_ord = p.ordinal;
+                        }
+                        "text" => {
+                            if !has_later_part && !finished {
+                                stopped_in_parts = true;
+                                break;
+                            }
+                            let t = cut_256k(p.text.as_deref().unwrap_or(""));
+                            let pts = p.time_created.or(m.msg_created).unwrap_or(m.time_created);
+                            let mut line = json!({
+                                "oc": 1,
+                                "k": "text",
+                                "id": format!("{}:{}", m.id, p.ordinal),
+                                "ts": pts,
+                                "text": t,
+                            });
+                            if let Some(model_s) = model.as_deref() {
+                                line["message"] = json!({"model": model_s});
+                            }
+                            emit_line(out, line);
+                            cur_ord = p.ordinal;
+                        }
+                        "tool" => {
+                            let status = p.status.as_deref().unwrap_or("");
+                            if (status == "streaming" || status == "pending") && !finished {
+                                stopped_in_parts = true;
+                                break;
+                            }
+                            emit_tool_and_maybe_result(p, m, model.as_deref(), finished, cur, out);
+                            cur_ord = p.ordinal;
+                        }
+                        _ => {
+                            cur_ord = p.ordinal;
+                        }
+                    }
+                }
+                if finished && !stopped_in_parts {
+                    // Close any remaining open calls belonging to this finished message.
+                    let mut keep = Vec::with_capacity(cur.open.len());
+                    for call in cur.open.drain(..) {
+                        if call.message_id == m.id {
+                            emit_result(out, &call.call_id, false, "interrupted", m.time_updated);
+                            push_late(&mut cur.late, call);
+                        } else {
+                            keep.push(call);
+                        }
+                    }
+                    cur.open = keep;
+                }
+                cur.seq = m.seq;
+                cur.ord = cur_ord;
+                cur.msg_done = true;
+                if !finished || stopped_in_parts {
+                    return true;
+                }
+            }
+            _ => {
+                // Other message types (idle, synthetic, system, model-switched, ...) are skipped.
+                cur.seq = m.seq;
+                cur.ord = cur_ord;
+                cur.msg_done = true;
+            }
+        }
+    }
     false
 }
 
-pub fn mark_picked(dir: &Path, sid: &str, _db_path: &Path) -> String {
-    intended_path(dir, sid, 1)
+fn append_lines(file: &mut File, lines: &[String]) -> std::io::Result<u64> {
+    let mut written = 0u64;
+    for l in lines {
+        file.write_all(l.as_bytes())?;
+        file.write_all(b"\n")?;
+        written += l.len() as u64 + 1;
+    }
+    file.flush()?;
+    Ok(written)
+}
+
+fn refresh_open_and_late(
+    db: &dyn Db,
+    cur: &mut WalkCursor,
+    out: &mut Vec<String>,
+) -> Result<(), DbError> {
+    if cur.open.is_empty() && cur.late.is_empty() {
+        return Ok(());
+    }
+    let mut keys: Vec<(String, i64)> = Vec::with_capacity(cur.open.len() + cur.late.len());
+    let mut seen: HashSet<(String, i64)> = HashSet::new();
+    for c in cur.open.iter().chain(cur.late.iter()) {
+        let k = (c.message_id.clone(), c.ordinal);
+        if seen.insert(k.clone()) {
+            keys.push(k);
+        }
+    }
+    let parts = db.parts_by_keys(&keys)?;
+    let by_key: HashMap<(&str, i64), &PartRow> = parts
+        .iter()
+        .map(|p| ((p.message_id.as_str(), p.ordinal), p))
+        .collect();
+
+    let mut next_open = Vec::with_capacity(cur.open.len());
+    for c in cur.open.drain(..) {
+        if let Some(&p) = by_key.get(&(c.message_id.as_str(), c.ordinal)) {
+            let status = p.status.as_deref().unwrap_or("");
+            if status == "completed" || status == "error" {
+                let ok = status != "error";
+                let output = p.output.as_deref().unwrap_or("");
+                emit_result(out, &c.call_id, ok, output, part_result_ts(p, 0));
+                continue;
+            }
+        }
+        next_open.push(c);
+    }
+    cur.open = next_open;
+
+    let mut next_late = Vec::with_capacity(cur.late.len());
+    for c in cur.late.drain(..) {
+        if let Some(&p) = by_key.get(&(c.message_id.as_str(), c.ordinal)) {
+            let status = p.status.as_deref().unwrap_or("");
+            if status == "completed" || status == "error" {
+                let ok = status != "error";
+                let output = p.output.as_deref().unwrap_or("");
+                emit_result(out, &c.call_id, ok, output, part_result_ts(p, 0));
+                continue;
+            }
+        }
+        next_late.push(c);
+    }
+    cur.late = next_late;
+    Ok(())
+}
+
+fn prev_existing_path(dir: &Path, sid: &str, state: &State) -> Option<String> {
+    if state.gen > 0 {
+        let p = gen_path(dir, sid, state.gen);
+        if p.exists() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn hard_err(err: DbError) -> SyncStatus {
+    SyncStatus {
+        path: None,
+        note: Some(err.note().into()),
+        hard_error: true,
+        entry_path: None,
+    }
 }
 
 pub fn sync(sid: &str, db_path: &Path, dir: &Path, db: &dyn Db, now_ms: i64) -> SyncStatus {
@@ -81,36 +686,493 @@ pub fn sync(sid: &str, db_path: &Path, dir: &Path, db: &dyn Db, now_ms: i64) -> 
 }
 
 pub fn sync_with_page_size(
-    _sid: &str,
-    _db_path: &Path,
-    _dir: &Path,
-    _db: &dyn Db,
-    _now_ms: i64,
-    _page_size: usize,
+    sid: &str,
+    db_path: &Path,
+    dir: &Path,
+    db: &dyn Db,
+    now_ms: i64,
+    page_size: usize,
 ) -> SyncStatus {
+    if !valid_session_id(sid) {
+        return hard_err(DbError::OpenFailed("invalid session id".into()));
+    }
+    if let Err(e) = ensure_dir(dir) {
+        return hard_err(DbError::OpenFailed(e.to_string()));
+    }
+
+    let _lock = match acquire_lock(dir, sid) {
+        Ok(Some(f)) => f,
+        Ok(None) => {
+            let st = read_state(dir, sid).unwrap_or_else(|| State::empty(db_path));
+            let prev = prev_existing_path(dir, sid, &st);
+            let entry = st
+                .building
+                .as_ref()
+                .map(|b| intended_path(dir, sid, b.gen))
+                .or_else(|| prev.clone())
+                .unwrap_or_else(|| intended_path(dir, sid, 1));
+            return SyncStatus {
+                path: prev.clone(),
+                note: prev.is_none().then(|| "reading this chat…".into()),
+                hard_error: false,
+                entry_path: Some(entry),
+            };
+        }
+        Err(e) => return hard_err(DbError::OpenFailed(e.to_string())),
+    };
+
+    let mut state = read_state(dir, sid).unwrap_or_else(|| State::empty(db_path));
+    state.db = db_path.to_string_lossy().into_owned();
+
+    // Rate limit: at most one refresh per second once a generation is committed and not building.
+    if state.building.is_none()
+        && state.gen > 0
+        && state.last_sync_ms > 0
+        && now_ms >= state.last_sync_ms
+        && now_ms - state.last_sync_ms < 1000
+    {
+        let p = gen_path(dir, sid, state.gen);
+        if std::fs::metadata(&p).is_ok_and(|m| m.len() == state.len) {
+            let s = p.to_string_lossy().into_owned();
+            return SyncStatus {
+                path: Some(s.clone()),
+                note: None,
+                hard_error: false,
+                entry_path: Some(s),
+            };
+        }
+    }
+
+    let sess = match db.session(sid) {
+        Ok(Some(s)) => s,
+        Ok(None) => return hard_err(DbError::OpenFailed("session not found".into())),
+        Err(e) => return hard_err(e),
+    };
+    let session_busy = is_session_busy(&sess);
+    let revert_seq = match revert_message_id(sess.revert.as_deref()) {
+        Some(mid) => match db.message_seq(sid, &mid) {
+            Ok(s) => s,
+            Err(e) => return hard_err(e),
+        },
+        None => None,
+    };
+
+    // Determine whether we continue an existing build, need a fresh generation build, or can append incrementally.
+    let mut need_rebuild = state.gen == 0 || sess.revert != state.revert;
+    if !need_rebuild && state.building.is_none() {
+        let cur_file = gen_path(dir, sid, state.gen);
+        let len_ok = std::fs::metadata(&cur_file).is_ok_and(|m| m.len() == state.len);
+        if !len_ok {
+            need_rebuild = true;
+        } else if state.seq >= 0 {
+            match db.messages_from(sid, state.seq, 1) {
+                Ok(head) if head.first().is_some_and(|m| m.seq == state.seq) => {}
+                Ok(_) => need_rebuild = true,
+                Err(e) => return hard_err(e),
+            }
+        }
+    }
+
+    if let Some(b) = &state.building {
+        if b.revert == sess.revert && tmp_path(dir, sid, b.gen).exists() {
+            need_rebuild = false;
+        } else {
+            state.building = None;
+            need_rebuild = true;
+        }
+    }
+
+    if need_rebuild || state.building.is_some() {
+        let mut build = match state.building.take() {
+            Some(b) => b,
+            None => {
+                let next_gen = max_existing_gen(dir, sid)
+                    .max(state.gen)
+                    .saturating_add(1)
+                    .max(1);
+                let tp = tmp_path(dir, sid, next_gen);
+                if let Err(e) = open_private(&tp, false, true) {
+                    return hard_err(DbError::OpenFailed(e.to_string()));
+                }
+                BuildProgress {
+                    gen: next_gen,
+                    next_seq: 0,
+                    page_size: page_size.max(1),
+                    last_seq: -1,
+                    last_ord: -1,
+                    last_msg_done: false,
+                    open: Vec::new(),
+                    late: Vec::new(),
+                    revert: sess.revert.clone(),
+                }
+            }
+        };
+
+        let tp = tmp_path(dir, sid, build.gen);
+        let mut tmp_file = match open_private(&tp, true, false) {
+            Ok(f) => f,
+            Err(e) => return hard_err(DbError::OpenFailed(e.to_string())),
+        };
+        let mut cur = WalkCursor {
+            seq: build.last_seq,
+            ord: build.last_ord,
+            msg_done: build.last_msg_done,
+            open: std::mem::take(&mut build.open),
+            late: std::mem::take(&mut build.late),
+        };
+
+        let mut pages_done = 0usize;
+        let mut halvings = 0usize;
+        let mut completed = false;
+
+        while pages_done < MAX_PAGES_PER_CALL {
+            let raw_msgs = match db.messages_from(sid, build.next_seq, build.page_size + 1) {
+                Ok(m) => m,
+                Err(DbError::CapExceeded) if build.page_size > 1 && halvings < 16 => {
+                    build.page_size = (build.page_size / 2).max(1);
+                    halvings += 1;
+                    continue;
+                }
+                Err(e) => return hard_err(e),
+            };
+
+            let next_raw_seq = raw_msgs.get(build.page_size).map(|m| m.seq);
+            let mut msgs = raw_msgs;
+            if msgs.len() > build.page_size {
+                msgs.truncate(build.page_size);
+            }
+
+            let mut hit_revert = false;
+            if let Some(rs) = revert_seq {
+                if let Some(pos) = msgs.iter().position(|m| m.seq >= rs) {
+                    msgs.truncate(pos);
+                    hit_revert = true;
+                }
+            }
+            let next_page_exists =
+                !hit_revert && next_raw_seq.is_some_and(|s| revert_seq.is_none_or(|rs| s < rs));
+
+            let parts = if let (Some(first), Some(last)) = (msgs.first(), msgs.last()) {
+                match db.parts_in_seq_range(sid, first.seq, last.seq) {
+                    Ok(p) => p,
+                    Err(DbError::CapExceeded) if msgs.len() > 1 && halvings < 16 => {
+                        build.page_size = (msgs.len() / 2).max(1);
+                        halvings += 1;
+                        continue;
+                    }
+                    Err(e) => return hard_err(e),
+                }
+            } else {
+                Vec::new()
+            };
+
+            let mut out = Vec::new();
+            let stopped_unfinished = walk_messages(
+                &msgs,
+                &parts,
+                next_page_exists,
+                session_busy,
+                now_ms,
+                &mut cur,
+                &mut out,
+            );
+            if let Err(e) = append_lines(&mut tmp_file, &out) {
+                return hard_err(DbError::OpenFailed(e.to_string()));
+            }
+            pages_done += 1;
+
+            if stopped_unfinished || hit_revert || !next_page_exists {
+                completed = true;
+                break;
+            }
+            if let Some(ns) = next_raw_seq {
+                build.next_seq = ns;
+            } else {
+                completed = true;
+                break;
+            }
+        }
+
+        drop(tmp_file);
+        build.last_seq = cur.seq;
+        build.last_ord = cur.ord;
+        build.last_msg_done = cur.msg_done;
+        build.open = cur.open;
+        build.late = cur.late;
+
+        if completed {
+            let final_path = gen_path(dir, sid, build.gen);
+            let final_len = std::fs::metadata(&tp).map(|m| m.len()).unwrap_or(0);
+            if let Err(e) = std::fs::rename(&tp, &final_path) {
+                return hard_err(DbError::OpenFailed(e.to_string()));
+            }
+            let prev_gen = state.gen;
+            state.gen = build.gen;
+            state.len = final_len;
+            state.seq = build.last_seq;
+            state.ord = build.last_ord;
+            state.msg_done = build.last_msg_done;
+            state.open = build.open;
+            state.late = build.late;
+            state.revert = build.revert;
+            state.last_sync_ms = now_ms;
+            state.building = None;
+            write_json(&state, Some(&state_path(dir, sid)));
+            delete_generations_older_than(dir, sid, state.gen, prev_gen);
+            prune_old(dir, Some(sid), now_ms);
+            let s = final_path.to_string_lossy().into_owned();
+            return SyncStatus {
+                path: Some(s.clone()),
+                note: None,
+                hard_error: false,
+                entry_path: Some(s),
+            };
+        }
+
+        let intended = intended_path(dir, sid, build.gen);
+        let prev = prev_existing_path(dir, sid, &state);
+        state.building = Some(build);
+        write_json(&state, Some(&state_path(dir, sid)));
+        return SyncStatus {
+            path: prev.clone(),
+            note: prev.is_none().then(|| "reading this chat…".into()),
+            hard_error: false,
+            entry_path: Some(intended),
+        };
+    }
+
+    // Incremental append on existing committed generation.
+    let mut cur = WalkCursor {
+        seq: state.seq,
+        ord: state.ord,
+        msg_done: state.msg_done,
+        open: std::mem::take(&mut state.open),
+        late: std::mem::take(&mut state.late),
+    };
+    let mut out = Vec::new();
+    if let Err(e) = refresh_open_and_late(db, &mut cur, &mut out) {
+        return hard_err(e);
+    }
+
+    let mut next_seq = if state.seq >= 0 { state.seq } else { 0 };
+    let mut cur_page_size = page_size.max(1);
+    let mut halvings = 0usize;
+    let mut pages_done = 0usize;
+
+    while pages_done < MAX_PAGES_PER_CALL {
+        let raw_msgs = match db.messages_from(sid, next_seq, cur_page_size + 1) {
+            Ok(m) => m,
+            Err(DbError::CapExceeded) if cur_page_size > 1 && halvings < 16 => {
+                cur_page_size = (cur_page_size / 2).max(1);
+                halvings += 1;
+                continue;
+            }
+            Err(e) => return hard_err(e),
+        };
+        let next_raw_seq = raw_msgs.get(cur_page_size).map(|m| m.seq);
+        let mut msgs = raw_msgs;
+        if msgs.len() > cur_page_size {
+            msgs.truncate(cur_page_size);
+        }
+        let mut hit_revert = false;
+        if let Some(rs) = revert_seq {
+            if let Some(pos) = msgs.iter().position(|m| m.seq >= rs) {
+                msgs.truncate(pos);
+                hit_revert = true;
+            }
+        }
+        let next_page_exists =
+            !hit_revert && next_raw_seq.is_some_and(|s| revert_seq.is_none_or(|rs| s < rs));
+
+        let parts = if let (Some(first), Some(last)) = (msgs.first(), msgs.last()) {
+            match db.parts_in_seq_range(sid, first.seq, last.seq) {
+                Ok(p) => p,
+                Err(DbError::CapExceeded) if msgs.len() > 1 && halvings < 16 => {
+                    cur_page_size = (msgs.len() / 2).max(1);
+                    halvings += 1;
+                    continue;
+                }
+                Err(e) => return hard_err(e),
+            }
+        } else {
+            Vec::new()
+        };
+
+        let stopped = walk_messages(
+            &msgs,
+            &parts,
+            next_page_exists,
+            session_busy,
+            now_ms,
+            &mut cur,
+            &mut out,
+        );
+        pages_done += 1;
+        if stopped || hit_revert || !next_page_exists {
+            break;
+        }
+        if let Some(ns) = next_raw_seq {
+            next_seq = ns;
+        } else {
+            break;
+        }
+    }
+
+    let cur_file = gen_path(dir, sid, state.gen);
+    if !out.is_empty() {
+        let mut file = match open_private(&cur_file, true, false) {
+            Ok(f) => f,
+            Err(e) => return hard_err(DbError::OpenFailed(e.to_string())),
+        };
+        match append_lines(&mut file, &out) {
+            Ok(w) => state.len += w,
+            Err(e) => return hard_err(DbError::OpenFailed(e.to_string())),
+        }
+    }
+    state.seq = cur.seq;
+    state.ord = cur.ord;
+    state.msg_done = cur.msg_done;
+    state.open = cur.open;
+    state.late = cur.late;
+    state.last_sync_ms = now_ms;
+    write_json(&state, Some(&state_path(dir, sid)));
+    prune_old(dir, Some(sid), now_ms);
+
+    let s = cur_file.to_string_lossy().into_owned();
     SyncStatus {
-        path: None,
-        note: Some("stub".into()),
-        hard_error: true,
-        entry_path: None,
+        path: Some(s.clone()),
+        note: None,
+        hard_error: false,
+        entry_path: Some(s),
     }
 }
 
+pub type MakeDb = dyn Fn(&Path) -> Result<Box<dyn Db>, DbError>;
+
+/// Refreshes an existing OpenCode entry path on every read call (cache hit or miss).
 pub fn refresh(
-    _entry_path: &str,
-    _cache_path: Option<&Path>,
-    _make_db: &dyn Fn(&Path) -> Result<Box<dyn Db>, DbError>,
-    _now_ms: i64,
+    entry_path: &str,
+    cache_path: Option<&Path>,
+    make_db: &MakeDb,
+    now_ms: i64,
 ) -> SyncStatus {
-    SyncStatus {
-        path: None,
-        note: Some("stub".into()),
-        hard_error: true,
-        entry_path: None,
+    let Some(cache) = cache_path else {
+        return SyncStatus {
+            path: None,
+            note: Some("needs a cache folder".into()),
+            hard_error: true,
+            entry_path: None,
+        };
+    };
+    let Some(expected_dir) = mirror_dir(cache) else {
+        return SyncStatus {
+            path: None,
+            note: Some("needs a cache folder".into()),
+            hard_error: true,
+            entry_path: None,
+        };
+    };
+    let Some((dir, sid, _gen)) = parse_mirror_path(entry_path) else {
+        return SyncStatus {
+            path: None,
+            note: None,
+            hard_error: false,
+            entry_path: None,
+        };
+    };
+    if dir != expected_dir {
+        return SyncStatus {
+            path: None,
+            note: None,
+            hard_error: false,
+            entry_path: None,
+        };
+    }
+    let Some(state) = read_state(&dir, &sid) else {
+        return SyncStatus {
+            path: None,
+            note: None,
+            hard_error: false,
+            entry_path: None,
+        };
+    };
+    if state.db.is_empty() {
+        return SyncStatus {
+            path: None,
+            note: None,
+            hard_error: false,
+            entry_path: None,
+        };
+    }
+    let db_path = PathBuf::from(&state.db);
+    let db = match make_db(&db_path) {
+        Ok(d) => d,
+        Err(e) => return hard_err(e),
+    };
+    sync(&sid, &db_path, &dir, db.as_ref(), now_ms)
+}
+
+/// Matches `^ses_[A-Za-z0-9]+\.(\d+\.jsonl(\.tmp)?|state|lock)$` and returns the `<sid>`.
+fn prune_sid(name: &str) -> Option<&str> {
+    let (sid, rest) = name.split_once('.')?;
+    if !valid_session_id(sid) {
+        return None;
+    }
+    if rest == "state" || rest == "lock" {
+        return Some(sid);
+    }
+    let num = rest
+        .strip_suffix(".jsonl")
+        .or_else(|| rest.strip_suffix(".jsonl.tmp"))?;
+    if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) {
+        Some(sid)
+    } else {
+        None
     }
 }
 
-pub fn prune_old(_dir: &Path, _keep_sid: Option<&str>, _now_ms: i64) {}
+/// Best-effort pruning of mirrors unused for 14 days in `dir` (same folder only, never follows symlinks).
+pub fn prune_old(dir: &Path, keep_sid: Option<&str>, now_ms: i64) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut by_sid: HashMap<String, Vec<(PathBuf, i64)>> = HashMap::new();
+    for entry in rd.filter_map(|e| e.ok()) {
+        let name = entry.file_name();
+        let name_s = name.to_string_lossy();
+        let Some(sid) = prune_sid(&name_s) else {
+            continue;
+        };
+        if keep_sid == Some(sid) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(now_ms);
+        by_sid
+            .entry(sid.to_string())
+            .or_default()
+            .push((path, mtime_ms));
+    }
+    for (_sid, files) in by_sid {
+        let newest = files.iter().map(|(_, m)| *m).max().unwrap_or(now_ms);
+        if now_ms.saturating_sub(newest) > PRUNE_AGE_MS {
+            for (p, _) in files {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -182,7 +1244,12 @@ mod tests {
             Ok(d.messages.iter().find(|m| m.id == msg_id).map(|m| m.seq))
         }
 
-        fn messages_from(&self, _sid: &str, min_seq: i64, limit: usize) -> Result<Vec<MessageRow>, DbError> {
+        fn messages_from(
+            &self,
+            _sid: &str,
+            min_seq: i64,
+            limit: usize,
+        ) -> Result<Vec<MessageRow>, DbError> {
             self.queries.fetch_add(1, Ordering::Relaxed);
             let d = self.data.lock().unwrap();
             if let Some(e) = &d.fail_with {
@@ -204,7 +1271,12 @@ mod tests {
             Ok(out)
         }
 
-        fn parts_in_seq_range(&self, _sid: &str, lo_seq: i64, hi_seq: i64) -> Result<Vec<PartRow>, DbError> {
+        fn parts_in_seq_range(
+            &self,
+            _sid: &str,
+            lo_seq: i64,
+            hi_seq: i64,
+        ) -> Result<Vec<PartRow>, DbError> {
             self.queries.fetch_add(1, Ordering::Relaxed);
             let d = self.data.lock().unwrap();
             if let Some(e) = &d.fail_with {
@@ -234,7 +1306,10 @@ mod tests {
             }
             Ok(d.parts
                 .iter()
-                .filter(|p| keys.iter().any(|(m, o)| m == &p.message_id && *o == p.ordinal))
+                .filter(|p| {
+                    keys.iter()
+                        .any(|(m, o)| m == &p.message_id && *o == p.ordinal)
+                })
                 .cloned()
                 .collect())
         }
@@ -303,7 +1378,15 @@ mod tests {
         }
     }
 
-    fn tool_part(mid: &str, ord: i64, call_id: &str, name: &str, status: &str, input: &str, output: &str) -> PartRow {
+    fn tool_part(
+        mid: &str,
+        ord: i64,
+        call_id: &str,
+        name: &str,
+        status: &str,
+        input: &str,
+        output: &str,
+    ) -> PartRow {
         PartRow {
             message_id: mid.into(),
             ordinal: ord,
@@ -316,7 +1399,11 @@ mod tests {
             output: Some(output.into()),
             time_created: Some(1000),
             time_ran: Some(1100),
-            time_completed: if status == "completed" || status == "error" { Some(1200) } else { None },
+            time_completed: if status == "completed" || status == "error" {
+                Some(1200)
+            } else {
+                None
+            },
         }
     }
 
@@ -346,7 +1433,11 @@ mod tests {
         let s1 = sync("ses_1", &db_file, &mdir, &db, 5000);
         let p1 = s1.path.unwrap();
         let items1 = parse_mirror(&p1);
-        assert_eq!(items1.len(), 1, "unfinished assistant text held back: {items1:?}");
+        assert_eq!(
+            items1.len(),
+            1,
+            "unfinished assistant text held back: {items1:?}"
+        );
         assert!(matches!(&items1[0].kind, ItemKind::UserText(t) if t == "hi"));
 
         {
@@ -371,25 +1462,43 @@ mod tests {
         let mdir = dir.path().join("opencode");
         let mut sess = base_session("ses_1");
         sess.time_busy = Some(5000);
-        sess.time_idle = Some(4000); // busy!
+        sess.time_idle = Some(4000);
         let (db, shared, _) = MockDb::new(MockData {
             sessions: vec![sess],
             messages: vec![asst_msg("msg_1", 10, 2000, None)],
-            parts: vec![tool_part("msg_1", 0, "c1", "bash", "running", "{\"command\":\"sleep 900\"}", "")],
+            parts: vec![tool_part(
+                "msg_1",
+                0,
+                "c1",
+                "bash",
+                "running",
+                "{\"command\":\"sleep 900\"}",
+                "",
+            )],
             ..Default::default()
         });
-        // 700 s later, still busy: NOT interrupted.
         let s1 = sync("ses_1", &db_file, &mdir, &db, 2000 + 700_000);
         let items1 = parse_mirror(s1.path.as_deref().unwrap());
-        assert!(items1.iter().any(|i| matches!(i.kind, ItemKind::PermissionRequest(_))), "still running/open: {items1:?}");
+        assert!(
+            items1
+                .iter()
+                .any(|i| matches!(i.kind, ItemKind::PermissionRequest(_))),
+            "still running/open: {items1:?}"
+        );
 
-        // Over 6 hours later even while busy -> interrupted.
         let s2 = sync("ses_1", &db_file, &mdir, &db, 2000 + 6 * 3_600_000 + 1000);
         let items2 = parse_mirror(s2.path.as_deref().unwrap());
         assert!(items2.iter().any(|i| matches!(&i.kind, ItemKind::ToolChips(c) if c[0].calls[0].output.as_deref() == Some("interrupted") && c[0].calls[0].is_error)));
 
-        // Later the real result arrives (`late` list)!
-        shared.lock().unwrap().parts[0] = tool_part("msg_1", 0, "c1", "bash", "completed", "{\"command\":\"sleep 900\"}", "finished ok");
+        shared.lock().unwrap().parts[0] = tool_part(
+            "msg_1",
+            0,
+            "c1",
+            "bash",
+            "completed",
+            "{\"command\":\"sleep 900\"}",
+            "finished ok",
+        );
         let s3 = sync("ses_1", &db_file, &mdir, &db, 2000 + 6 * 3_600_000 + 3000);
         let items3 = parse_mirror(s3.path.as_deref().unwrap());
         assert!(items3.iter().any(|i| matches!(&i.kind, ItemKind::ToolChips(c) if c[0].calls[0].output.as_deref() == Some("finished ok") && !c[0].calls[0].is_error)));
@@ -408,9 +1517,20 @@ mod tests {
         });
         let s1 = sync("ses_1", &db_file, &mdir, &db, 2000);
         let p = s1.path.unwrap();
-        assert!(parse_mirror(&p).is_empty(), "streaming tool part must be held back");
+        assert!(
+            parse_mirror(&p).is_empty(),
+            "streaming tool part must be held back"
+        );
 
-        shared.lock().unwrap().parts[0] = tool_part("msg_1", 0, "c1", "bash", "running", "{\"command\":\"ls\"}", "");
+        shared.lock().unwrap().parts[0] = tool_part(
+            "msg_1",
+            0,
+            "c1",
+            "bash",
+            "running",
+            "{\"command\":\"ls\"}",
+            "",
+        );
         let _ = sync("ses_1", &db_file, &mdir, &db, 4000);
         let items2 = parse_mirror(&p);
         assert_eq!(items2.len(), 1);
@@ -430,7 +1550,6 @@ mod tests {
         let s1 = sync("ses_1", &db_file, &mdir, &db, 2000);
         let p1 = s1.path.unwrap();
         assert!(p1.ends_with("ses_1.1.jsonl"));
-        // Simulate crash between append and state write: append junk to gen 1.
         let mut bytes = std::fs::read(&p1).unwrap();
         bytes.extend_from_slice(b"{\"partial\":");
         std::fs::write(&p1, &bytes).unwrap();
@@ -438,7 +1557,6 @@ mod tests {
         let s2 = sync("ses_1", &db_file, &mdir, &db, 4000);
         let p2 = s2.path.unwrap();
         assert!(p2.ends_with("ses_1.2.jsonl"), "expected gen 2, got {p2}");
-        // Gen 1 was NOT truncated.
         assert_eq!(std::fs::read(&p1).unwrap().len(), bytes.len());
         assert_eq!(parse_mirror(&p2).len(), 1);
     }
@@ -474,7 +1592,6 @@ mod tests {
         let p3 = s3.path.unwrap();
         assert!(p3.ends_with("ses_1.3.jsonl"));
         assert_eq!(parse_mirror(&p3).len(), 3);
-        // Gen 1 deleted; only gen 2 (previous) and gen 3 (current) kept.
         assert!(!mdir.join("ses_1.1.jsonl").exists());
         assert!(mdir.join("ses_1.2.jsonl").exists());
         assert!(mdir.join("ses_1.3.jsonl").exists());
@@ -494,7 +1611,6 @@ mod tests {
         let p1 = s1.path.unwrap();
         let old_len = std::fs::read(&p1).unwrap().len();
 
-        // Trigger a new generation (revert changed) with a short delay in thread 1.
         {
             let mut d = shared.lock().unwrap();
             d.sessions[0].revert = Some(r#"{"messageID":"msg_99"}"#.into());
@@ -513,7 +1629,6 @@ mod tests {
         let s_first = h1.join().unwrap();
         assert!(s_first.path.as_deref().unwrap().ends_with("ses_1.2.jsonl"));
         assert_eq!(s_second.path, s_first.path);
-        // Old gen 1 file was never appended to.
         assert_eq!(std::fs::read(&p1).unwrap().len(), old_len);
     }
 
@@ -530,27 +1645,30 @@ mod tests {
             messages: msgs,
             ..Default::default()
         });
-        // page_size 2 -> 20 pages = 40 messages on call 1 -> loading!
         let s1 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 2000, 2);
         assert_eq!(s1.path, None);
         assert_eq!(s1.note.as_deref(), Some("reading this chat…"));
         assert!(!s1.hard_error);
-        assert_eq!(s1.entry_path.as_deref(), Some(mdir.join("ses_1.1.jsonl").to_str().unwrap()));
+        assert_eq!(
+            s1.entry_path.as_deref(),
+            Some(mdir.join("ses_1.1.jsonl").to_str().unwrap())
+        );
         assert!(in_progress(&mdir, "ses_1"));
 
-        // Call 2 finishes remaining 5 messages.
         let s2 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 2100, 2);
         let p1 = s2.path.unwrap();
         assert!(p1.ends_with("ses_1.1.jsonl"));
         assert_eq!(s2.note, None);
         assert_eq!(parse_mirror(&p1).len(), 45);
 
-        // Now trigger rebuild (gen 2) with 45 messages: while loading gen 2, returns previous gen 1 path!
         shared.lock().unwrap().sessions[0].revert = Some(r#"{"messageID":"msg_none"}"#.into());
         let s3 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 4000, 2);
         assert_eq!(s3.path.as_deref(), Some(p1.as_str()));
         assert_eq!(s3.note, None);
-        assert_eq!(s3.entry_path.as_deref(), Some(mdir.join("ses_1.2.jsonl").to_str().unwrap()));
+        assert_eq!(
+            s3.entry_path.as_deref(),
+            Some(mdir.join("ses_1.2.jsonl").to_str().unwrap())
+        );
 
         let s4 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 4100, 2);
         let p2 = s4.path.unwrap();
@@ -576,7 +1694,10 @@ mod tests {
         let s1 = sync_with_page_size("ses_1", &db_file, &mdir, &db, 3000, 8);
         let p = s1.path.unwrap();
         let raw = std::fs::read_to_string(&p).unwrap();
-        assert!(raw.contains("…[cut]"), "text over 256 KB must be cut with marker");
+        assert!(
+            raw.contains("…[cut]"),
+            "text over 256 KB must be cut with marker"
+        );
         assert_eq!(parse_mirror(&p).len(), 2);
     }
 
@@ -607,13 +1728,13 @@ mod tests {
             ..Default::default()
         });
         let s1 = sync("ses_1", &db_file, &mdir, &db, 3000);
-        let p = s1.path.unwrap();
-        let state: State = serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
+        let _p = s1.path.unwrap();
+        let state: State =
+            serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
         assert_eq!(state.open.len(), 200);
         assert_eq!(state.late.len(), 5);
         assert_eq!(state.seq, 99);
 
-        // Now finish msg_2 and add 210 more open calls on msg_3 that also finishes -> late capped at 200.
         {
             let mut d = shared.lock().unwrap();
             d.messages[1].completed = Some(2500);
@@ -631,10 +1752,10 @@ mod tests {
             }
         }
         let _ = sync("ses_1", &db_file, &mdir, &db, 5000);
-        let state2: State = serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
+        let state2: State =
+            serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
         assert_eq!(state2.open.len(), 0);
         assert_eq!(state2.late.len(), 200);
-        // Deleting message at state.seq triggers new generation!
         shared.lock().unwrap().messages.retain(|m| m.seq != 250);
         let s3 = sync("ses_1", &db_file, &mdir, &db, 7000);
         assert!(s3.path.unwrap().ends_with("ses_1.2.jsonl"));
@@ -652,22 +1773,29 @@ mod tests {
         });
         let _ = sync("ses_1", &db_file, &mdir, &db, 10_000);
         let q1 = queries.load(Ordering::Relaxed);
-        // Within 1 second: rate limited, no DB queries.
         let _ = sync("ses_1", &db_file, &mdir, &db, 10_500);
         assert_eq!(queries.load(Ordering::Relaxed), q1);
-        // After 1 second: queries DB again.
         let _ = sync("ses_1", &db_file, &mdir, &db, 11_000);
         assert!(queries.load(Ordering::Relaxed) > q1);
 
-        // Prune: create stale session files and unrelated file.
         std::fs::write(mdir.join("ses_old1.1.jsonl"), "x").unwrap();
         std::fs::write(mdir.join("ses_old1.2.jsonl.tmp"), "x").unwrap();
         std::fs::write(mdir.join("ses_old1.state"), "{}").unwrap();
         std::fs::write(mdir.join("ses_old1.lock"), "").unwrap();
         std::fs::write(mdir.join("keep_unrelated.txt"), "ok").unwrap();
         let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100);
-        for name in ["ses_old1.1.jsonl", "ses_old1.2.jsonl.tmp", "ses_old1.state", "ses_old1.lock"] {
-            std::fs::File::options().write(true).open(mdir.join(name)).unwrap().set_modified(old_time).unwrap();
+        for name in [
+            "ses_old1.1.jsonl",
+            "ses_old1.2.jsonl.tmp",
+            "ses_old1.state",
+            "ses_old1.lock",
+        ] {
+            std::fs::File::options()
+                .write(true)
+                .open(mdir.join(name))
+                .unwrap()
+                .set_modified(old_time)
+                .unwrap();
         }
         prune_old(&mdir, Some("ses_1"), 20 * 86_400 * 1000);
         assert!(!mdir.join("ses_old1.1.jsonl").exists());
