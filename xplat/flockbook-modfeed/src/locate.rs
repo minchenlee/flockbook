@@ -965,6 +965,33 @@ mod opencode_tests {
     }
 
     #[test]
+    fn without_an_opencode_pane_the_resolver_keeps_its_own_process_source() {
+        // Other agents resolve exactly as before OpenCode support: the resolver lists processes through ITS source
+        // (an injected one in tests), so `Sources::processes` is only used when an OpenCode pane needs the table.
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let src = FakeSources::new(FakeData::default());
+        let mut a = Agent::new("Codex", "codex", AgentStatus::Idle);
+        a.process = Some("200@1000".into());
+        let pane = Pane {
+            id: "hc:t9".into(),
+            terminal_id: "t9".into(),
+            cwd: "/w/x".into(),
+            agent: Some(a),
+            label: None,
+            backend: BackendKind::Hc,
+            process_ids: vec![200],
+        };
+        let ws = ws_with(vec![pane]);
+        let _ = find_with("t9", &ws, &mut fresh_resolver(), Some(&cache), 2000.0, &src).unwrap();
+        assert_eq!(
+            src.proc_calls.load(Ordering::Relaxed),
+            0,
+            "a workspace without an OpenCode pane must not replace the resolver's process source"
+        );
+    }
+
+    #[test]
     fn cache_hit_refreshes_rows_and_new_gen_keeps_checked() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("cache.json");
