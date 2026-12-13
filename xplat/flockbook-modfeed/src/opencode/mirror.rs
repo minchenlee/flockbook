@@ -506,7 +506,17 @@ fn walk_messages(
                 cur.msg_done = msg_done;
             }
             "compaction" => {
-                if !msg_done && m.status.as_deref() == Some("completed") {
+                let status = m.status.as_deref();
+                if status != Some("completed") && status != Some("failed") {
+                    let has_later = msgs[i + 1..]
+                        .iter()
+                        .any(|later| is_finishing_message(&later.kind))
+                        || next_page_exists;
+                    if !is_message_finished(m, has_later, session_busy, now_ms) {
+                        return true;
+                    }
+                }
+                if !msg_done && status == Some("completed") {
                     emit_line(
                         out,
                         json!({
@@ -2339,9 +2349,17 @@ mod tests {
         let s1 = sync("ses_1", &db_file, &mdir, &db, 5000);
         let p1 = s1.path.unwrap();
         let items1 = parse_mirror(&p1);
-        assert_eq!(items1.len(), 1, "running compaction must not emit or finish: {items1:?}");
-        let st1: State = serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
-        assert_eq!(st1.seq, 10, "cursor must stay on msg_1 while compaction is running");
+        assert_eq!(
+            items1.len(),
+            1,
+            "running compaction must not emit or finish: {items1:?}"
+        );
+        let st1: State =
+            serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
+        assert_eq!(
+            st1.seq, 10,
+            "cursor must stay on msg_1 while compaction is running"
+        );
         assert!(st1.msg_done);
 
         {
@@ -2352,10 +2370,15 @@ mod tests {
         let s2 = sync("ses_1", &db_file, &mdir, &db, 7000);
         assert_eq!(s2.path.as_deref(), Some(p1.as_str()));
         let items2 = parse_mirror(&p1);
-        assert_eq!(items2.len(), 2, "completed compaction must emit once: {items2:?}");
+        assert_eq!(
+            items2.len(),
+            2,
+            "completed compaction must emit once: {items2:?}"
+        );
         assert!(matches!(&items2[1].kind, ItemKind::Status(t) if t == "Context compacted"));
         assert_eq!(items2[1].id, "oc-msg_2");
-        let st2: State = serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
+        let st2: State =
+            serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
         assert_eq!(st2.seq, 20);
         assert!(st2.msg_done);
 
@@ -2373,7 +2396,8 @@ mod tests {
         let s_first1 = sync("ses_2", &db2_file, &mdir2, &db2, 2000);
         let p_first = s_first1.path.unwrap();
         assert!(parse_mirror(&p_first).is_empty());
-        let st_first: State = serde_json::from_slice(&std::fs::read(mdir2.join("ses_2.state")).unwrap()).unwrap();
+        let st_first: State =
+            serde_json::from_slice(&std::fs::read(mdir2.join("ses_2.state")).unwrap()).unwrap();
         assert_eq!(st_first.seq, -1);
 
         shared2.lock().unwrap().messages[0].status = Some("completed".into());
