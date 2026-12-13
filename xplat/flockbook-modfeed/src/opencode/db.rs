@@ -711,4 +711,193 @@ mod tests {
         assert_eq!(before_bytes, after_bytes);
         assert_eq!(before_mtime, after_mtime);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_sqlite3_inline_content_error_object_file_item_and_long_input() {
+        let sqlite =
+            find_sqlite3().expect("sqlite3 binary MUST exist on unix for this integration test");
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("opencode.db");
+        let huge_content = "x".repeat(9000);
+        let inline_data = serde_json::json!({
+            "time": {"created": 2000, "completed": 2500},
+            "model": {"providerID": "anthropic", "id": "claude-opus-4"},
+            "content": [
+                {
+                    "type": "reasoning",
+                    "text": "internal reasoning",
+                    "time": {"created": 2000, "completed": 2050}
+                },
+                {
+                    "type": "text",
+                    "text": "Inline reply",
+                    "time": {"created": 2100}
+                },
+                {
+                    "type": "tool",
+                    "id": "call_inline_1",
+                    "name": "write",
+                    "executed": true,
+                    "state": {
+                        "status": "completed",
+                        "input": {
+                            "content": huge_content,
+                            "path": "/work/repo/out.txt"
+                        },
+                        "content": [
+                            {
+                                "type": "file",
+                                "mime": "text/plain",
+                                "name": "out.txt",
+                                "uri": "file:///work/repo/out.txt"
+                            }
+                        ],
+                        "metadata": {}
+                    },
+                    "time": {"created": 2200, "ran": 2250, "completed": 2300}
+                },
+                {
+                    "type": "tool",
+                    "id": "call_inline_2",
+                    "name": "bash",
+                    "executed": true,
+                    "state": {
+                        "status": "error",
+                        "input": {"command": "false"},
+                        "error": {"message": "command failed", "type": "ExecError"},
+                        "metadata": {}
+                    },
+                    "time": {"created": 2350, "ran": 2400, "completed": 2450}
+                }
+            ]
+        })
+        .to_string();
+        let part_error_data = serde_json::json!({
+            "type": "tool",
+            "id": "call_part_err",
+            "name": "bash",
+            "state": {
+                "status": "error",
+                "input": {"command": "exit 2"},
+                "error": {"message": "part command failed", "type": "ExecError"},
+                "metadata": {}
+            },
+            "time": {"created": 3100, "ran": 3150, "completed": 3200}
+        })
+        .to_string();
+        let schema = format!(
+            "{}{}{}{}{}{}{}",
+            crate::opencode::testdb::SCHEMA,
+            crate::opencode::testdb::session(
+                "ses_inline",
+                None,
+                "/work/repo",
+                1000,
+                4000,
+                None,
+                Some(2000),
+                Some(4000),
+                None,
+            ),
+            crate::opencode::testdb::message(
+                "msg_1",
+                "ses_inline",
+                "user",
+                10,
+                1000,
+                1000,
+                r#"{"time":{"created":1000},"text":"go","files":[],"agents":[]}"#,
+            ),
+            crate::opencode::testdb::message(
+                "msg_2",
+                "ses_inline",
+                "assistant",
+                20,
+                2000,
+                2500,
+                &inline_data,
+            ),
+            crate::opencode::testdb::message(
+                "msg_3",
+                "ses_inline",
+                "assistant",
+                30,
+                3000,
+                3200,
+                r#"{"time":{"created":3000,"completed":3200},"model":{"providerID":"anthropic","id":"claude-opus-4"},"content":[]}"#,
+            ),
+            crate::opencode::testdb::part(
+                "msg_3",
+                "ses_inline",
+                0,
+                "reasoning",
+                None,
+                3000,
+                3050,
+                r#"{"type":"reasoning","text":"drop me from sql","time":{"created":3000,"completed":3050}}"#,
+            ),
+            crate::opencode::testdb::part(
+                "msg_3",
+                "ses_inline",
+                1,
+                "tool",
+                Some("call_part_err"),
+                3100,
+                3200,
+                &part_error_data,
+            ),
+        );
+        let out = std::process::Command::new(sqlite)
+            .args(["-init", "/dev/null", "-batch", "-bail"])
+            .arg(&db_file)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                if let Some(mut s) = c.stdin.take() {
+                    s.write_all(schema.as_bytes())?;
+                }
+                c.wait_with_output()
+            })
+            .unwrap();
+        assert!(out.status.success());
+
+        let db = SqliteCliDb::new(db_file);
+        let parts = db.parts_in_seq_range("ses_inline", 10, 30).unwrap();
+        assert_eq!(parts.len(), 6, "4 inline + 2 session_part rows: {parts:?}");
+
+        assert_eq!(parts[0].message_id, "msg_2");
+        assert_eq!(parts[0].ordinal, 0);
+        assert_eq!(parts[0].kind, "reasoning");
+        assert_eq!(parts[0].text, None, "reasoning text should not be selected");
+
+        assert_eq!(parts[1].message_id, "msg_2");
+        assert_eq!(parts[1].ordinal, 1);
+        assert_eq!(parts[1].kind, "text");
+        assert_eq!(parts[1].text.as_deref(), Some("Inline reply"));
+
+        assert_eq!(parts[2].message_id, "msg_2");
+        assert_eq!(parts[2].ordinal, 2);
+        assert_eq!(parts[2].kind, "tool");
+        assert_eq!(parts[2].call_id.as_deref(), Some("call_inline_1"));
+        assert_eq!(parts[2].output.as_deref(), Some("[file: out.txt]"));
+        let parsed_in: serde_json::Value =
+            serde_json::from_str(parts[2].input.as_deref().unwrap()).expect("valid JSON input");
+        assert_eq!(parsed_in["path"], "/work/repo/out.txt");
+
+        assert_eq!(parts[3].message_id, "msg_2");
+        assert_eq!(parts[3].ordinal, 3);
+        assert_eq!(parts[3].call_id.as_deref(), Some("call_inline_2"));
+        assert_eq!(parts[3].output.as_deref(), Some("command failed"));
+
+        assert_eq!(parts[4].message_id, "msg_3");
+        assert_eq!(parts[4].kind, "reasoning");
+        assert_eq!(parts[4].text, None, "reasoning text should not be selected");
+
+        assert_eq!(parts[5].message_id, "msg_3");
+        assert_eq!(parts[5].output.as_deref(), Some("part command failed"));
+    }
 }

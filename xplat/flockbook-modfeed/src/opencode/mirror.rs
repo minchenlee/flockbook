@@ -1851,4 +1851,127 @@ mod tests {
         assert_eq!(before_bytes, after_bytes);
         assert_eq!(before_mtime, after_mtime);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_sqlite3_inline_content_syncs_in_order() {
+        let sqlite = crate::opencode::db::find_sqlite3().expect("sqlite3 must exist on unix");
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("opencode.db");
+        let mdir = dir.path().join("opencode");
+        let huge_content = "y".repeat(9000);
+        let inline_data = serde_json::json!({
+            "time": {"created": 2000, "completed": 2500},
+            "model": {"providerID": "anthropic", "id": "claude-opus-4"},
+            "content": [
+                {
+                    "type": "reasoning",
+                    "text": "skip me",
+                    "time": {"created": 2000, "completed": 2050}
+                },
+                {
+                    "type": "text",
+                    "text": "Checking files.",
+                    "time": {"created": 2100}
+                },
+                {
+                    "type": "tool",
+                    "id": "call_in_1",
+                    "name": "write",
+                    "executed": true,
+                    "state": {
+                        "status": "completed",
+                        "input": {"content": huge_content, "path": "/w/r/note.txt"},
+                        "content": [{"type": "file", "mime": "text/plain", "name": "note.txt", "uri": "file:///w/r/note.txt"}],
+                        "metadata": {}
+                    },
+                    "time": {"created": 2200, "ran": 2250, "completed": 2300}
+                },
+                {
+                    "type": "tool",
+                    "id": "call_in_2",
+                    "name": "bash",
+                    "executed": true,
+                    "state": {
+                        "status": "error",
+                        "input": {"command": "exit 1"},
+                        "error": {"message": "boom", "type": "ExecError"},
+                        "metadata": {}
+                    },
+                    "time": {"created": 2350, "ran": 2400, "completed": 2450}
+                }
+            ]
+        })
+        .to_string();
+        let schema = format!(
+            "{}{}{}{}",
+            crate::opencode::testdb::SCHEMA,
+            crate::opencode::testdb::session(
+                "ses_in1",
+                None,
+                "/w/r",
+                1000,
+                3000,
+                None,
+                Some(2000),
+                Some(3000),
+                None,
+            ),
+            crate::opencode::testdb::message(
+                "msg_1",
+                "ses_in1",
+                "user",
+                10,
+                1000,
+                1000,
+                r#"{"time":{"created":1000},"text":"start","files":[],"agents":[]}"#,
+            ),
+            crate::opencode::testdb::message(
+                "msg_2",
+                "ses_in1",
+                "assistant",
+                20,
+                2000,
+                2500,
+                &inline_data,
+            ),
+        );
+        let out = std::process::Command::new(sqlite)
+            .args(["-init", "/dev/null", "-batch", "-bail"])
+            .arg(&db_file)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                if let Some(mut s) = c.stdin.take() {
+                    s.write_all(schema.as_bytes())?;
+                }
+                c.wait_with_output()
+            })
+            .unwrap();
+        assert!(out.status.success());
+
+        let db = SqliteCliDb::new(db_file.clone());
+        let s = sync("ses_in1", &db_file, &mdir, &db, 5000);
+        let p = s.path.unwrap();
+        let items = parse_mirror(&p);
+        assert_eq!(items.len(), 3, "user + text + tool group: {items:?}");
+        assert!(matches!(&items[0].kind, ItemKind::UserText(t) if t == "start"));
+        assert!(matches!(&items[1].kind, ItemKind::AssistantText(t) if t == "Checking files."));
+        match &items[2].kind {
+            ItemKind::ToolChips(chips) => {
+                let calls: Vec<_> = chips.iter().flat_map(|c| &c.calls).collect();
+                assert_eq!(calls.len(), 2);
+                assert_eq!(calls[0].summary, "/w/r/note.txt");
+                assert_eq!(calls[0].output.as_deref(), Some("[file: note.txt]"));
+                assert!(!calls[0].is_error);
+                assert_eq!(calls[1].summary, "exit 1");
+                assert_eq!(calls[1].output.as_deref(), Some("boom"));
+                assert!(calls[1].is_error);
+            }
+            other => panic!("expected tool chips, got {other:?}"),
+        }
+    }
 }
