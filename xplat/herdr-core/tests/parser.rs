@@ -1309,4 +1309,16 @@ fn copilot() {
         "copilot: checkpoint=true skipped {:?}",
         describe(&ck_items)
     );
+
+    // Late tool.execution_complete after assistant.turn_end still fills call output and does not count as late.
+    let mut late_p = ConversationParser::new();
+    late_p.feed(&cp(Some("lt1"), "2026-11-05T10:08:00.000Z", "tool.execution_start", json!({"toolCallId": "late1", "toolName": "bash", "arguments": {"command": "echo ok"}}), None));
+    late_p.feed(&cp(Some("lt2"), "2026-11-05T10:08:01.000Z", "assistant.turn_end", json!({}), None));
+    check!(!late_p.has_open_tool_use() && !has_perm(&late_p.items()), "copilot: turn_end closes open call");
+    late_p.feed(&cp(Some("lt3"), "2026-11-05T10:08:02.000Z", "tool.execution_complete", json!({"toolCallId": "late1", "success": true, "result": {"content": "late output"}}), None));
+    let late_calls = chip_calls(&late_p.items());
+    check!(
+        late_p.late_results() == 0 && late_calls.len() == 1 && late_calls[0].output.as_deref() == Some("late output"),
+        "copilot: late tool.execution_complete after turn_end fills call {late_calls:?}"
+    );
 }

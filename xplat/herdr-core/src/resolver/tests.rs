@@ -1512,6 +1512,12 @@ fn copilot_resolver_open_and_lock_tree() {
         None,
         "copilot_open_path returns None when mapped events.jsonl does not exist"
     );
+    let traversal = format!("{home}/.copilot/session-state/{sid_open}/../{sid_open}/events.jsonl");
+    assert_eq!(
+        copilot_open_path(&[traversal], &[format!("{home}/.copilot")]),
+        None,
+        "copilot_open_path rejects /../ traversal paths"
+    );
 
     // Two open sessions -> ambiguous (None); claimed session -> excluded.
     let sid_other = "00000000-0000-4000-8000-000000000011";
