@@ -1358,7 +1358,10 @@ pub fn copilot_open_path(open_files: &[String], dirs: &[String]) -> Option<Strin
             if id.is_empty() || id == "." || id == ".." || file.is_empty() {
                 continue;
             }
-            hits.insert(format!("{prefix}{id}/events.jsonl"));
+            let events = format!("{prefix}{id}/events.jsonl");
+            if Path::new(&events).exists() {
+                hits.insert(events);
+            }
         }
     }
     if hits.len() == 1 {
