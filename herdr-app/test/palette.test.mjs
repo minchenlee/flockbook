@@ -47,6 +47,13 @@ test("what it lists: every tab that is not put away, the workspaces, the command
   assert.deepEqual(matches(all, "rel").map((e) => e.title)[0], "release notes");
   assert.equal(matches(all, "docs")[0].title, "docs", "a title match comes before a match in the small line");
   assert.deepEqual(matches(all, "zzzz"), []);
+  // A word's letters come from the title or from the small line, never from both.
+  const link = { id: "res-9", kind: "link", title: "SameSite cookies explained", sub: "https://web.dev/samesite-cookies-explained" };
+  assert.deepEqual(matches([link], "new"), [], "n and e from the title, w from the address: not a match");
+  assert.deepEqual(matches([link], "web").length, 1);
+  assert.deepEqual(matches([link], "cookies web").length, 1, "two words: one in the title, one in the address");
+  assert.equal(matches(all, "rel no")[0].title, "release notes");
+  assert.equal(matches(all, "notes docs")[0].title, "release notes", "a word for the tab, a word for its workspace");
 });
 
 test("⌘K opens it, again closes it; off in the settings: nothing opens", () => {
