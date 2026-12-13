@@ -33,7 +33,8 @@ func checksPRStatus() {
     let ref = PRStatus.Ref(owner: "acme", repo: "app", number: 12)
     guard let s = PRStatus.parse(answer, ref: ref) else { check(false, "pr status: the answer parses"); return }
     check(s.state == "open" && s.review == "changes_requested" && s.requestedBy == ["ann"] && s.mergeable == "mergeable", "pr status: state, review and who asked for changes")
-    check([s.passed, s.failed, s.pending, s.skipped] == [1, 2, 1, 1] && s.failing.map(\.name) == ["tests", "deploy/preview"], "pr status: the checks counted, the failing ones named (\(s.failing))")
+    let counts: [Int] = [s.passed, s.failed, s.pending, s.skipped]
+    check(counts == [1, 2, 1, 1] && s.failing.map(\.name) == ["tests", "deploy/preview"], "pr status: the checks counted, the failing ones named (\(s.failing))")
     check(s.unresolved == 2 && s.threads.first == PRStatus.Thread(path: "src/login.rs", line: 40, outdated: false, author: "ann", text: "This can be empty.")
           && s.threads.last?.outdated == true, "pr status: the comments not resolved, the first line of each (\(s.threads))")
     check(s.parts.map(\.text) == ["2 checks fail", "Changes requested", "2 unresolved"] && s.tone == .bad && s.needsWork, "pr status: the words and the mark (\(s.line))")
