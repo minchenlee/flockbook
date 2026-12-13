@@ -16,7 +16,7 @@ fn tmp() -> (tempfile::TempDir, String) {
 }
 
 fn set_mtime(p: &str, t: Date) {
-    let f = fs::File::options().write(true).open(p).unwrap();
+    let f = fs::File::options().write(true).open(p).or_else(|_| fs::File::open(p)).unwrap();
     f.set_modified(SystemTime::from(t)).unwrap();
 }
 
@@ -1465,4 +1465,179 @@ fn runs_checks_the_real_executable() {
     assert_eq!(agent_in_tree(1, "claude", &procs, false).map(|p| p.pid), Some(11));
     let procs = [proc_(10, 1, t0, "script claude"), proc_(11, 10, t0, "-zsh")];
     assert_eq!(agent_in_tree(1, "claude", &procs, false), None, "script with a shell under it: no agent");
+}
+
+#[test]
+fn copilot_resolver_open_and_lock_tree() {
+    let (_t, home) = tmp();
+    let sid_open = "00000000-0000-4000-8000-000000000010";
+    let ev_open = format!("{home}/.copilot/session-state/{sid_open}/events.jsonl");
+    let lock_open = format!("{home}/.copilot/session-state/{sid_open}/inuse.201.lock");
+    let procs_open = vec![
+        proc_(200, 1, Utc::now(), "node /opt/homebrew/bin/copilot HC_TERMINAL_ID=t1"),
+        proc_(201, 200, Utc::now(), "/opt/copilot/copilot"),
+    ];
+    let need_open = Need::new("hc:t1", "copilot", "/w", vec![200]);
+
+    // Open-file route: events.jsonl or lock under <copilot dir>/session-state/<id>/
+    let ev_c = ev_open.clone();
+    let mut r = resolver(|r| {
+        r.home = home.clone();
+        r.open_files = Box::new(move |pids| if pids.contains(&201) { vec![ev_c.clone()] } else { vec![] });
+    });
+    assert_eq!(
+        r.resolve_with(std::slice::from_ref(&need_open), &set(&[]), &HashMap::new(), Some(&procs_open)).get("hc:t1"),
+        Some(&ev_open),
+        "open events.jsonl resolves copilot session"
+    );
+
+    let lock_c = lock_open.clone();
+    let mut r_lock_open = resolver(|r| {
+        r.home = home.clone();
+        r.open_files = Box::new(move |pids| if pids.contains(&201) { vec![lock_c.clone()] } else { vec![] });
+    });
+    assert_eq!(
+        r_lock_open.resolve_with(std::slice::from_ref(&need_open), &set(&[]), &HashMap::new(), Some(&procs_open)).get("hc:t1"),
+        Some(&ev_open),
+        "open lock file resolves copilot session"
+    );
+
+    // Two open sessions -> ambiguous (None); claimed session -> excluded.
+    let sid_other = "00000000-0000-4000-8000-000000000011";
+    let ev_other = format!("{home}/.copilot/session-state/{sid_other}/events.jsonl");
+    let both = vec![ev_open.clone(), ev_other];
+    let mut r_two = resolver(|r| {
+        r.home = home.clone();
+        r.open_files = Box::new(move |_| both.clone());
+    });
+    assert_eq!(r_two.resolve_with(std::slice::from_ref(&need_open), &set(&[]), &HashMap::new(), Some(&procs_open)).get("hc:t1"), None);
+
+    let ev_c2 = ev_open.clone();
+    let mut r_claimed = resolver(|r| {
+        r.home = home.clone();
+        r.open_files = Box::new(move |_| vec![ev_c2.clone()]);
+    });
+    assert_eq!(r_claimed.resolve_with(std::slice::from_ref(&need_open), &set(&[sid_open]), &HashMap::new(), Some(&procs_open)).get("hc:t1"), None);
+
+    // Lock-file route: node -> native copilot child in subtree(agent.pid), mtime >= agent.start - 2s.
+    let (_t2, home2) = tmp();
+    let start = Utc::now() - Duration::seconds(60);
+    let sid = "00000000-0000-4000-8000-000000000020";
+    let dir = format!("{home2}/.copilot/session-state/{sid}");
+    fs::create_dir_all(&dir).unwrap();
+    let ev = format!("{dir}/events.jsonl");
+    fs::write(&ev, "").unwrap();
+    let lock = format!("{dir}/inuse.301.lock");
+    fs::write(&lock, "").unwrap();
+    set_mtime(&lock, start - Duration::seconds(1)); // within 2s slack
+
+    let procs = vec![
+        proc_(300, 1, start, "node /opt/homebrew/bin/copilot HC_TERMINAL_ID=t2"),
+        proc_(301, 300, start + Duration::seconds(1), "/opt/copilot/native/copilot"),
+    ];
+    let need = Need::new("hc:t2", "copilot", "/w", vec![300]);
+    let mut rl = resolver(|r| r.home = home2.clone());
+    assert_eq!(
+        rl.resolve_with(std::slice::from_ref(&need), &set(&[]), &HashMap::new(), Some(&procs)).get("hc:t2"),
+        Some(&ev),
+        "native child pid lock resolves via subtree(agent.pid)"
+    );
+
+    // Stale lock (pid matches, mtime < agent.start - 2s) is rejected.
+    set_mtime(&lock, start - Duration::seconds(10));
+    let mut r_stale = resolver(|r| r.home = home2.clone());
+    assert_eq!(
+        r_stale.resolve_with(std::slice::from_ref(&need), &set(&[]), &HashMap::new(), Some(&procs)).get("hc:t2"),
+        None,
+        "stale lock older than agent.start - 2s is rejected"
+    );
+}
+
+#[test]
+fn copilot_two_panes_claimed_env_and_full_scan() {
+    let (_t, home) = tmp();
+    let start = Utc::now() - Duration::seconds(60);
+    let make_sess = |base: &str, sid: &str, pid: i32, mod_at: Date| -> String {
+        let d = format!("{base}/session-state/{sid}");
+        fs::create_dir_all(&d).unwrap();
+        let ev = format!("{d}/events.jsonl");
+        fs::write(&ev, "").unwrap();
+        let lk = format!("{d}/inuse.{pid}.lock");
+        fs::write(&lk, "").unwrap();
+        set_mtime(&lk, mod_at);
+        ev
+    };
+
+    let copilot_default = format!("{home}/.copilot");
+    let ev_a = make_sess(&copilot_default, "sess-a", 401, start);
+    let ev_b = make_sess(&copilot_default, "sess-b", 403, start + Duration::seconds(5));
+    let procs = vec![
+        proc_(400, 1, start, "node /opt/homebrew/bin/copilot HC_TERMINAL_ID=ta"),
+        proc_(401, 400, start, "/opt/copilot/copilot"),
+        proc_(402, 1, start + Duration::seconds(5), "node /opt/homebrew/bin/copilot HC_TERMINAL_ID=tb"),
+        proc_(403, 402, start + Duration::seconds(5), "/opt/copilot/copilot"),
+    ];
+    let na = Need::new("hc:ta", "copilot", "/w", vec![400]);
+    let nb = Need::new("hc:tb", "copilot", "/w", vec![402]);
+
+    let mut r = resolver(|r| r.home = home.clone());
+    let got = r.resolve_with(&[na.clone(), nb.clone()], &set(&[]), &HashMap::new(), Some(&procs));
+    assert_eq!(got.get("hc:ta"), Some(&ev_a));
+    assert_eq!(got.get("hc:tb"), Some(&ev_b));
+
+    // Claimed session excluded (by full path and by session id).
+    let mut r2 = resolver(|r| r.home = home.clone());
+    let got2 = r2.resolve_with(&[na.clone(), nb.clone()], &set(&[&ev_a, "sess-b"]), &HashMap::new(), Some(&procs));
+    assert!(got2.is_empty(), "claimed copilot sessions excluded: {got2:?}");
+
+    // Env candidates: $COPILOT_HOME, $XDG_STATE_HOME/.copilot, and last-match prevents argv shadowing.
+    let (_t2, custom) = tmp();
+    let (_t3, xdg) = tmp();
+    let (_t4, decoy) = tmp();
+    let ev_custom = make_sess(&custom, "sess-custom", 501, start);
+    let ev_xdg = make_sess(&format!("{xdg}/.copilot"), "sess-xdg", 503, start);
+    make_sess(&decoy, "sess-decoy", 501, start);
+    let env_procs = vec![
+        proc_(
+            500,
+            1,
+            start,
+            &format!("node /opt/homebrew/bin/copilot --prompt COPILOT_HOME={decoy} COPILOT_HOME={custom} XDG_STATE_HOME={xdg}"),
+        ),
+        proc_(501, 500, start, "/opt/copilot/copilot"),
+        proc_(
+            502,
+            1,
+            start,
+            &format!("node /opt/homebrew/bin/copilot --prompt XDG_STATE_HOME={decoy} XDG_STATE_HOME={xdg}"),
+        ),
+        proc_(503, 502, start, "/opt/copilot/copilot"),
+    ];
+    let mut re = resolver(|r| r.home = home.clone());
+    let got_env = re.resolve_with(
+        &[Need::new("hc:tc", "copilot", "/w", vec![500]), Need::new("hc:td", "copilot", "/w", vec![502])],
+        &set(&[]),
+        &HashMap::new(),
+        Some(&env_procs),
+    );
+    assert_eq!(got_env.get("hc:tc"), Some(&ev_custom), "last COPILOT_HOME wins over argv text and XDG_STATE_HOME");
+    assert_eq!(got_env.get("hc:td"), Some(&ev_xdg), "last XDG_STATE_HOME/.copilot wins over argv text");
+
+    // Bounded newest-first scan falls back to full scan when >64 newer folders have no match.
+    let (_t5, many_home) = tmp();
+    let target_ev = make_sess(&format!("{many_home}/.copilot"), "sess-old-folder", 601, start);
+    let target_dir = format!("{many_home}/.copilot/session-state/sess-old-folder");
+    set_mtime(&target_dir, start - Duration::days(10));
+    for i in 0..70 {
+        let d = format!("{many_home}/.copilot/session-state/newer-{i:03}");
+        fs::create_dir_all(&d).unwrap();
+        set_mtime(&d, start + Duration::seconds(i + 1));
+    }
+    let many_procs = vec![proc_(600, 1, start, "node /opt/homebrew/bin/copilot"), proc_(601, 600, start, "/opt/copilot/copilot")];
+    let mut rm = resolver(|r| r.home = many_home.clone());
+    assert_eq!(
+        rm.resolve_with(&[Need::new("hc:tm", "copilot", "/w", vec![600])], &set(&[]), &HashMap::new(), Some(&many_procs)).get("hc:tm"),
+        Some(&target_ev),
+        "full scan finds matching lock beyond bounded newest folders"
+    );
 }

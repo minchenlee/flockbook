@@ -697,4 +697,14 @@ mod tests {
         let wrapped = term(fg(json!(["script", "claude"])), zsh, Some("claude-code"));
         assert_eq!(process_with(&wrapped, Some("claude"), &chk).as_deref(), Some("600/601@7"));
     }
+
+    #[test]
+    fn copilot_kind() {
+        let t = Term::parse(&json!({"address": "t8", "argv": ["node", "/opt/homebrew/bin/copilot"], "pid": 30, "created_ms": 9})).unwrap();
+        assert_eq!(kind(&t).as_deref(), Some("copilot"));
+        assert_eq!(process(&t, Some("copilot")).as_deref(), Some("30@9"));
+        let direct = Term::parse(&json!({"address": "t9", "argv": ["copilot"], "pid": 31, "created_ms": 11})).unwrap();
+        assert_eq!(kind(&direct).as_deref(), Some("copilot"));
+        assert_eq!(process(&direct, Some("copilot")).as_deref(), Some("31@11"));
+    }
 }

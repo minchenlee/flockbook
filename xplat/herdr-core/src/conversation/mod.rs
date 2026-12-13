@@ -6,6 +6,7 @@
 //! `open_calls` (how many calls still wait for a result); neither changes what the Swift port emits otherwise.
 
 mod agy;
+mod copilot;
 mod cursor;
 mod grok;
 mod pi;
@@ -242,6 +243,10 @@ impl ConversationParser {
         }
         if cursor::is_cursor(&o) {
             self.feed_cursor(&o, offset);
+            return;
+        }
+        if copilot::is_copilot(&o) {
+            self.feed_copilot(&o, offset);
             return;
         }
         let ty = json::str_(o.get("type"));

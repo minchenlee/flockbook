@@ -1125,3 +1125,120 @@ fn stable_chip_ids() {
         "stable uuid: uuidString form {a}"
     );
 }
+
+#[test]
+fn copilot() {
+    let cp = |id: Option<&str>, ts: &str, ty: &str, data: Value, extra: Option<(&str, Value)>| -> String {
+        let mut o = json!({
+            "type": ty,
+            "data": data,
+            "timestamp": ts,
+            "parentId": null
+        });
+        if let Some(id) = id {
+            o["id"] = json!(id);
+        }
+        if let Some((k, v)) = extra {
+            o[k] = v;
+        }
+        line(o)
+    };
+    let lines = vec![
+        cp(Some("e1"), "2026-11-05T10:00:00.000Z", "session.start", json!({"sessionId": "s1"}), None),
+        cp(Some("e2"), "2026-11-05T10:00:01.000Z", "user.message", json!({"content": "remembered", "source": "memory"}), None),
+        cp(Some("e3"), "2026-11-05T10:00:02.000Z", "user.message", json!({"content": "system note", "source": "system"}), None),
+        cp(Some("e4"), "2026-11-05T10:00:03.000Z", "user.message", json!({"content": "Check the tests.", "transformedContent": "Check the tests."}), None),
+        cp(Some("e5"), "2026-11-05T10:00:04.000Z", "assistant.turn_start", json!({"turnId": "0"}), None),
+        cp(Some("e6"), "2026-11-05T10:00:05.000Z", "assistant.message", json!({"messageId": "m1", "content": "", "toolRequests": [{"toolCallId": "c1", "name": "bash"}], "model": "gpt-test"}), None),
+        cp(Some("e7"), "2026-11-05T10:00:06.000Z", "tool.execution_start", json!({"toolCallId": "c1", "toolName": "bash", "arguments": {"command": "cargo test"}}), None),
+        cp(Some("e8"), "2026-11-05T10:00:07.000Z", "tool.execution_complete", json!({"toolCallId": "c1", "success": true, "result": {"content": "ok"}}), None),
+        cp(Some("e9"), "2026-11-05T10:00:08.000Z", "user.message", json!({"content": "subagent prompt"}), Some(("agentId", json!("sub-1")))),
+        cp(Some("e10"), "2026-11-05T10:00:09.000Z", "assistant.message", json!({"messageId": "m2", "content": "subagent reply"}), Some(("agentId", json!("sub-1")))),
+        cp(Some("e11"), "2026-11-05T10:00:10.000Z", "tool.execution_start", json!({"toolCallId": "c-sub", "toolName": "view", "arguments": {"path": "/sub"}}), Some(("agentId", json!("sub-1")))),
+        cp(Some("e12"), "2026-11-05T10:00:11.000Z", "tool.execution_start", json!({"toolCallId": "c2", "toolName": "view", "arguments": {"path": "/w/a.rs"}}), None),
+        cp(Some("e13"), "2026-11-05T10:00:12.000Z", "tool.execution_complete", json!({"toolCallId": "c2", "success": false, "result": {"content": "missing"}}), None),
+        cp(Some("e14"), "2026-11-05T10:00:13.000Z", "assistant.message", json!({"messageId": "m3", "content": "One failure in a.rs."}), None),
+        cp(Some("e15"), "2026-11-05T10:00:14.000Z", "assistant.turn_end", json!({"turnId": "0"}), None),
+        cp(Some("e16"), "2026-11-05T10:00:15.000Z", "session.compaction_complete", json!({}), None),
+        cp(Some("e17"), "2026-11-05T10:00:16.000Z", "hook.start", json!({"hook": "pre"}), None),
+        cp(Some("e18"), "2026-11-05T10:00:17.000Z", "permission.requested", json!({"toolCallId": "c3"}), None),
+    ];
+
+    let items = parse(&lines);
+    check!(
+        describe(&items) == ["user:Check the tests.", "chips:Ran a command|Read a file", "asst:One failure in a.rs.", "status"],
+        "copilot: items {:?}",
+        describe(&items)
+    );
+    check!(items[0].id == "cp-e4" && items[2].id == "cp-e14" && items[3].id == "cp-e16", "copilot: cp-<id> item ids {:?}", ids(&items));
+    check!(items[0].timestamp == Some(at("2026-11-05T10:00:03.000Z")), "copilot: ISO 8601 timestamp");
+    check!(items[3].kind == ItemKind::Status("Context compacted".into()), "copilot: compaction status");
+
+    let calls = chip_calls(&items);
+    check!(
+        calls.len() == 2
+            && calls[0].tool_name == "Bash"
+            && calls[0].summary == "cargo test"
+            && calls[0].output.as_deref() == Some("ok")
+            && !calls[0].is_error
+            && calls[1].tool_name == "Read"
+            && calls[1].summary == "/w/a.rs"
+            && calls[1].output.as_deref() == Some("missing")
+            && calls[1].is_error,
+        "copilot: tool calls, outputs, errors {calls:?}"
+    );
+
+    // Tool name mapping + output truncation.
+    let tool_names = [
+        ("bash", "Bash"),
+        ("view", "Read"),
+        ("edit", "Edit"),
+        ("apply_patch", "Edit"),
+        ("create", "Write"),
+        ("rg", "Grep"),
+        ("grep", "Grep"),
+        ("glob", "Glob"),
+        ("web_fetch", "WebFetch"),
+        ("web_search", "WebSearch"),
+        ("task", "Agent"),
+        ("github-get_issue", "mcp__github__get_issue"),
+        ("sql", "sql"),
+    ];
+    let mut tp = ConversationParser::new();
+    for (i, (raw, _)) in tool_names.iter().enumerate() {
+        let cid = format!("tc-{i}");
+        tp.feed(&cp(Some(&format!("s-{i}")), "2026-11-05T10:01:00.000Z", "tool.execution_start", json!({"toolCallId": cid, "toolName": raw, "arguments": {"x": "1"}}), None));
+        tp.feed(&cp(Some(&format!("f-{i}")), "2026-11-05T10:01:01.000Z", "tool.execution_complete", json!({"toolCallId": cid, "success": true, "result": {"content": "x".repeat(5000)}}), None));
+    }
+    let mapped: Vec<String> = chip_calls(&tp.items()).into_iter().map(|c| {
+        check!(c.output.as_ref().is_some_and(|o| o.len() <= 4200 && o.ends_with('…')), "copilot: output cut");
+        c.tool_name
+    }).collect();
+    let expected: Vec<&str> = tool_names.iter().map(|(_, e)| *e).collect();
+    check!(mapped == expected, "copilot: mapped tool names {mapped:?}");
+
+    // Open call -> pending; assistant.turn_end / session.shutdown closes open calls.
+    let mut open = ConversationParser::new();
+    open.feed(&cp(Some("o1"), "2026-11-05T10:02:00.000Z", "tool.execution_start", json!({"toolCallId": "open1", "toolName": "bash", "arguments": {"command": "sleep 5"}}), None));
+    check!(open.has_open_tool_use() && has_perm(&open.items()), "copilot: unfinished tool is pending");
+    open.feed(&cp(Some("o2"), "2026-11-05T10:02:05.000Z", "assistant.turn_end", json!({}), None));
+    check!(!open.has_open_tool_use() && !has_perm(&open.items()), "copilot: assistant.turn_end closes open calls");
+    open.feed(&cp(Some("o3"), "2026-11-05T10:02:10.000Z", "tool.execution_start", json!({"toolCallId": "open2", "toolName": "bash", "arguments": {"command": "make"}}), None));
+    check!(open.has_open_tool_use(), "copilot: second open call");
+    open.feed(&cp(Some("o4"), "2026-11-05T10:02:12.000Z", "session.shutdown", json!({}), None));
+    check!(!open.has_open_tool_use() && !has_perm(&open.items()), "copilot: session.shutdown closes open calls");
+
+    // Offset fallback when id is missing + incremental feed equals batch.
+    let mut off_p = ConversationParser::new();
+    let no_id_user = cp(None, "2026-11-05T10:03:00.000Z", "user.message", json!({"content": "Hello"}), None);
+    let no_id_asst = cp(None, "2026-11-05T10:03:01.000Z", "assistant.message", json!({"content": "Hi!"}), None);
+    off_p.feed_at(&no_id_user, Some(0));
+    off_p.feed_at(&no_id_asst, Some(128));
+    check!(ids(&off_p.items()) == ["cp@0", "cp@128"], "copilot: byte offset fallback {:?}", ids(&off_p.items()));
+
+    let mut inc = ConversationParser::new();
+    for l in &lines {
+        inc.feed(l);
+    }
+    check!(ids(&inc.items()) == ids(&items) && unique(&ids(&items)), "copilot: incremental = batch, unique ids");
+}
