@@ -660,6 +660,22 @@ impl SessionResolver {
                 _ => (None, None),
             };
         }
+        if n.kind == "copilot" {
+            let dirs = copilot_dirs(&agent.line, &self.home);
+            if let Some(p) = copilot_open_path(&open, &dirs) {
+                if !is_claimed(&p, claimed) {
+                    return (Some(p), None);
+                }
+            }
+            for d in &dirs {
+                match copilot_lock_match(d, &tree, agent.start, claimed) {
+                    CopilotLock::One(p) => return (Some(p), None),
+                    CopilotLock::Ambiguous => return (None, None),
+                    CopilotLock::None => {}
+                }
+            }
+            return (None, None);
+        }
         let grok = if n.kind == "grok" { Some(grok_home(&agent.line)) } else { None };
         if let Some(p) = log_path(&open, &n.kind, grok.as_deref(), &self.home) {
             if !is_claimed(&p, claimed) {
@@ -1228,8 +1244,11 @@ fn claims(path: &str, c: &str) -> bool {
         return true;
     }
     let name = last_path_component(path);
-    let folder =
-        if name == "updates.jsonl" { Some(last_path_component(&deleting_last_path_component(path)).to_string()) } else { None };
+    let folder = if name == "updates.jsonl" || name == "events.jsonl" {
+        Some(last_path_component(&deleting_last_path_component(path)).to_string())
+    } else {
+        None
+    };
     !c.is_empty()
         && !c.contains('/')
         && (name == format!("{c}.jsonl") || name.ends_with(&format!("-{c}.jsonl")) || folder.as_deref() == Some(c))
@@ -1266,6 +1285,149 @@ fn env_value(proc_line: &str, key: &str) -> Option<String> {
     let rest = &s[at..];
     let end = NEXT.find(rest).map(|m| m.start()).unwrap_or(rest.len());
     Some(rest[..end].trim_end().to_string()).filter(|v| !v.is_empty())
+}
+
+/// Like [`env_value`], taking the last match so argv text cannot shadow an environment variable.
+fn env_value_last(proc_line: &str, key: &str) -> Option<String> {
+    static NEXT: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r" [A-Za-z_][A-Za-z0-9_]*=").expect("env name pattern"));
+    let s = format!(" {proc_line} ");
+    let needle = format!(" {key}=");
+    let at = s.rfind(&needle)? + needle.len();
+    let rest = &s[at..];
+    let end = NEXT.find(rest).map(|m| m.start()).unwrap_or(rest.len());
+    Some(rest[..end].trim_end().to_string()).filter(|v| !v.is_empty())
+}
+
+fn trim_dir(p: &str) -> String {
+    let t = p.trim_end_matches('/');
+    if t.is_empty() && p.starts_with('/') {
+        "/".into()
+    } else {
+        t.into()
+    }
+}
+
+/// Copilot CLI data directory candidates, in order, deduplicated: `$COPILOT_HOME`, `$XDG_STATE_HOME/.copilot`, then
+/// `<home>/.copilot`.
+pub fn copilot_dirs(proc_line: &str, home: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut push = |d: String| {
+        if !d.is_empty() && !out.contains(&d) {
+            out.push(d);
+        }
+    };
+    if let Some(ch) = env_value_last(proc_line, "COPILOT_HOME") {
+        push(trim_dir(&ch));
+    }
+    if let Some(xdg) = env_value_last(proc_line, "XDG_STATE_HOME") {
+        let base = trim_dir(&xdg);
+        if !base.is_empty() {
+            push(if base == "/" { "/.copilot".into() } else { format!("{base}/.copilot") });
+        }
+    }
+    if !home.is_empty() {
+        let base = trim_dir(home);
+        if !base.is_empty() {
+            push(if base == "/" { "/.copilot".into() } else { format!("{base}/.copilot") });
+        }
+    }
+    out
+}
+
+/// Open-file match for Copilot CLI: a path under `<copilot dir>/session-state/<id>/`. Exactly one session folder, or
+/// `None`.
+pub fn copilot_open_path(open_files: &[String], dirs: &[String]) -> Option<String> {
+    let mut hits: HashSet<String> = HashSet::new();
+    for dir in dirs {
+        let prefix = if dir == "/" { "/session-state/".to_string() } else { format!("{dir}/session-state/") };
+        for p in open_files {
+            if p.contains("/../") {
+                continue;
+            }
+            let Some(rest) = p.strip_prefix(&prefix) else { continue };
+            let Some((id, file)) = rest.split_once('/') else { continue };
+            if id.is_empty() || id == "." || id == ".." || file.is_empty() {
+                continue;
+            }
+            hits.insert(format!("{prefix}{id}/events.jsonl"));
+        }
+    }
+    if hits.len() == 1 {
+        hits.into_iter().next()
+    } else {
+        None
+    }
+}
+
+const COPILOT_SCAN_BOUND: usize = 64;
+
+enum CopilotLock {
+    None,
+    One(String),
+    Ambiguous,
+}
+
+fn copilot_lock_match(dir: &str, tree: &[i32], after: Date, claimed: &HashSet<String>) -> CopilotLock {
+    let state_dir = if dir == "/" { "/session-state".to_string() } else { format!("{dir}/session-state") };
+    let Ok(rd) = std::fs::read_dir(&state_dir) else { return CopilotLock::None };
+    let mut folders: Vec<(String, SystemTime)> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            if !m.is_dir() {
+                return None;
+            }
+            let name = e.file_name().into_string().ok()?;
+            let path = format!("{state_dir}/{name}");
+            Some((path, m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
+        })
+        .collect();
+    folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let pids: HashSet<i32> = tree.iter().copied().collect();
+    let lower = after - Duration::seconds(2);
+    let scan = |slice: &[(String, SystemTime)]| -> Vec<String> {
+        let mut out = vec![];
+        for (folder, _) in slice {
+            let events = format!("{folder}/events.jsonl");
+            if !Path::new(&events).exists() || is_claimed(&events, claimed) {
+                continue;
+            }
+            let Ok(files) = std::fs::read_dir(folder) else { continue };
+            let matched = files.filter_map(|e| e.ok()).any(|e| {
+                let Ok(name) = e.file_name().into_string() else { return false };
+                let Some(pid) = name
+                    .strip_prefix("inuse.")
+                    .and_then(|s| s.strip_suffix(".lock"))
+                    .and_then(|p| p.parse::<i32>().ok())
+                else {
+                    return false;
+                };
+                if !pids.contains(&pid) {
+                    return false;
+                }
+                let lock_path = format!("{folder}/{name}");
+                mtime(&lock_path).is_some_and(|m| DateTime::<Utc>::from(m) >= lower)
+            });
+            if matched {
+                out.push(events);
+            }
+        }
+        out
+    };
+    let first = folders.len().min(COPILOT_SCAN_BOUND);
+    let mut hits = scan(&folders[..first]);
+    if hits.is_empty() && folders.len() > first {
+        hits = scan(&folders[first..]);
+    }
+    match hits.len() {
+        0 => CopilotLock::None,
+        1 => match hits.into_iter().next() {
+            Some(p) => CopilotLock::One(p),
+            None => CopilotLock::None,
+        },
+        _ => CopilotLock::Ambiguous,
+    }
 }
 
 /// Grok Build's home for an agent process: `GROK_HOME` from its env, else `~/.grok`.

@@ -1,13 +1,157 @@
 //! GitHub Copilot CLI (`~/.copilot/session-state/<id>/events.jsonl`).
+//!
+//! Each line is `{type, data, id, timestamp, parentId[, agentId]}`. Lines with top-level `agentId` are sub-agent
+//! chatter and ignored. `user.message` without `data.source` is the owner's prompt; `assistant.message` with non-empty
+//! `data.content` is the reply. `tool.execution_start` / `tool.execution_complete` open and close tool calls;
+//! `assistant.turn_end` and `session.shutdown` close any still-open calls; `session.compaction_complete` emits a
+//! compaction status row.
 
-use crate::util::json::Obj;
+use std::sync::OnceLock;
 
-use super::ConversationParser;
+use serde_json::Value;
 
-pub fn is_copilot(_o: &Obj) -> bool {
-    false
+use super::{command_text, cut, label, pretty_json_cut, summary, text, ConversationParser};
+use crate::model::{ConversationItem, ItemKind, ToolCall};
+use crate::util::json::{self, Obj};
+
+static EMPTY: OnceLock<Obj> = OnceLock::new();
+
+fn empty() -> &'static Obj {
+    EMPTY.get_or_init(Obj::new)
+}
+
+/// Copilot CLI events carry dotted `type` names (e.g. `user.message`, `tool.execution_start`) and no `uuid`.
+pub fn is_copilot(o: &Obj) -> bool {
+    !o.contains_key("uuid") && json::str_(o.get("type")).is_some_and(|t| t.contains('.'))
+}
+
+/// Copilot CLI's tools under Claude Code's names, so chips read the same.
+pub fn copilot_tool(name: &str) -> String {
+    match name {
+        "bash" => "Bash".into(),
+        "view" => "Read".into(),
+        "edit" | "apply_patch" => "Edit".into(),
+        "create" => "Write".into(),
+        "rg" | "grep" => "Grep".into(),
+        "glob" => "Glob".into(),
+        "web_fetch" => "WebFetch".into(),
+        "web_search" => "WebSearch".into(),
+        "task" => "Agent".into(),
+        _ => {
+            if !name.starts_with("mcp__") {
+                if let Some((server, tool)) = name.split_once('-') {
+                    if !server.is_empty() && !tool.is_empty() {
+                        return format!("mcp__{server}__{tool}");
+                    }
+                }
+            }
+            name.into()
+        }
+    }
 }
 
 impl ConversationParser {
-    pub(super) fn feed_copilot(&mut self, _o: &Obj, _offset: Option<u64>) {}
+    pub(super) fn feed_copilot(&mut self, o: &Obj, offset: Option<u64>) {
+        if o.get("agentId").is_some_and(|v| !v.is_null()) {
+            return;
+        }
+        self.codex_seq += 1;
+        let bid = json::str_(o.get("id"))
+            .filter(|id| !id.is_empty())
+            .map(|id| format!("cp-{id}"))
+            .or_else(|| offset.map(|off| format!("cp@{off}")))
+            .unwrap_or_else(|| format!("cp{}", self.codex_seq));
+        let empty = empty();
+        let data = json::obj(o.get("data")).unwrap_or(empty);
+        match json::str_(o.get("type")) {
+            Some("user.message") => {
+                if data.get("source").is_some_and(|v| !v.is_null()) {
+                    return;
+                }
+                let t = text::trim(json::str_(data.get("content")).unwrap_or(""));
+                if t.is_empty() {
+                    return;
+                }
+                self.flush();
+                self.done.push(ConversationItem::new(
+                    &bid,
+                    ItemKind::UserText(t.into()),
+                    self.line_ts,
+                ));
+            }
+            Some("assistant.message") => {
+                let t = text::trim(json::str_(data.get("content")).unwrap_or(""));
+                if t.is_empty() {
+                    return;
+                }
+                self.flush();
+                self.done.push(ConversationItem::new(
+                    &bid,
+                    ItemKind::AssistantText(t.into()),
+                    self.line_ts,
+                ));
+            }
+            Some("tool.execution_start") => {
+                let Some(id) = json::str_(data.get("toolCallId")).filter(|s| !s.is_empty()) else {
+                    return;
+                };
+                let parsed_args;
+                let input = match data.get("arguments") {
+                    Some(Value::Object(m)) => m,
+                    Some(Value::String(s)) => {
+                        parsed_args = json::parse_obj(s).unwrap_or_default();
+                        &parsed_args
+                    }
+                    _ => empty,
+                };
+                let name = copilot_tool(json::str_(data.get("toolName")).unwrap_or("tool"));
+                if self.run.is_empty() {
+                    self.run_key = bid.clone();
+                }
+                let call =
+                    ToolCall::new(id, &name, &summary(&name, input), &pretty_json_cut(input));
+                self.open_call(
+                    id,
+                    &name,
+                    label(&name),
+                    Some(command_text(&name, input)),
+                    call,
+                );
+            }
+            Some("tool.execution_complete") => {
+                let Some(id) = json::str_(data.get("toolCallId")).filter(|s| !s.is_empty()) else {
+                    return;
+                };
+                let success = json::bool_(data.get("success")).unwrap_or(true);
+                let out = json::obj(data.get("result"))
+                    .and_then(|r| json::str_(r.get("content")))
+                    .or_else(|| {
+                        json::obj(data.get("error")).and_then(|e| json::str_(e.get("message")))
+                    })
+                    .unwrap_or("");
+                if let Some(c) = self.call_by_id.get_mut(id) {
+                    c.output = Some(cut(out));
+                    c.is_error = !success;
+                } else {
+                    self.late += 1;
+                }
+                self.close_call(id);
+            }
+            Some("assistant.turn_end") | Some("session.shutdown") => {
+                for id in std::mem::take(&mut self.open_order) {
+                    self.open_tool_uses.remove(&id);
+                    self.open_details.remove(&id);
+                }
+            }
+            Some("session.compaction_complete") => {
+                self.flush();
+                self.done.push(ConversationItem::new(
+                    &bid,
+                    ItemKind::Status("Context compacted".into()),
+                    self.line_ts,
+                ));
+            }
+            _ => {}
+        }
+    }
 }

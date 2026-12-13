@@ -111,6 +111,7 @@ fn known_kind(w: &str) -> Option<&'static str> {
         "amp" => "amp",
         "grok" => "grok",
         "agy" | "antigravity" => "agy",
+        "copilot" => "copilot",
         _ => return None,
     })
 }
