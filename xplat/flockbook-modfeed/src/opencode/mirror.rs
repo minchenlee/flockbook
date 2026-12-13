@@ -2844,4 +2844,124 @@ mod tests {
         let _ = sync("ses_2", &db_file, &mdir, &db2, 2000);
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me intact");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_sqlite3_duplicate_inline_call_ids_remain_distinct_in_feed() {
+        let sqlite = crate::opencode::db::find_sqlite3().expect("sqlite3 must exist on unix");
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("opencode.db");
+        let mdir = dir.path().join("opencode");
+        let inline_msg_a = serde_json::json!({
+            "time": {"created": 2000, "completed": 2200},
+            "model": {"providerID": "moonshot", "id": "kimi-k2"},
+            "content": [{
+                "type": "tool",
+                "id": "functions.bash:0",
+                "name": "bash",
+                "executed": true,
+                "state": {
+                    "status": "completed",
+                    "input": {"command": "echo first"},
+                    "content": [{"type": "text", "text": "out one"}],
+                    "metadata": {}
+                },
+                "time": {"created": 2050, "ran": 2100, "completed": 2150}
+            }]
+        })
+        .to_string();
+        let inline_msg_b = serde_json::json!({
+            "time": {"created": 3000, "completed": 3200},
+            "model": {"providerID": "moonshot", "id": "kimi-k2"},
+            "content": [{
+                "type": "tool",
+                "id": "functions.bash:0",
+                "name": "bash",
+                "executed": true,
+                "state": {
+                    "status": "completed",
+                    "input": {"command": "echo second"},
+                    "content": [{"type": "text", "text": "out two"}],
+                    "metadata": {}
+                },
+                "time": {"created": 3050, "ran": 3100, "completed": 3150}
+            }]
+        })
+        .to_string();
+        let schema = format!(
+            "{}{}{}{}{}",
+            crate::opencode::testdb::SCHEMA,
+            crate::opencode::testdb::session(
+                "ses_dup1",
+                None,
+                "/w/r",
+                1000,
+                4000,
+                None,
+                Some(2000),
+                Some(4000),
+                None,
+            ),
+            crate::opencode::testdb::message(
+                "msg_1",
+                "ses_dup1",
+                "user",
+                10,
+                1000,
+                1000,
+                r#"{"time":{"created":1000},"text":"run two","files":[],"agents":[]}"#,
+            ),
+            crate::opencode::testdb::message(
+                "msg_2",
+                "ses_dup1",
+                "assistant",
+                20,
+                2000,
+                2200,
+                &inline_msg_a,
+            ),
+            crate::opencode::testdb::message(
+                "msg_3",
+                "ses_dup1",
+                "assistant",
+                30,
+                3000,
+                3200,
+                &inline_msg_b,
+            ),
+        );
+        let out = std::process::Command::new(sqlite)
+            .args(["-init", "/dev/null", "-batch", "-bail"])
+            .arg(&db_file)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                if let Some(mut s) = c.stdin.take() {
+                    s.write_all(schema.as_bytes())?;
+                }
+                c.wait_with_output()
+            })
+            .unwrap();
+        assert!(out.status.success());
+
+        let db = SqliteCliDb::new(db_file.clone());
+        let s = sync("ses_dup1", &db_file, &mdir, &db, 5000);
+        let p = s.path.unwrap();
+        let items = parse_mirror(&p);
+        let calls: Vec<_> = items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                ItemKind::ToolChips(chips) => Some(chips.iter().flat_map(|c| &c.calls)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(calls.len(), 2, "both tool calls must remain: {items:?}");
+        assert_ne!(calls[0].id, calls[1].id, "call ids must not collide");
+        assert_eq!(calls[0].output.as_deref(), Some("out one"));
+        assert_eq!(calls[1].output.as_deref(), Some("out two"));
+    }
 }
