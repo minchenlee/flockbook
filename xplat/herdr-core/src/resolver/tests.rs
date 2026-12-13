@@ -1623,11 +1623,11 @@ fn copilot_two_panes_claimed_env_and_full_scan() {
     assert_eq!(got_env.get("hc:tc"), Some(&ev_custom), "last COPILOT_HOME wins over argv text and XDG_STATE_HOME");
     assert_eq!(got_env.get("hc:td"), Some(&ev_xdg), "last XDG_STATE_HOME/.copilot wins over argv text");
 
-    // Bounded newest-first scan falls back to full scan when >64 newer folders have no match.
+    // Newest-first walk past >64 newer folders still finds a matching folder whose mtime >= agent.start - 2s.
     let (_t5, many_home) = tmp();
-    let target_ev = make_sess(&format!("{many_home}/.copilot"), "sess-old-folder", 601, start);
-    let target_dir = format!("{many_home}/.copilot/session-state/sess-old-folder");
-    set_mtime(&target_dir, start - Duration::days(10));
+    let target_ev = make_sess(&format!("{many_home}/.copilot"), "sess-fresh-folder", 601, start);
+    let target_dir = format!("{many_home}/.copilot/session-state/sess-fresh-folder");
+    set_mtime(&target_dir, start);
     for i in 0..70 {
         let d = format!("{many_home}/.copilot/session-state/newer-{i:03}");
         fs::create_dir_all(&d).unwrap();
@@ -1638,7 +1638,21 @@ fn copilot_two_panes_claimed_env_and_full_scan() {
     assert_eq!(
         rm.resolve_with(&[Need::new("hc:tm", "copilot", "/w", vec![600])], &set(&[]), &HashMap::new(), Some(&many_procs)).get("hc:tm"),
         Some(&target_ev),
-        "full scan finds matching lock beyond bounded newest folders"
+        "newest-first scan finds matching lock beyond 64 newer folders when folder mtime >= start - 2s"
+    );
+
+    // Folders with mtime < agent.start - 2s are never read (both stale lock and unbumped-folder lock are skipped).
+    let (_t6, old_home) = tmp();
+    make_sess(&format!("{old_home}/.copilot"), "sess-stale-both", 603, start - Duration::seconds(10));
+    set_mtime(&format!("{old_home}/.copilot/session-state/sess-stale-both"), start - Duration::seconds(10));
+    make_sess(&format!("{old_home}/.copilot"), "sess-old-dir-only", 603, start);
+    set_mtime(&format!("{old_home}/.copilot/session-state/sess-old-dir-only"), start - Duration::seconds(10));
+    let old_procs = vec![proc_(602, 1, start, "node /opt/homebrew/bin/copilot"), proc_(603, 602, start, "/opt/copilot/copilot")];
+    let mut ro = resolver(|r| r.home = old_home.clone());
+    assert_eq!(
+        ro.resolve_with(&[Need::new("hc:to", "copilot", "/w", vec![602])], &set(&[]), &HashMap::new(), Some(&old_procs)).get("hc:to"),
+        None,
+        "folders older than agent.start - 2s are never read"
     );
 }
 
