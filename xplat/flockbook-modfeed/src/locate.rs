@@ -596,7 +596,7 @@ mod opencode_tests {
     }
 
     fn user_msg(id: &str, seq: i64, text: &str) -> MessageRow {
-        MessageRow { id: id.into(), seq, time_created: seq * 100, time_updated: seq * 100, kind: "user".into(), text: Some(text.into()), files: 0, msg_created: Some(seq * 100), completed: None, provider_id: None, model_id: None }
+        MessageRow { id: id.into(), seq, time_created: seq * 100, time_updated: seq * 100, kind: "user".into(), text: Some(text.into()), files: 0, msg_created: Some(seq * 100), completed: None, provider_id: None, model_id: None, status: None }
     }
 
     #[test]
@@ -762,6 +762,7 @@ mod opencode_tests {
                 open: vec![],
                 late: vec![],
                 revert: None,
+                tmp_len: 0,
             }),
         };
         write_json(&state, Some(&mdir.join("ses_1.state")));

@@ -38,6 +38,8 @@ pub struct BuildProgress {
     pub open: Vec<OpenCall>,
     pub late: Vec<OpenCall>,
     pub revert: Option<String>,
+    #[serde(default)]
+    pub tmp_len: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -313,6 +315,10 @@ fn is_session_busy(sess: &SessionRow) -> bool {
     }
 }
 
+fn is_finishing_message(kind: &str) -> bool {
+    matches!(kind, "user" | "assistant" | "idle" | "compaction")
+}
+
 fn is_message_finished(
     m: &MessageRow,
     has_later_message: bool,
@@ -500,7 +506,7 @@ fn walk_messages(
                 cur.msg_done = msg_done;
             }
             "compaction" => {
-                if !msg_done {
+                if !msg_done && m.status.as_deref() == Some("completed") {
                     emit_line(
                         out,
                         json!({
@@ -511,14 +517,17 @@ fn walk_messages(
                             "ts": ts,
                         }),
                     );
-                    msg_done = true;
                 }
+                msg_done = true;
                 cur.seq = m.seq;
                 cur.ord = cur_ord;
                 cur.msg_done = msg_done;
             }
             "assistant" => {
-                let has_later = (i + 1 < msgs.len()) || next_page_exists;
+                let has_later = msgs[i + 1..]
+                    .iter()
+                    .any(|later| is_finishing_message(&later.kind))
+                    || next_page_exists;
                 let finished = is_message_finished(m, has_later, session_busy, now_ms);
                 let model = model_string(m);
                 let mparts = by_msg.get(m.id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
@@ -774,7 +783,9 @@ pub fn sync_with_page_size(
     }
 
     if let Some(b) = &state.building {
-        if b.revert == sess.revert && tmp_path(dir, sid, b.gen).exists() {
+        let tp = tmp_path(dir, sid, b.gen);
+        let len_ok = std::fs::metadata(&tp).is_ok_and(|m| m.len() >= b.tmp_len);
+        if b.revert == sess.revert && len_ok {
             need_rebuild = false;
         } else {
             state.building = None;
@@ -804,11 +815,21 @@ pub fn sync_with_page_size(
                     open: Vec::new(),
                     late: Vec::new(),
                     revert: sess.revert.clone(),
+                    tmp_len: 0,
                 }
             }
         };
 
         let tp = tmp_path(dir, sid, build.gen);
+        if std::fs::metadata(&tp).is_ok_and(|m| m.len() != build.tmp_len) {
+            if let Err(e) = OpenOptions::new()
+                .write(true)
+                .open(&tp)
+                .and_then(|f| f.set_len(build.tmp_len))
+            {
+                return hard_err(DbError::OpenFailed(e.to_string()));
+            }
+        }
         let mut tmp_file = match open_private(&tp, true, false) {
             Ok(f) => f,
             Err(e) => return hard_err(DbError::OpenFailed(e.to_string())),
@@ -876,8 +897,9 @@ pub fn sync_with_page_size(
                 &mut cur,
                 &mut out,
             );
-            if let Err(e) = append_lines(&mut tmp_file, &out) {
-                return hard_err(DbError::OpenFailed(e.to_string()));
+            match append_lines(&mut tmp_file, &out) {
+                Ok(w) => build.tmp_len += w,
+                Err(e) => return hard_err(DbError::OpenFailed(e.to_string())),
             }
             pages_done += 1;
 
@@ -1342,6 +1364,7 @@ mod tests {
             completed: None,
             provider_id: None,
             model_id: None,
+            status: None,
         }
     }
 
@@ -1358,6 +1381,7 @@ mod tests {
             completed,
             provider_id: Some("openai".into()),
             model_id: Some("gpt-5".into()),
+            status: None,
         }
     }
 
@@ -1374,6 +1398,7 @@ mod tests {
             completed: None,
             provider_id: None,
             model_id: None,
+            status: None,
         }
     }
 

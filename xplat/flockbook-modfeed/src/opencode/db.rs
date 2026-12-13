@@ -82,6 +82,8 @@ pub struct MessageRow {
     pub provider_id: Option<String>,
     #[serde(default)]
     pub model_id: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -455,7 +457,8 @@ impl Db for SqliteCliDb {
                CASE WHEN json_type(data, '$.time') IN ('integer', 'real') THEN json_extract(data, '$.time') ELSE json_extract(data, '$.time.created') END AS msg_created, \
                json_extract(data, '$.time.completed') AS completed, \
                json_extract(data, '$.model.providerID') AS provider_id, \
-               json_extract(data, '$.model.id') AS model_id \
+               json_extract(data, '$.model.id') AS model_id, \
+               json_extract(data, '$.status') AS status \
              FROM session_message \
              WHERE session_id = '{sid}' AND seq >= {min_seq} \
              ORDER BY seq ASC \
