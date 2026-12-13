@@ -343,8 +343,9 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   before every key: a prompt that changed sends nothing. One approval goes out once per prompt.
   A reply goes only to the agent and conversation the chat showed.
 - Esc goes to the terminal in the terminal window, so its title bar has the close button.
-- Built and tried on macOS only. The helper needs herdr-core running; agents it reads: Claude
-  Code, Codex, Grok Build, Cursor, pi, Antigravity CLI, Copilot CLI.
+- Built and tried on macOS only. The helper needs herdr-core running; agents it reads and tried:
+  Claude Code, Codex, Grok Build, Cursor, pi, Antigravity CLI. Copilot CLI is also read, covered
+  by synthetic tests only.
 
 ## Done when
 

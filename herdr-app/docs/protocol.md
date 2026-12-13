@@ -341,7 +341,7 @@ Cursor ids from the message's line offset (`cx@1290`). The mod keys row heights 
 | `tools` | `chips`, `ts` | A chip: "Ran 3 commands", expands to the calls. |
 | `perm` | `perm`, `text` (the title), `ts` | The approval card (when `perm.state` is `pending`). |
 | `question` | `question`, `ts` | The question card. |
-| `status` | `text` | A centered note ("Context compacted"). |
+| `status` | `text` | A centered note ("Context compacted", "Interrupted"). |
 | `sep` | `text` ("14:05", "Yesterday 09:12", "Mon 2 Nov 18:30") | A time separator. |
 | `footer` | `text` ("01:41 · Worked 36s · 3 tools") | The turn footer, under the turn's last row. |
 

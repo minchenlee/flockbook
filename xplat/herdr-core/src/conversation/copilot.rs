@@ -1,10 +1,11 @@
 //! GitHub Copilot CLI (`~/.copilot/session-state/<id>/events.jsonl`).
 //!
-//! Each line is `{type, data, id, timestamp, parentId[, agentId]}`. Lines with top-level `agentId` are sub-agent
-//! chatter and ignored. `user.message` with `data.source` absent, `null`, or `"user"` (and not
+//! Each line is `{type, data, id, timestamp, parentId[, agentId, checkpoint]}`. Lines with top-level `agentId` or
+//! `checkpoint: true` are ignored. `user.message` with `data.source` absent, `null`, or `"user"` (and not
 //! `data.isAutopilotContinuation: true`) is the owner's prompt; `assistant.message` with non-empty `data.content` is
-//! the reply. `tool.execution_start` / `tool.execution_complete` open and close tool calls; `assistant.turn_end` and
-//! `session.shutdown` close any still-open calls; `session.compaction_complete` emits a compaction status row.
+//! the reply. `tool.execution_start` / `tool.execution_complete` open and close tool calls; `assistant.turn_end`,
+//! `session.shutdown`, and `abort` close any still-open calls (`abort` emits `Interrupted`);
+//! `session.compaction_complete` emits a compaction status row unless `data.success` is `false`.
 
 use std::sync::OnceLock;
 
