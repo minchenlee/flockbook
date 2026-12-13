@@ -1271,4 +1271,29 @@ fn copilot() {
             && status_items[1].kind == ItemKind::Status("Context compacted".into()),
         "copilot: abort and compaction success=false {status_items:?}"
     );
+
+    // String arguments (apply_patch plain patch text + JSON string), mcpServerName/mcpToolName, detailedContent.
+    let patch = "*** Begin Patch\n*** Update File: /w/a.rs\n@@\n-old\n+new\n*** End Patch";
+    let long_patch = format!("{patch}\n{}", "x".repeat(5000));
+    let tool_lines = vec![
+        cp(Some("t1"), "2026-11-05T10:06:00.000Z", "tool.execution_start", json!({"toolCallId": "tp1", "toolName": "apply_patch", "arguments": long_patch}), None),
+        cp(Some("t2"), "2026-11-05T10:06:01.000Z", "tool.execution_complete", json!({"toolCallId": "tp1", "success": true, "result": {"content": "patched", "detailedContent": "detailed patch output"}}), None),
+        cp(Some("t3"), "2026-11-05T10:06:02.000Z", "tool.execution_start", json!({"toolCallId": "tp2", "toolName": "a-b-c-tool", "mcpServerName": "a-b", "mcpToolName": "c-tool", "arguments": "{\"q\":\"hi\"}"}), None),
+        cp(Some("t4"), "2026-11-05T10:06:03.000Z", "tool.execution_complete", json!({"toolCallId": "tp2", "success": true, "result": {"content": "fallback content"}}), None),
+    ];
+    let tool_items = parse(&tool_lines);
+    let tcalls = chip_calls(&tool_items);
+    check!(
+        tcalls.len() == 2
+            && tcalls[0].tool_name == "Edit"
+            && tcalls[0].summary == "*** Begin Patch"
+            && tcalls[0].input.starts_with("*** Begin Patch")
+            && tcalls[0].input.len() <= 4200
+            && tcalls[0].input.ends_with('…')
+            && tcalls[0].output.as_deref() == Some("detailed patch output")
+            && tcalls[1].tool_name == "mcp__a-b__c-tool"
+            && tcalls[1].summary == "hi"
+            && tcalls[1].output.as_deref() == Some("fallback content"),
+        "copilot: string arguments, mcpServerName/mcpToolName, detailedContent {tcalls:?}"
+    );
 }
