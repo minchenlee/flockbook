@@ -72,14 +72,20 @@ export function entries(extra = []) {
   return [...out, ...extra];
 }
 
-// The rows for what was typed: nothing typed, everything in its order; else the matches, the best first (the
-// title counts; the small line under it counts half).
+// The rows for what was typed: nothing typed, everything in its order; else the matches, the best first. Each
+// typed word must match the title, or else the small line under it (that counts half). A word's letters are never
+// taken partly from the title and partly from the small line: such a match is by chance (a link listed for "new"
+// because its title has an n and an e and its address a w).
 export function matches(list, typed) {
-  if (!String(typed ?? "").trim()) return list;
+  const words = String(typed ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return list;
+  const one = (e, w) => { const a = score(e.title, w); if (a != null) return a + 2; const b = e.sub ? score(e.sub, w) : null; return b != null ? b / 2 : null; };
   return list.map((e, i) => {
-    const a = score(e.title, typed), b = score(`${e.title} ${e.sub ?? ""}`, typed);
-    const sc = a != null ? a + 2 : b != null ? b / 2 : null;
-    return sc == null ? null : { e, sc, i };
+    // All the words as one in the title ("rel no" for "release notes"), else each word by itself.
+    const whole = words.length > 1 ? score(e.title, words.join("")) : null;
+    let sc = whole != null ? whole + 2 : 0;
+    if (whole == null) for (const w of words) { const x = one(e, w); if (x == null) return null; sc += x; }
+    return { e, sc, i };
   }).filter(Boolean).sort((x, y) => y.sc - x.sc || x.i - y.i).map((x) => x.e);
 }
 

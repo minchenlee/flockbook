@@ -55,11 +55,14 @@ test("the list, the first one's preview, and the folder choice", async () => {
   const v = new HistoryView(fakeCx());
   await v.tick(fakeCx(), true);
   let el = v.render(fakeCx());
-  assert.match(textOf(byId(el, "hist-list")), /History.*2.*Fix the login flow.*Claude Code · \/w\/app.*Write the release notes/s);
+  assert.match(textOf(byId(el, "hist-list")), /History.*2 conversations.*Fix the login flow.*Claude Code · \/w\/app.*Write the release notes/s);
   await v.read(fakeCx(), v.current());
   await new Promise((r) => setTimeout(r, 20));
   el = v.render(fakeCx());
   assert.match(textOf(byId(el, "hist-detail")), /Fix the login flow.*Resume in a new tab.*Fork.*Copy ID.*Earlier messages are not shown.*You.*Done\. The login works\./s);
+  assert.equal(byId(el, "hist-resume")._a.tooltip, "Opens a new tab in /w/app and runs: claude --resume 1111-aaaa");
+  assert.match(byId(el, "hist-fork")._a.tooltip, /This one stays as it is/);
+  assert.match(byId(el, "hist-scope-folder")._a.tooltip, /Only \/w\/docs/);
   byId(el, "hist-codex-0199-bbbb")._h.on_click({}, fakeCx());
   el = v.render(fakeCx());
   assert.equal(byId(el, "hist-fork"), null, "Codex: no Fork");
@@ -102,4 +105,18 @@ test("a pick from the palette is shown here", async () => {
   pickSession(S[1].path);
   assert.equal(v.current().id, "0199-bbbb");
   assert.equal(v.input.value(), "");
+});
+
+test("This folder follows the shown workspace", async () => {
+  fake.spaces = [space("sp1", { folder: "/w/docs", tabs: [] }), space("sp2", { folder: "/w/app", active: false, tabs: [] })];
+  const v = new HistoryView(fakeCx());
+  v.scope = "folder";
+  await v.tick(fakeCx(), true);
+  assert.deepEqual(v.sessions.map((s) => s.id), ["0199-bbbb"]);
+  fake.spaces[0].active = false; fake.spaces[1].active = true;
+  await v.tick(fakeCx());
+  assert.deepEqual(v.sessions.map((s) => s.id), ["1111-aaaa"], "the other workspace's folder is read at once, not after half a minute");
+  const n = calls.filter((c) => c[0] === "history").length;
+  await v.tick(fakeCx());
+  assert.equal(calls.filter((c) => c[0] === "history").length, n, "and not again while nothing changed");
 });

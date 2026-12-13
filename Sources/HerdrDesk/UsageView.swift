@@ -134,11 +134,12 @@ struct UsageCard: View {
                 Spacer()
                 Text("as each provider reports it").font(.caption).foregroundStyle(.secondary)
             }
+            Text("5h and 7d limits · time: until it starts again").font(.caption2).foregroundStyle(.secondary)
             ForEach(usage.shown, id: \.agent) { r in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         UsageRings(reading: r, size: 18, now: usage.now)
-                        Text(Usage.name(r.agent) + (r.stale(now: usage.now) ? " · old" : "")).font(.callout.weight(.semibold))
+                        Text(Usage.name(r.agent) + r.oldText(now: usage.now)).font(.callout.weight(.semibold))
                         Spacer()
                         pinButton(r.agent)
                     }
@@ -167,6 +168,8 @@ struct UsageCard: View {
         return Button(on ? "Pinned" : "Pin") { usage.setPin(value) }
             .controlSize(.small)
             .disabled(on)
+            .help(value == "auto" ? (on ? "The toolbar shows the account of the agent on screen" : "Make the toolbar show the account of the agent on screen")
+                : on ? "The toolbar always shows this account" : "Always show this account in the toolbar")
     }
 
     private func bar(_ w: UsageWindow) -> some View {
@@ -178,6 +181,7 @@ struct UsageCard: View {
             Text(w.resetsAt.map { Usage.countdown($0, now: usage.now) } ?? "").font(.caption2).foregroundStyle(.secondary)
                 .frame(width: 54, alignment: .leading)
         }
+        .help(Usage.windowTip(w, now: usage.now))
     }
 }
 
@@ -194,7 +198,7 @@ struct UsageRow: View {
                         UsageRings(reading: r, size: 22, now: usage.now)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(Usage.name(r.agent)).font(.callout.weight(.semibold))
-                            Text(r.text + (r.stale(now: usage.now) ? " · old" : "")).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            Text(r.text + r.oldText(now: usage.now)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)

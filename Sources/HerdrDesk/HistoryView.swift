@@ -72,15 +72,16 @@ struct HistoryView: View {
             HStack {
                 Text("History").font(.title2.bold())
                 Spacer()
-                Text("\(shown.count)").foregroundStyle(.secondary)
+                Text(shown.count == 1 ? "1 conversation" : "\(shown.count) conversations").foregroundStyle(.secondary)
             }
             TextField("Search conversations", text: $typed).textFieldStyle(.roundedBorder)
             Picker("Folders", selection: $folderOnly) { Text("All folders").tag(false); Text("This folder").tag(true) }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .help(folder.map { "This folder: \(History.shortFolder($0)), the shown tab's folder" } ?? "This folder: the shown tab has none")
             let groups = History.byDay(shown, now: Date())
             if groups.isEmpty {
                 Text(!loaded ? "Reading…" : !sessions.isEmpty ? "Nothing matches."
-                     : folderOnly ? "No conversation ran in this folder." : "No Claude Code or Codex conversation was found on this Mac.")
+                     : folderOnly ? "No conversation ran in \(folder.map { History.shortFolder($0) } ?? "this folder")." : "No Claude Code or Codex conversation was found on this Mac.")
                     .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
                 Spacer()
             } else {
@@ -128,17 +129,19 @@ struct HistoryView: View {
                         if let argv = History.resume(s) {
                             Button("Resume in a new tab") { model.newTab(running: History.line(argv), cwd: s.cwd) }
                                 .buttonStyle(.borderedProminent).disabled(!model.layoutEnabled || model.workspace == nil)
+                                .help("Opens a new tab in \(History.shortFolder(s.cwd)) and runs: \(History.line(argv))")
                         }
                         if let argv = History.fork(s) {
                             Button("Fork") { model.newTab(running: History.line(argv), cwd: s.cwd) }
                                 .disabled(!model.layoutEnabled || model.workspace == nil)
-                                .help("A new conversation that starts from this one")
+                                .help("A new conversation that starts from this one, in a new tab. This one stays as it is.")
                         }
                         Button(copied == s.id ? "Copied" : "Copy ID") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(s.sessionID, forType: .string)
                             copied = s.id
                         }
+                        .help("The id the agent's own resume command takes")
                     }
                     .padding(.top, 4)
                 }
