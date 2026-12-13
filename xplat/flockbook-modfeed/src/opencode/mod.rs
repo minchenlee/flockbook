@@ -1,6 +1,7 @@
 //! OpenCode session discovery and SQLite mirror (`opencode.db` -> append-only JSONL mirror).
 
 pub mod db;
+pub mod mirror;
 
 fn next_env_key_offset(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
