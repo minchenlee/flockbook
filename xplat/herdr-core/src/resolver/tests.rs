@@ -1719,3 +1719,19 @@ fn copilot_session_switch_and_ambiguous_locks() {
         "tie within 1s is Ambiguous and returns None without falling through"
     );
 }
+
+#[test]
+fn copilot_dirs_require_absolute_and_no_parent_traversal() {
+    let home = "/home/u";
+    for bad in ["rel/copilot", "~/copilot", "~", "/tmp/../escape", "/tmp/.."] {
+        assert_eq!(
+            copilot_dirs(&format!("copilot COPILOT_HOME={bad} XDG_STATE_HOME={bad}"), home),
+            vec!["/home/u/.copilot".to_string()],
+            "non-absolute or traversal env dir {bad:?} must be ignored"
+        );
+    }
+    assert_eq!(
+        copilot_dirs("copilot COPILOT_HOME=/opt/cp XDG_STATE_HOME=/var/state", home),
+        vec!["/opt/cp".to_string(), "/var/state/.copilot".to_string(), "/home/u/.copilot".to_string()]
+    );
+}
