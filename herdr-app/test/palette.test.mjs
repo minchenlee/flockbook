@@ -51,6 +51,8 @@ test("what it lists: every tab that is not put away, the workspaces, the command
   const link = { id: "res-9", kind: "link", title: "SameSite cookies explained", sub: "https://web.dev/samesite-cookies-explained" };
   assert.deepEqual(matches([link], "new"), [], "n and e from the title, w from the address: not a match");
   assert.deepEqual(matches([link], "web").length, 1);
+  const slow = { id: "session-1", kind: "session", title: "Why is the nightly build slow?", sub: "History · ~/w/shop" };
+  assert.equal(matches([slow, link], "web")[0], link, "the word as it stands in the address, over its letters picked from three words of a title");
   assert.deepEqual(matches([link], "cookies web").length, 1, "two words: one in the title, one in the address");
   assert.equal(matches(all, "rel no")[0].title, "release notes");
   assert.equal(matches(all, "notes docs")[0].title, "release notes", "a word for the tab, a word for its workspace");
@@ -100,7 +102,7 @@ test("the rows under headers: each kind by its name; typed, the best match's gro
   const pr = { id: "res-0", kind: "pr", title: "Release checklist", sub: "https://github.com/a/b/pull/7" };
   const old = { id: "session-claude-1", kind: "session", title: "Write the release notes", sub: "History · ~/w/docs" };
   const all = entries([pr, old]);
-  assert.deepEqual([...new Set(grouped(all, "").map(groupOf))], ["Tabs", "Workspaces", "Commands", "From this agent", "History"]);
+  assert.deepEqual([...new Set(grouped(all, "").map(groupOf))], ["Tabs", "Workspaces", "Commands", "This agent's links and files", "History"]);
   const rel = grouped(all, "rel");
   assert.equal(rel[0].title, matches(all, "rel")[0].title, "the first row is the best match of all");
   const groups = rel.map(groupOf);
