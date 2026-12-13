@@ -1361,14 +1361,17 @@ pub fn copilot_open_path(open_files: &[String], dirs: &[String]) -> Option<Strin
     }
 }
 
-const COPILOT_SCAN_BOUND: usize = 64;
-
 enum CopilotLock {
     None,
     One(String),
     Ambiguous,
 }
 
+/// The session in `dir` whose `inuse.<pid>.lock` belongs to a process of `tree` and is not older than `after`.
+/// Folders are walked newest first and the walk stops at the first folder whose mtime is older than `after`: a live
+/// agent creates its lock after it started, and creating a lock bumps its folder's mtime, so no older folder can hold
+/// a lock of this agent. Several fresh locks (an in-process `/new` or `/resume` leaves the old one behind): the folder
+/// whose `events.jsonl` was written last wins, a tie within a second is `Ambiguous`.
 fn copilot_lock_match(dir: &str, tree: &[i32], after: Date, claimed: &HashSet<String>) -> CopilotLock {
     let state_dir = if dir == "/" { "/session-state".to_string() } else { format!("{dir}/session-state") };
     let Ok(rd) = std::fs::read_dir(&state_dir) else { return CopilotLock::None };
@@ -1387,40 +1390,35 @@ fn copilot_lock_match(dir: &str, tree: &[i32], after: Date, claimed: &HashSet<St
     folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let pids: HashSet<i32> = tree.iter().copied().collect();
     let lower = after - Duration::seconds(2);
-    let scan = |slice: &[(String, SystemTime)]| -> Vec<(String, SystemTime)> {
-        let mut out = vec![];
-        for (folder, _) in slice {
-            let events = format!("{folder}/events.jsonl");
-            if !Path::new(&events).exists() || is_claimed(&events, claimed) {
-                continue;
-            }
-            let Some(ev_mtime) = mtime(&events) else { continue };
-            let Ok(files) = std::fs::read_dir(folder) else { continue };
-            let matched = files.filter_map(|e| e.ok()).any(|e| {
-                let Ok(name) = e.file_name().into_string() else { return false };
-                let Some(pid) = name
-                    .strip_prefix("inuse.")
-                    .and_then(|s| s.strip_suffix(".lock"))
-                    .and_then(|p| p.parse::<i32>().ok())
-                else {
-                    return false;
-                };
-                if !pids.contains(&pid) {
-                    return false;
-                }
-                let lock_path = format!("{folder}/{name}");
-                mtime(&lock_path).is_some_and(|m| DateTime::<Utc>::from(m) >= lower)
-            });
-            if matched {
-                out.push((events, ev_mtime));
-            }
+    let mut hits: Vec<(String, SystemTime)> = vec![];
+    for (folder, folder_mtime) in &folders {
+        if DateTime::<Utc>::from(*folder_mtime) < lower {
+            break;
         }
-        out
-    };
-    let first = folders.len().min(COPILOT_SCAN_BOUND);
-    let mut hits = scan(&folders[..first]);
-    if hits.is_empty() && folders.len() > first {
-        hits = scan(&folders[first..]);
+        let events = format!("{folder}/events.jsonl");
+        if !Path::new(&events).exists() || is_claimed(&events, claimed) {
+            continue;
+        }
+        let Some(ev_mtime) = mtime(&events) else { continue };
+        let Ok(files) = std::fs::read_dir(folder) else { continue };
+        let matched = files.filter_map(|e| e.ok()).any(|e| {
+            let Ok(name) = e.file_name().into_string() else { return false };
+            let Some(pid) = name
+                .strip_prefix("inuse.")
+                .and_then(|s| s.strip_suffix(".lock"))
+                .and_then(|p| p.parse::<i32>().ok())
+            else {
+                return false;
+            };
+            if !pids.contains(&pid) {
+                return false;
+            }
+            let lock_path = format!("{folder}/{name}");
+            mtime(&lock_path).is_some_and(|m| DateTime::<Utc>::from(m) >= lower)
+        });
+        if matched {
+            hits.push((events, ev_mtime));
+        }
     }
     hits.sort_by_key(|h| std::cmp::Reverse(h.1));
     match hits.as_slice() {

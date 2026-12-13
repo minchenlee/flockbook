@@ -1554,7 +1554,7 @@ fn copilot_resolver_open_and_lock_tree() {
 }
 
 #[test]
-fn copilot_two_panes_claimed_env_and_full_scan() {
+fn copilot_two_panes_claimed_and_mtime_bound() {
     let (_t, home) = tmp();
     let start = Utc::now() - Duration::seconds(60);
     let make_sess = |base: &str, sid: &str, pid: i32, mod_at: Date| -> String {
@@ -1623,7 +1623,7 @@ fn copilot_two_panes_claimed_env_and_full_scan() {
     assert_eq!(got_env.get("hc:tc"), Some(&ev_custom), "last COPILOT_HOME wins over argv text and XDG_STATE_HOME");
     assert_eq!(got_env.get("hc:td"), Some(&ev_xdg), "last XDG_STATE_HOME/.copilot wins over argv text");
 
-    // Newest-first walk past >64 newer folders still finds a matching folder whose mtime >= agent.start - 2s.
+    // The newest-first walk finds a matching folder behind many newer ones while its mtime >= agent.start - 2s.
     let (_t5, many_home) = tmp();
     let target_ev = make_sess(&format!("{many_home}/.copilot"), "sess-fresh-folder", 601, start);
     let target_dir = format!("{many_home}/.copilot/session-state/sess-fresh-folder");
@@ -1638,7 +1638,7 @@ fn copilot_two_panes_claimed_env_and_full_scan() {
     assert_eq!(
         rm.resolve_with(&[Need::new("hc:tm", "copilot", "/w", vec![600])], &set(&[]), &HashMap::new(), Some(&many_procs)).get("hc:tm"),
         Some(&target_ev),
-        "newest-first scan finds matching lock beyond 64 newer folders when folder mtime >= start - 2s"
+        "newest-first scan finds the matching lock behind many newer folders when folder mtime >= start - 2s"
     );
 
     // Folders with mtime < agent.start - 2s are never read (both stale lock and unbumped-folder lock are skipped).
