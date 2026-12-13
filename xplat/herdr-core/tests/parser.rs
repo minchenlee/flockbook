@@ -1241,4 +1241,18 @@ fn copilot() {
         inc.feed(l);
     }
     check!(ids(&inc.items()) == ids(&items) && unique(&ids(&items)), "copilot: incremental = batch, unique ids");
+
+    // Steering messages (source: "user" / null) show; agent-* and isAutopilotContinuation stay skipped.
+    let steer_lines = vec![
+        cp(Some("u1"), "2026-11-05T10:04:00.000Z", "user.message", json!({"content": "Keep going.", "source": "user", "delivery": "steering"}), None),
+        cp(Some("u2"), "2026-11-05T10:04:01.000Z", "user.message", json!({"content": "Also check foo.", "source": null}), None),
+        cp(Some("u3"), "2026-11-05T10:04:02.000Z", "user.message", json!({"content": "from subagent", "source": "agent-1"}), None),
+        cp(Some("u4"), "2026-11-05T10:04:03.000Z", "user.message", json!({"content": "Continue autopilot.", "isAutopilotContinuation": true}), None),
+    ];
+    let steer_items = parse(&steer_lines);
+    check!(
+        describe(&steer_items) == ["user:Keep going.", "user:Also check foo."],
+        "copilot: steering source=user/null kept, agent-* and autopilot skipped {:?}",
+        describe(&steer_items)
+    );
 }
