@@ -2330,14 +2330,19 @@ mod tests {
         let s_sql = sync("ses_1", &db_file, &mdir, &db, 5000);
         assert!(s_sql.hard_error, "SQL error must be hard error");
         assert_eq!(s_sql.path, None);
-        assert_eq!(s_sql.note.as_deref(), Some("cannot open OpenCode's database"));
+        assert_eq!(
+            s_sql.note.as_deref(),
+            Some("cannot open OpenCode's database")
+        );
 
-        shared.lock().unwrap().fail_with =
-            Some(DbError::OpenFailed("invalid message id".into()));
+        shared.lock().unwrap().fail_with = Some(DbError::OpenFailed("invalid message id".into()));
         let s_id = sync("ses_1", &db_file, &mdir, &db, 5500);
         assert!(s_id.hard_error, "invalid message id must be hard error");
         assert_eq!(s_id.path, None);
-        assert_eq!(s_id.note.as_deref(), Some("cannot open OpenCode's database"));
+        assert_eq!(
+            s_id.note.as_deref(),
+            Some("cannot open OpenCode's database")
+        );
 
         shared.lock().unwrap().fail_with =
             Some(DbError::OpenFailed("database file does not exist".into()));

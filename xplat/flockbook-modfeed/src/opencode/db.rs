@@ -25,6 +25,7 @@ pub const TIMEOUT_SECS: u64 = 10;
 pub enum DbError {
     NotSupported,
     NotFound,
+    Transient(String),
     OpenFailed(String),
     SessionNotFound,
     CapExceeded,
@@ -36,21 +37,23 @@ impl DbError {
             DbError::NotSupported => "OpenCode is not supported on this OS yet",
             DbError::NotFound => "sqlite3 was not found",
             DbError::SessionNotFound => "cannot find this session in OpenCode's database",
-            DbError::OpenFailed(_) | DbError::CapExceeded => "cannot open OpenCode's database",
+            DbError::Transient(_) | DbError::OpenFailed(_) | DbError::CapExceeded => {
+                "cannot open OpenCode's database"
+            }
         }
     }
 
-    /// True for transient query errors (timeout, busy/locked DB) that should not drop a sticky session.
+    /// True only for runner-tagged transient failures (timeout, locked/busy DB) and explicit transient
+    /// markers used in unit tests; every other DB error is a hard error.
     pub fn is_transient(&self) -> bool {
         match self {
-            DbError::OpenFailed(msg) => !matches!(
-                msg.as_str(),
-                "database path must be absolute"
-                    | "database file does not exist"
-                    | "invalid session id"
-                    | "invalid id"
-                    | "session not found"
-            ),
+            DbError::Transient(_) => true,
+            DbError::OpenFailed(msg) => {
+                matches!(
+                    msg.as_str(),
+                    "sqlite3 timed out" | "database is locked" | "busy"
+                )
+            }
             _ => false,
         }
     }
@@ -308,7 +311,7 @@ fn run_sqlite3(db_path: &Path, sql: &str) -> Result<Vec<u8>, DbError> {
                     let _ = child.wait();
                     let _ = out_thread.join();
                     let _ = err_thread.join();
-                    return Err(DbError::OpenFailed("sqlite3 timed out".into()));
+                    return Err(DbError::Transient("sqlite3 timed out".into()));
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -336,13 +339,23 @@ fn run_sqlite3(db_path: &Path, sql: &str) -> Result<Vec<u8>, DbError> {
     }
     if !status.success() {
         let msg = String::from_utf8_lossy(&err_bytes).trim().to_string();
-        return Err(DbError::OpenFailed(if msg.is_empty() {
+        return Err(classify_sqlite3_stderr(status.to_string(), msg));
+    }
+    Ok(out_bytes)
+}
+
+#[cfg(unix)]
+fn classify_sqlite3_stderr(status: String, msg: String) -> DbError {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("database is locked") || lower.contains("busy") {
+        DbError::Transient(msg)
+    } else {
+        DbError::OpenFailed(if msg.is_empty() {
             format!("sqlite3 exited {status}")
         } else {
             msg
-        }));
+        })
     }
-    Ok(out_bytes)
 }
 
 pub struct SqliteCliDb {
@@ -1039,5 +1052,24 @@ mod tests {
         let serde_err = parse_json_rows::<SessionRow>(br#"[{"id":123}]"#).unwrap_err();
         assert!(!serde_err.is_transient());
         assert_eq!(serde_err.note(), "cannot open OpenCode's database");
+
+        #[cfg(unix)]
+        {
+            assert!(classify_sqlite3_stderr(
+                "exit status: 5".into(),
+                "Error: in prepare, database is locked (5)".into(),
+            )
+            .is_transient());
+            assert!(classify_sqlite3_stderr(
+                "exit status: 5".into(),
+                "SQLITE_BUSY: database is busy".into(),
+            )
+            .is_transient());
+            assert!(!classify_sqlite3_stderr(
+                "exit status: 1".into(),
+                "Parse error: no such column: x".into(),
+            )
+            .is_transient());
+        }
     }
 }
