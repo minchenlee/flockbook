@@ -96,7 +96,7 @@ export class PaletteView {
       if (!a || !(await sidecar.hasCommand("resources"))) return;
       const r = await sidecar.resources(term(a.address));
       if (r.error) return;
-      this.extra = r.lines.filter((l) => l.type === "res" && l.kind !== "cmd" && l.target).slice(-60).reverse().map((it, i) => ({
+      this.extra = r.lines.filter((l) => l.type === "res" && l.kind !== "cmd" && l.target).slice(0, 60).map((it, i) => ({
         id: `res-${i}`, kind: it.kind, title: it.title || it.target, sub: it.title ? it.target : "", go: (cx) => openItem(it, a.address, cx) }));
       cx.notify?.();
     });
