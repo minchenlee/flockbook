@@ -160,3 +160,18 @@ impl ConversationParser {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copilot_detector_requires_data_object() {
+        let obj = |s: &str| json::parse_obj(s).unwrap();
+        assert!(!is_copilot(&obj(r#"{"type":"foo.bar"}"#)));
+        assert!(!is_copilot(&obj(r#"{"type":"foo.bar","data":"text"}"#)));
+        assert!(!is_copilot(&obj(r#"{"type":"foo.bar","data":null}"#)));
+        assert!(is_copilot(&obj(r#"{"type":"user.message","data":{"content":"hi"}}"#)));
+        assert!(!is_copilot(&obj(r#"{"type":"user.message","data":{},"uuid":"u1"}"#)));
+    }
+}
