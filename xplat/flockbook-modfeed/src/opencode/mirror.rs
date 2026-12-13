@@ -2322,4 +2322,64 @@ mod tests {
         assert_eq!(s3.path, None);
         assert_eq!(s3.note.as_deref(), Some("cannot open OpenCode's database"));
     }
+
+    #[test]
+    fn running_compaction_waits_and_emits_once_completed() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("oc.db");
+        let mdir = dir.path().join("opencode");
+        let mut running_cmp = other_msg("msg_2", 20, 2000, "compaction");
+        running_cmp.status = Some("running".into());
+        let (db, shared, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_1")],
+            messages: vec![user_msg("msg_1", 10, 1000, "hi"), running_cmp],
+            ..Default::default()
+        });
+
+        let s1 = sync("ses_1", &db_file, &mdir, &db, 5000);
+        let p1 = s1.path.unwrap();
+        let items1 = parse_mirror(&p1);
+        assert_eq!(items1.len(), 1, "running compaction must not emit or finish: {items1:?}");
+        let st1: State = serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
+        assert_eq!(st1.seq, 10, "cursor must stay on msg_1 while compaction is running");
+        assert!(st1.msg_done);
+
+        {
+            let mut d = shared.lock().unwrap();
+            d.messages[1].status = Some("completed".into());
+            d.messages[1].time_updated = 4000;
+        }
+        let s2 = sync("ses_1", &db_file, &mdir, &db, 7000);
+        assert_eq!(s2.path.as_deref(), Some(p1.as_str()));
+        let items2 = parse_mirror(&p1);
+        assert_eq!(items2.len(), 2, "completed compaction must emit once: {items2:?}");
+        assert!(matches!(&items2[1].kind, ItemKind::Status(t) if t == "Context compacted"));
+        assert_eq!(items2[1].id, "oc-msg_2");
+        let st2: State = serde_json::from_slice(&std::fs::read(mdir.join("ses_1.state")).unwrap()).unwrap();
+        assert_eq!(st2.seq, 20);
+        assert!(st2.msg_done);
+
+        // Running compaction as the very first message also holds cursor at -1 until completed.
+        let dir2 = tempfile::tempdir().unwrap();
+        let db2_file = dir2.path().join("oc.db");
+        let mdir2 = dir2.path().join("opencode");
+        let mut first_cmp = other_msg("msg_1", 10, 1000, "compaction");
+        first_cmp.status = Some("running".into());
+        let (db2, shared2, _) = MockDb::new(MockData {
+            sessions: vec![base_session("ses_2")],
+            messages: vec![first_cmp],
+            ..Default::default()
+        });
+        let s_first1 = sync("ses_2", &db2_file, &mdir2, &db2, 2000);
+        let p_first = s_first1.path.unwrap();
+        assert!(parse_mirror(&p_first).is_empty());
+        let st_first: State = serde_json::from_slice(&std::fs::read(mdir2.join("ses_2.state")).unwrap()).unwrap();
+        assert_eq!(st_first.seq, -1);
+
+        shared2.lock().unwrap().messages[0].status = Some("completed".into());
+        let _ = sync("ses_2", &db2_file, &mdir2, &db2, 4000);
+        let items_first = parse_mirror(&p_first);
+        assert_eq!(items_first.len(), 1);
+        assert!(matches!(&items_first[0].kind, ItemKind::Status(t) if t == "Context compacted"));
+    }
 }
