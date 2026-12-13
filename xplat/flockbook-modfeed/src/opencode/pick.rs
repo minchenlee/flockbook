@@ -3,10 +3,11 @@
 
 use crate::opencode::db::{valid_session_id, SessionRow};
 use crate::opencode::env_value_last;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use herdr_core::resolver::Proc;
 use herdr_core::session_log::standardize_path;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 pub const AMBIGUOUS_NOTE: &str =
     "several OpenCode sessions here; cannot tell which one is this pane's";
@@ -61,61 +62,195 @@ fn is_interpreter(name: &str) -> bool {
     matches!(name, "node" | "bun" | "deno" | "python" | "python3")
 }
 
-/// True when `p` runs `opencode` (not `opencode-pty`, and not the `serve` subcommand).
-fn is_non_serve_opencode(p: &Proc) -> bool {
-    let tokens: Vec<&str> = if p.argv.is_empty() {
-        p.line
-            .split(' ')
-            .filter(|w| !w.is_empty())
-            .take(4)
-            .collect()
-    } else {
-        p.argv
-            .iter()
-            .map(String::as_str)
-            .filter(|w| !w.is_empty())
-            .take(4)
-            .collect()
-    };
-    let Some(first) = tokens.first() else {
-        return false;
-    };
-    let first_name = word_name(first);
-    let (prog, sub_idx) = if is_interpreter(&first_name) {
-        match tokens.get(1) {
-            Some(second) => (word_name(second), 2usize),
-            None => return false,
-        }
-    } else {
-        (first_name, 1usize)
-    };
-    if prog != "opencode" {
-        return false;
-    }
-    tokens.get(sub_idx).is_none_or(|sub| *sub != "serve")
-}
-
 fn is_env_token(tok: &str) -> bool {
     let Some((k, _)) = tok.split_once('=') else {
         return false;
     };
     let mut b = k.bytes();
     b.next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
-        && b.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        .is_some_and(|c| c.is_ascii_uppercase() || c == b'_')
+        && b.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
 }
 
-/// Extracts `-s <id>` / `--session <id>` / `--session=<id>` from the agent process's argv.
-fn argv_session_seed(p: &Proc) -> Option<String> {
-    let tokens: Vec<&str> = if !p.argv.is_empty() {
-        p.argv.iter().map(String::as_str).collect()
+fn command_tokens(p: &Proc) -> Vec<&str> {
+    if !p.argv.is_empty() {
+        p.argv
+            .iter()
+            .map(String::as_str)
+            .filter(|w| !w.is_empty())
+            .collect()
     } else {
         p.line
             .split(' ')
             .filter(|w| !w.is_empty())
             .take_while(|w| !is_env_token(w))
             .collect()
+    }
+}
+
+fn opencode_args(p: &Proc) -> Option<Vec<&str>> {
+    let tokens = command_tokens(p);
+    let first = tokens.first()?;
+    let first_name = word_name(first);
+    let start = if is_interpreter(&first_name) {
+        let second = tokens.get(1)?;
+        if word_name(second) != "opencode" {
+            return None;
+        }
+        2usize
+    } else {
+        if first_name != "opencode" {
+            return None;
+        }
+        1usize
     };
+    Some(tokens[start..].to_vec())
+}
+
+/// True when `p` runs `opencode` (not `opencode-pty`, and not the `serve` subcommand).
+fn is_non_serve_opencode(p: &Proc) -> bool {
+    opencode_args(p).is_some_and(|args| args.first().is_none_or(|sub| *sub != "serve"))
+}
+
+fn is_value_flag(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-s" | "--session"
+            | "-p"
+            | "--prompt"
+            | "-m"
+            | "--model"
+            | "--agent"
+            | "--server"
+            | "--completions"
+            | "--log-level"
+            | "--replay-limit"
+            | "--format"
+            | "-f"
+            | "--file"
+            | "--title"
+    )
+}
+
+fn is_boolean_flag(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--standalone"
+            | "--auto"
+            | "-c"
+            | "--continue"
+            | "-h"
+            | "--help"
+            | "-v"
+            | "--version"
+            | "--wizard"
+            | "--print-logs"
+            | "--fork"
+            | "--replay"
+            | "--no-replay"
+            | "--archived"
+            | "--thinking"
+            | "--mini"
+    )
+}
+
+fn is_known_subcommand(word: &str) -> bool {
+    matches!(
+        word,
+        "upgrade"
+            | "update"
+            | "uninstall"
+            | "acp"
+            | "api"
+            | "debug"
+            | "auth"
+            | "mcp"
+            | "plugin"
+            | "models"
+            | "stats"
+            | "mini"
+            | "run"
+            | "session"
+            | "service"
+            | "reload"
+            | "machine"
+            | "pair"
+            | "serve"
+            | "attach"
+            | "web"
+    )
+}
+
+/// Computes the effective normalized directory of an OpenCode pane (`opencode [flags] [<directory>]`),
+/// resolving any positional directory against `pane_cwd`. Returns `None` when conservative parsing is unsure.
+fn effective_dir(pane_cwd: &str, ap: &Proc) -> Option<String> {
+    let args = opencode_args(ap)?;
+    let mut i = 0usize;
+    let mut after_double_dash = false;
+    let mut dir_arg: Option<&str> = None;
+    let mut seen_mini = false;
+    while i < args.len() {
+        let t = args[i];
+        if !after_double_dash {
+            if t == "--" {
+                after_double_dash = true;
+                i += 1;
+                continue;
+            }
+            if t.starts_with('-') {
+                if is_value_flag(t) {
+                    if i + 1 >= args.len() {
+                        return None;
+                    }
+                    i += 2;
+                    continue;
+                }
+                if let Some((flag, _)) = t.split_once('=') {
+                    if is_value_flag(flag) || flag == "--worktree" {
+                        i += 1;
+                        continue;
+                    }
+                    return None;
+                }
+                if is_boolean_flag(t) {
+                    i += 1;
+                    continue;
+                }
+                return None;
+            }
+            if dir_arg.is_none() && !seen_mini {
+                if t == "mini" {
+                    seen_mini = true;
+                    i += 1;
+                    continue;
+                }
+                if is_known_subcommand(t) {
+                    return None;
+                }
+            }
+        }
+        if seen_mini || dir_arg.is_some() {
+            return None;
+        }
+        dir_arg = Some(t);
+        i += 1;
+    }
+    match dir_arg {
+        Some(d) => {
+            let resolved = if d == "~" || d.starts_with("~/") || Path::new(d).is_absolute() {
+                d.to_string()
+            } else {
+                Path::new(pane_cwd).join(d).to_string_lossy().into_owned()
+            };
+            Some(norm_dir(&resolved))
+        }
+        None => Some(norm_dir(pane_cwd)),
+    }
+}
+
+/// Extracts `-s <id>` / `--session <id>` / `--session=<id>` from the agent process's argv.
+fn argv_session_seed(p: &Proc) -> Option<String> {
+    let tokens = command_tokens(p);
     let mut i = 0;
     while i < tokens.len() {
         let t = tokens[i];
@@ -164,17 +299,19 @@ fn valid_root_for_cwd(root: &SessionRow, pane_cwd_norm: &str) -> bool {
 
 fn evidence_root<'a>(
     ap: &Proc,
-    pane_cwd_norm: &str,
+    pane_dir_norm: Option<&str>,
     procs: &[Proc],
     agent_pids: &HashSet<i32>,
     by_id: &'a HashMap<&str, &'a SessionRow>,
 ) -> Option<&'a SessionRow> {
+    let pane_dir_norm = pane_dir_norm?;
     let tid = env_value_last(&ap.line, "HC_TERMINAL_ID")?;
     let sock = env_value_last(&ap.line, "HC_TERMINAL_SOCKET")?;
+    let earliest = ap.start.checked_sub_signed(Duration::seconds(1)).unwrap_or(ap.start);
 
     let mut matches: Vec<(&Proc, String)> = Vec::new();
     for p in procs {
-        if agent_pids.contains(&p.pid) {
+        if agent_pids.contains(&p.pid) || p.start < earliest {
             continue;
         }
         if env_value_last(&p.line, "HC_TERMINAL_ID").as_deref() != Some(tid.as_str()) {
@@ -196,7 +333,7 @@ fn evidence_root<'a>(
         if p.start.timestamp() != max_sec {
             continue;
         }
-        let root = resolve_root(&sid, by_id).filter(|r| valid_root_for_cwd(r, pane_cwd_norm))?;
+        let root = resolve_root(&sid, by_id).filter(|r| valid_root_for_cwd(r, pane_dir_norm))?;
         match chosen {
             None => chosen = Some(root),
             Some(prev) if prev.id == root.id => {}
@@ -217,9 +354,16 @@ pub fn pick_all(
         by_id.insert(s.id.as_str(), s);
     }
 
-    let cwds: Vec<String> = panes.iter().map(|p| norm_dir(&p.cwd)).collect();
+    let eff_dirs: Vec<Option<String>> = panes
+        .iter()
+        .map(|p| match p.agent_proc.as_ref() {
+            Some(ap) => effective_dir(&p.cwd, ap),
+            None => Some(norm_dir(&p.cwd)),
+        })
+        .collect();
+    let any_unknown_dir = eff_dirs.iter().any(Option::is_none);
     let mut cwd_counts: HashMap<&str, usize> = HashMap::new();
-    for c in &cwds {
+    for c in eff_dirs.iter().flatten() {
         *cwd_counts.entry(c.as_str()).or_insert(0) += 1;
     }
 
@@ -257,7 +401,7 @@ pub fn pick_all(
             notes[idx] = Some(NO_PROCESS_NOTE.into());
             continue;
         };
-        if let Some(root) = evidence_root(ap, &cwds[idx], procs, &agent_pids, &by_id) {
+        if let Some(root) = evidence_root(ap, eff_dirs[idx].as_deref(), procs, &agent_pids, &by_id) {
             if taken.contains(&root.id) {
                 c6_conflict[idx] = true;
                 notes[idx] = Some(AMBIGUOUS_NOTE.into());
@@ -276,9 +420,12 @@ pub fn pick_all(
         let Some(ap) = panes[idx].agent_proc.as_ref() else {
             continue;
         };
-        let cwd = &cwds[idx];
-        let single_pane_here = cwd_counts.get(cwd.as_str()).copied().unwrap_or(0) == 1;
-        let guards_hold = no_outside_opencode && single_pane_here;
+        let Some(cwd) = eff_dirs[idx].as_deref() else {
+            notes[idx] = Some(AMBIGUOUS_NOTE.into());
+            continue;
+        };
+        let single_pane_here = cwd_counts.get(cwd).copied().unwrap_or(0) == 1;
+        let guards_hold = no_outside_opencode && single_pane_here && !any_unknown_dir;
         let agent_start_ms = ap.start.timestamp_millis();
 
         // (b) Sticky (with /new override when guards hold).
