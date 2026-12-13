@@ -102,28 +102,45 @@ impl ConversationParser {
                 let Some(id) = json::str_(data.get("toolCallId")).filter(|s| !s.is_empty()) else {
                     return;
                 };
-                let parsed_args;
-                let input = match data.get("arguments") {
-                    Some(Value::Object(m)) => m,
-                    Some(Value::String(s)) => {
-                        parsed_args = json::parse_obj(s).unwrap_or_default();
-                        &parsed_args
-                    }
-                    _ => empty,
+                let name = match (
+                    json::str_(data.get("mcpServerName")).filter(|s| !s.is_empty()),
+                    json::str_(data.get("mcpToolName")).filter(|s| !s.is_empty()),
+                ) {
+                    (Some(server), Some(tool)) => format!("mcp__{server}__{tool}"),
+                    _ => copilot_tool(json::str_(data.get("toolName")).unwrap_or("tool")),
                 };
-                let name = copilot_tool(json::str_(data.get("toolName")).unwrap_or("tool"));
+                let parsed_args;
+                let mut raw_arg = None;
+                let input_obj = match data.get("arguments") {
+                    Some(Value::Object(m)) => Some(m),
+                    Some(Value::String(s)) => {
+                        parsed_args = json::parse_obj(s);
+                        if parsed_args.is_none() {
+                            raw_arg = Some(s.as_str());
+                        }
+                        parsed_args.as_ref()
+                    }
+                    _ => Some(empty),
+                };
+                let (sum, input_str, cmd) = if let Some(m) = input_obj {
+                    (
+                        summary(&name, m),
+                        pretty_json_cut(m),
+                        command_text(&name, m),
+                    )
+                } else {
+                    let raw = raw_arg.unwrap_or("");
+                    let sum = text::first_line(raw)
+                        .map(|l| text::prefix(text::trim(l), 200).to_string())
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or_else(|| name.clone());
+                    (sum.clone(), cut(raw), sum)
+                };
                 if self.run.is_empty() {
                     self.run_key = bid.clone();
                 }
-                let call =
-                    ToolCall::new(id, &name, &summary(&name, input), &pretty_json_cut(input));
-                self.open_call(
-                    id,
-                    &name,
-                    label(&name),
-                    Some(command_text(&name, input)),
-                    call,
-                );
+                let call = ToolCall::new(id, &name, &sum, &input_str);
+                self.open_call(id, &name, label(&name), Some(cmd), call);
             }
             Some("tool.execution_complete") => {
                 let Some(id) = json::str_(data.get("toolCallId")).filter(|s| !s.is_empty()) else {
@@ -131,7 +148,11 @@ impl ConversationParser {
                 };
                 let success = json::bool_(data.get("success")).unwrap_or(true);
                 let out = json::obj(data.get("result"))
-                    .and_then(|r| json::str_(r.get("content")))
+                    .and_then(|r| {
+                        json::str_(r.get("detailedContent"))
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| json::str_(r.get("content")))
+                    })
                     .or_else(|| {
                         json::obj(data.get("error")).and_then(|e| json::str_(e.get("message")))
                     })
