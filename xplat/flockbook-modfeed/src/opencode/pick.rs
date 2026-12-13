@@ -307,7 +307,10 @@ fn evidence_root<'a>(
     let pane_dir_norm = pane_dir_norm?;
     let tid = env_value_last(&ap.line, "HC_TERMINAL_ID")?;
     let sock = env_value_last(&ap.line, "HC_TERMINAL_SOCKET")?;
-    let earliest = ap.start.checked_sub_signed(Duration::seconds(1)).unwrap_or(ap.start);
+    let earliest = ap
+        .start
+        .checked_sub_signed(Duration::seconds(1))
+        .unwrap_or(ap.start);
 
     let mut matches: Vec<(&Proc, String)> = Vec::new();
     for p in procs {
@@ -401,7 +404,8 @@ pub fn pick_all(
             notes[idx] = Some(NO_PROCESS_NOTE.into());
             continue;
         };
-        if let Some(root) = evidence_root(ap, eff_dirs[idx].as_deref(), procs, &agent_pids, &by_id) {
+        if let Some(root) = evidence_root(ap, eff_dirs[idx].as_deref(), procs, &agent_pids, &by_id)
+        {
             if taken.contains(&root.id) {
                 c6_conflict[idx] = true;
                 notes[idx] = Some(AMBIGUOUS_NOTE.into());
@@ -1305,7 +1309,14 @@ mod tests {
             &s_unk,
             &HashSet::new(),
         );
-        assert_eq!(r4[1].session_id, None, "heuristic (c) refused when another pane's dir is unknown");
-        assert_eq!(r4[2].session_id.as_deref(), Some("ses_old_z"), "/new override refused when another pane's dir is unknown");
+        assert_eq!(
+            r4[1].session_id, None,
+            "heuristic (c) refused when another pane's dir is unknown"
+        );
+        assert_eq!(
+            r4[2].session_id.as_deref(),
+            Some("ses_old_z"),
+            "/new override refused when another pane's dir is unknown"
+        );
     }
 }

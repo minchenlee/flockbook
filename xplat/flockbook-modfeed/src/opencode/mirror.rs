@@ -690,6 +690,25 @@ fn hard_err(err: DbError) -> SyncStatus {
     }
 }
 
+fn db_err(err: DbError, dir: &Path, sid: &str, state: &State) -> SyncStatus {
+    if err.is_transient() {
+        let prev = prev_existing_path(dir, sid, state);
+        let entry = state
+            .building
+            .as_ref()
+            .map(|b| intended_path(dir, sid, b.gen))
+            .or_else(|| prev.clone())
+            .unwrap_or_else(|| intended_path(dir, sid, 1));
+        return SyncStatus {
+            path: prev.clone(),
+            note: prev.is_none().then(|| "reading this chat…".into()),
+            hard_error: false,
+            entry_path: Some(entry),
+        };
+    }
+    hard_err(err)
+}
+
 pub fn sync(sid: &str, db_path: &Path, dir: &Path, db: &dyn Db, now_ms: i64) -> SyncStatus {
     sync_with_page_size(sid, db_path, dir, db, now_ms, DEFAULT_PAGE_SIZE)
 }
@@ -754,14 +773,14 @@ pub fn sync_with_page_size(
 
     let sess = match db.session(sid) {
         Ok(Some(s)) => s,
-        Ok(None) => return hard_err(DbError::OpenFailed("session not found".into())),
-        Err(e) => return hard_err(e),
+        Ok(None) => return hard_err(DbError::SessionNotFound),
+        Err(e) => return db_err(e, dir, sid, &state),
     };
     let session_busy = is_session_busy(&sess);
     let revert_seq = match revert_message_id(sess.revert.as_deref()) {
         Some(mid) => match db.message_seq(sid, &mid) {
             Ok(s) => s,
-            Err(e) => return hard_err(e),
+            Err(e) => return db_err(e, dir, sid, &state),
         },
         None => None,
     };
@@ -777,7 +796,7 @@ pub fn sync_with_page_size(
             match db.messages_from(sid, state.seq, 1) {
                 Ok(head) if head.first().is_some_and(|m| m.seq == state.seq) => {}
                 Ok(_) => need_rebuild = true,
-                Err(e) => return hard_err(e),
+                Err(e) => return db_err(e, dir, sid, &state),
             }
         }
     }
@@ -854,7 +873,7 @@ pub fn sync_with_page_size(
                     halvings += 1;
                     continue;
                 }
-                Err(e) => return hard_err(e),
+                Err(e) => return db_err(e, dir, sid, &state),
             };
 
             let next_raw_seq = raw_msgs.get(build.page_size).map(|m| m.seq);
@@ -881,7 +900,7 @@ pub fn sync_with_page_size(
                         halvings += 1;
                         continue;
                     }
-                    Err(e) => return hard_err(e),
+                    Err(e) => return db_err(e, dir, sid, &state),
                 }
             } else {
                 Vec::new()
@@ -973,7 +992,7 @@ pub fn sync_with_page_size(
     };
     let mut out = Vec::new();
     if let Err(e) = refresh_open_and_late(db, &mut cur, &mut out) {
-        return hard_err(e);
+        return db_err(e, dir, sid, &state);
     }
 
     let mut next_seq = if state.seq >= 0 { state.seq } else { 0 };
@@ -989,7 +1008,7 @@ pub fn sync_with_page_size(
                 halvings += 1;
                 continue;
             }
-            Err(e) => return hard_err(e),
+            Err(e) => return db_err(e, dir, sid, &state),
         };
         let next_raw_seq = raw_msgs.get(cur_page_size).map(|m| m.seq);
         let mut msgs = raw_msgs;
@@ -1014,7 +1033,7 @@ pub fn sync_with_page_size(
                     halvings += 1;
                     continue;
                 }
-                Err(e) => return hard_err(e),
+                Err(e) => return db_err(e, dir, sid, &state),
             }
         } else {
             Vec::new()
@@ -1857,10 +1876,45 @@ mod tests {
         let schema = format!(
             "{}{}{}{}{}",
             crate::opencode::testdb::SCHEMA,
-            crate::opencode::testdb::session("ses_real1", None, "/w/r", 1000, 3000, None, Some(2000), Some(3000), None),
-            crate::opencode::testdb::message("msg_1", "ses_real1", "user", 10, 1000, 1000, r#"{"time":{"created":1000},"text":"hello","files":[],"agents":[]}"#),
-            crate::opencode::testdb::message("msg_2", "ses_real1", "assistant", 20, 2000, 3000, r#"{"time":{"created":2000,"completed":3000},"model":{"providerID":"anthropic","id":"claude-opus-4"},"content":[]}"#),
-            crate::opencode::testdb::part("msg_2", "ses_real1", 0, "text", None, 2000, 2000, r#"{"type":"text","text":"world"}"#),
+            crate::opencode::testdb::session(
+                "ses_real1",
+                None,
+                "/w/r",
+                1000,
+                3000,
+                None,
+                Some(2000),
+                Some(3000),
+                None
+            ),
+            crate::opencode::testdb::message(
+                "msg_1",
+                "ses_real1",
+                "user",
+                10,
+                1000,
+                1000,
+                r#"{"time":{"created":1000},"text":"hello","files":[],"agents":[]}"#
+            ),
+            crate::opencode::testdb::message(
+                "msg_2",
+                "ses_real1",
+                "assistant",
+                20,
+                2000,
+                3000,
+                r#"{"time":{"created":2000,"completed":3000},"model":{"providerID":"anthropic","id":"claude-opus-4"},"content":[]}"#
+            ),
+            crate::opencode::testdb::part(
+                "msg_2",
+                "ses_real1",
+                0,
+                "text",
+                None,
+                2000,
+                2000,
+                r#"{"type":"text","text":"world"}"#
+            ),
         );
         let out = std::process::Command::new(sqlite)
             .args(["-init", "/dev/null", "-batch", "-bail"])
@@ -2071,7 +2125,8 @@ mod tests {
             d.parts.push(text_part("msg_1", 2, "after notice"));
             d.messages[0].completed = Some(2500);
             d.messages.push(asst_msg("msg_3", 30, 3000, None));
-            d.messages.push(other_msg("msg_4", 40, 3500, "model-switched"));
+            d.messages
+                .push(other_msg("msg_4", 40, 3500, "model-switched"));
             d.parts.push(text_part("msg_3", 0, "draft"));
         }
         let _ = sync("ses_1", &db_file, &mdir, &db, 4000);
@@ -2179,7 +2234,11 @@ mod tests {
         let s = sync("ses_cmp1", &db_file, &mdir, &db, 5000);
         let p = s.path.unwrap();
         let items = parse_mirror(&p);
-        assert_eq!(items.len(), 1, "only completed compaction emits status: {items:?}");
+        assert_eq!(
+            items.len(),
+            1,
+            "only completed compaction emits status: {items:?}"
+        );
         assert!(matches!(&items[0].kind, ItemKind::Status(t) if t == "Context compacted"));
         assert_eq!(items[0].id, "oc-msg_2");
     }
@@ -2250,8 +2309,7 @@ mod tests {
         let s1 = sync("ses_1", &db_file, &mdir, &db, 2000);
         let p1 = s1.path.unwrap();
 
-        shared.lock().unwrap().fail_with =
-            Some(DbError::OpenFailed("database is locked".into()));
+        shared.lock().unwrap().fail_with = Some(DbError::OpenFailed("database is locked".into()));
         let s2 = sync("ses_1", &db_file, &mdir, &db, 4000);
         assert!(!s2.hard_error, "busy error must be transient");
         assert_eq!(s2.path.as_deref(), Some(p1.as_str()));

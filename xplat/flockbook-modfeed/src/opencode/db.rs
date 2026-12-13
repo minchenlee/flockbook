@@ -26,6 +26,7 @@ pub enum DbError {
     NotSupported,
     NotFound,
     OpenFailed(String),
+    SessionNotFound,
     CapExceeded,
 }
 
@@ -34,7 +35,23 @@ impl DbError {
         match self {
             DbError::NotSupported => "OpenCode is not supported on this OS yet",
             DbError::NotFound => "sqlite3 was not found",
+            DbError::SessionNotFound => "cannot find this session in OpenCode's database",
             DbError::OpenFailed(_) | DbError::CapExceeded => "cannot open OpenCode's database",
+        }
+    }
+
+    /// True for transient query errors (timeout, busy/locked DB) that should not drop a sticky session.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            DbError::OpenFailed(msg) => !matches!(
+                msg.as_str(),
+                "database path must be absolute"
+                    | "database file does not exist"
+                    | "invalid session id"
+                    | "invalid id"
+                    | "session not found"
+            ),
+            _ => false,
         }
     }
 }
@@ -675,12 +692,65 @@ mod tests {
         let schema = format!(
             "{}{}{}{}{}{}",
             crate::opencode::testdb::SCHEMA,
-            crate::opencode::testdb::session("ses_root", None, "/work/repo", 1000, 5000, None, Some(4000), Some(4500), Some(r#"{"messageID":"msg_2"}"#)),
-            crate::opencode::testdb::session("ses_sub", Some("ses_root"), "/work/repo", 2000, 3000, None, None, None, None),
-            crate::opencode::testdb::message("msg_1", "ses_root", "user", 10, 1000, 1000, r#"{"time":{"created":1001},"text":"hi","files":["a.rs"],"agents":[]}"#),
-            crate::opencode::testdb::message("msg_2", "ses_root", "assistant", 25, 2000, 2500, r#"{"time":{"created":2000,"completed":2500},"model":{"providerID":"openai","id":"gpt-5"},"content":[]}"#),
-            crate::opencode::testdb::part("msg_2", "ses_root", 0, "text", None, 2000, 2000, r#"{"type":"text","text":"Working"}"#)
-                + &crate::opencode::testdb::part("msg_2", "ses_root", 1, "tool", Some("functions.bash:0"), 2100, 2200, r#"{"type":"tool","id":"functions.bash:0","name":"bash","state":{"status":"completed","input":{"command":"pwd"},"content":[{"type":"text","text":"/work/repo"}]},"time":{"created":2100,"ran":2150,"completed":2200}}"#),
+            crate::opencode::testdb::session(
+                "ses_root",
+                None,
+                "/work/repo",
+                1000,
+                5000,
+                None,
+                Some(4000),
+                Some(4500),
+                Some(r#"{"messageID":"msg_2"}"#)
+            ),
+            crate::opencode::testdb::session(
+                "ses_sub",
+                Some("ses_root"),
+                "/work/repo",
+                2000,
+                3000,
+                None,
+                None,
+                None,
+                None
+            ),
+            crate::opencode::testdb::message(
+                "msg_1",
+                "ses_root",
+                "user",
+                10,
+                1000,
+                1000,
+                r#"{"time":{"created":1001},"text":"hi","files":["a.rs"],"agents":[]}"#
+            ),
+            crate::opencode::testdb::message(
+                "msg_2",
+                "ses_root",
+                "assistant",
+                25,
+                2000,
+                2500,
+                r#"{"time":{"created":2000,"completed":2500},"model":{"providerID":"openai","id":"gpt-5"},"content":[]}"#
+            ),
+            crate::opencode::testdb::part(
+                "msg_2",
+                "ses_root",
+                0,
+                "text",
+                None,
+                2000,
+                2000,
+                r#"{"type":"text","text":"Working"}"#
+            ) + &crate::opencode::testdb::part(
+                "msg_2",
+                "ses_root",
+                1,
+                "tool",
+                Some("functions.bash:0"),
+                2100,
+                2200,
+                r#"{"type":"tool","id":"functions.bash:0","name":"bash","state":{"status":"completed","input":{"command":"pwd"},"content":[{"type":"text","text":"/work/repo"}]},"time":{"created":2100,"ran":2150,"completed":2200}}"#
+            ),
         );
         let out = std::process::Command::new(sqlite)
             .args(["-init", "/dev/null", "-batch", "-bail"])

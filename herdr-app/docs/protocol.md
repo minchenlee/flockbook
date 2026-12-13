@@ -241,7 +241,7 @@ into PNG). Pastes older than a day in that folder are removed; other files never
 |---|---|
 | `agent` | The agent kind: `claude`, `codex`, `pi`, `omp`, `cursor`, `grok`, `opencode`, … |
 | `path` | The session log (or OpenCode mirror), or `null` when none was found yet (then `splice` has `count` 0). |
-| `note` | Optional short explanation when `path` is `null` (for example `"needs a cache folder"`, `"sqlite3 was not found"`, `"cannot open OpenCode's database"`, `"OpenCode is not supported on this OS yet"`, `"several OpenCode sessions here; cannot tell which one is this pane's"`, or `"reading this chat…"`). |
+| `note` | Optional short explanation when `path` is `null`: `"needs a cache folder"`, `"sqlite3 was not found"`, `"cannot open OpenCode's database"`, `"cannot find this session in OpenCode's database"`, `"OpenCode is not supported on this OS yet"`, `"cannot find OpenCode's process"`, `"several OpenCode sessions here; cannot tell which one is this pane's"`, or `"reading this chat…"`. |
 | `start`, `size` | The byte range read: from `start` (a line start) to `size`. |
 | `cursor` | Opaque. Pass it back as `--cursor` on the next `feed` for this terminal. |
 | `model` | The model the log names last, when known. |
@@ -797,13 +797,14 @@ machine the text goes as it is.
 
 OpenCode stores sessions in SQLite (`$XDG_DATA_HOME/opencode/opencode.db`, else `~/.local/share/opencode/opencode.db`).
 
-- **Read-only `sqlite3` runner** (Unix only; non-Unix reports `"OpenCode is not supported on this OS yet"`): runs the first existing of `/usr/bin/sqlite3`, `/opt/homebrew/bin/sqlite3`, `/usr/local/bin/sqlite3` (the Homebrew locations are user-writable on macOS) with argv `-init /dev/null -batch -bail -safe -readonly -json <db path>`, cleared environment (`LC_ALL=C`), SQL over stdin containing only integers and validated IDs (`^(ses|msg|prt|call)?[A-Za-z0-9_-]{1,64}$`), a 10 s timeout, and a 32 MB stdout cap. Linux hosts without `sqlite3` get `"sqlite3 was not found"`.
-- **Mirror files**: written under `<cache dir>/opencode/` (`0700` dir, `0600` files) as `<sid>.<gen>.jsonl` (append-only JSONL mirror built via `<sid>.<gen>.jsonl.tmp` and renamed; only current and previous generations are kept), `<sid>.state`, and `<sid>.lock` (exclusive lock held during sync, 3 s wait). Sessions unused for 14 days are pruned best-effort. The mirror is a second copy of the conversation in the cache folder.
+- **Read-only `sqlite3` runner** (Unix only; non-Unix reports `"OpenCode is not supported on this OS yet"`): runs the first existing of `/usr/bin/sqlite3`, `/opt/homebrew/bin/sqlite3`, `/usr/local/bin/sqlite3` (the Homebrew locations are user-writable on macOS) with argv `-init /dev/null -batch -bail -safe -readonly -json <db path>`, cleared environment (`LC_ALL=C`), SQL over stdin containing only integers and validated IDs (`^(ses|msg|prt|call)?[A-Za-z0-9_-]{1,64}$`), a 10 s timeout, and a 32 MB stdout cap. Linux hosts without `sqlite3` get `"sqlite3 was not found"`; missing or unreadable databases get `"cannot open OpenCode's database"`; missing sessions get `"cannot find this session in OpenCode's database"`.
+- **Mirror files**: written under `<cache dir>/opencode/` (`0700` dir, `0600` files) as `<sid>.<gen>.jsonl` (append-only JSONL mirror built via `<sid>.<gen>.jsonl.tmp` and renamed; only current and previous generations are kept; missing `--cache` reports `"needs a cache folder"`, and deferred or in-progress builds report `"reading this chat…"`), `<sid>.state`, and `<sid>.lock` (exclusive lock held during sync, 3 s wait). Sessions unused for 14 days are pruned best-effort. The mirror is a second copy of the conversation in the cache folder.
+- **Process & session notes**: missing pane agent processes report `"cannot find OpenCode's process"`, and unresolvable multi-session ambiguity reports `"several OpenCode sessions here; cannot tell which one is this pane's"`.
 - **Limits**:
   - A pane that has not run a tool shows nothing unless it is the only OpenCode pane in its folder, no OpenCode client runs outside herdr, and exactly one new session exists there.
   - HTTP-only and desktop OpenCode clients are invisible to the single-pane heuristic.
   - Session switches follow within ~30 s (or when the agent restarts / a tool subprocess carries `HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`, and `OPENCODE_SESSION_ID`).
-  - Assistant reply text appears when its part is done (not streamed token-by-token).
+  - Assistant reply text appears when its part is done (not streamed token-by-token); `file` items in tool results render as `[file: <name>]`.
 
 ## Changing this protocol
 

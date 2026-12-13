@@ -102,7 +102,15 @@ pub fn session(
 }
 
 /// `ty` goes in the `type` column; `data` is the JSON blob WITHOUT a `type` key, as the real database stores it.
-pub fn message(id: &str, sid: &str, ty: &str, seq: i64, created: i64, updated: i64, data: &str) -> String {
+pub fn message(
+    id: &str,
+    sid: &str,
+    ty: &str,
+    seq: i64,
+    created: i64,
+    updated: i64,
+    data: &str,
+) -> String {
     format!(
         "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES ({}, {}, {}, {}, {}, {}, {});\n",
         q(id),
@@ -116,7 +124,16 @@ pub fn message(id: &str, sid: &str, ty: &str, seq: i64, created: i64, updated: i
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn part(msg: &str, sid: &str, ordinal: i64, ty: &str, call_id: Option<&str>, created: i64, updated: i64, data: &str) -> String {
+pub fn part(
+    msg: &str,
+    sid: &str,
+    ordinal: i64,
+    ty: &str,
+    call_id: Option<&str>,
+    created: i64,
+    updated: i64,
+    data: &str,
+) -> String {
     format!(
         "INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES ({}, {}, {}, {}, {}, {}, {}, {});\n",
         q(msg),

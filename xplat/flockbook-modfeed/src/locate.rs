@@ -31,6 +31,8 @@ pub struct Cache {
     /// terminal → the rows the last `feed` printed.
     #[serde(default)]
     pub feeds: BTreeMap<String, feed::State>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub notes: BTreeMap<String, String>,
 }
 
 pub struct Found {
@@ -210,6 +212,12 @@ fn look(terminal: &str, ws: &[Workspace], resolver: &mut SessionResolver, cache_
     Ok(Found { pane, path, note: None, cached: false })
 }
 
+fn sticky_opencode_path(was: Option<&Entry>, pane: &Pane) -> Option<String> {
+    let was = was?;
+    let wp = was.path.as_deref()?;
+    same_agent(was, pane, "opencode", wp).then(|| wp.to_string())
+}
+
 fn refresh_opencode(
     tid: &str,
     entry: &Entry,
@@ -219,20 +227,42 @@ fn refresh_opencode(
     now_s: f64,
 ) -> (Option<String>, Option<String>) {
     let Some(ep) = entry.path.as_deref() else {
-        return (None, None);
+        return (None, cache.notes.get(tid).cloned());
     };
     let now_ms = (now_s * 1000.0) as i64;
     let st = mirror::refresh(ep, cache_path, &|p| Ok(sources.db(p)), now_ms);
+    let prev_note = cache.notes.get(tid).cloned();
+    let next_note = if st.path.is_none() { st.note.clone() } else { None };
     if st.hard_error {
         if let Some(slot) = cache.entries.get_mut(tid) {
             slot.path = None;
         }
+        match next_note {
+            Some(n) => {
+                cache.notes.insert(tid.to_string(), n);
+            }
+            None => {
+                cache.notes.remove(tid);
+            }
+        }
         write_cache(cache, cache_path);
         return (None, st.note);
     }
-    if st.entry_path.as_deref() != Some(ep) {
-        if let Some(slot) = cache.entries.get_mut(tid) {
-            slot.path = st.entry_path;
+    let path_changed = st.entry_path.as_deref() != Some(ep);
+    let note_changed = prev_note != next_note;
+    if path_changed || note_changed {
+        if path_changed {
+            if let Some(slot) = cache.entries.get_mut(tid) {
+                slot.path = st.entry_path;
+            }
+        }
+        match next_note {
+            Some(n) => {
+                cache.notes.insert(tid.to_string(), n);
+            }
+            None => {
+                cache.notes.remove(tid);
+            }
         }
         write_cache(cache, cache_path);
     }
@@ -325,11 +355,13 @@ fn resolve_opencode(
                 p.terminal_id.clone(),
                 Entry { kind: "opencode".into(), cwd: p.cwd.clone(), pids: p.process_ids.clone(), process: pane_process(p).map(String::from), path: None, checked: now_s },
             );
+            next.notes.insert(p.terminal_id.clone(), "needs a cache folder".into());
             oc_results.insert(p.terminal_id.clone(), (None, Some("needs a cache folder".into())));
         }
         return;
     };
 
+    let budget_start = Instant::now();
     let home = session_log::home_dir();
     let now_ms = (now_s * 1000.0) as i64;
 
@@ -348,23 +380,19 @@ fn resolve_opencode(
             herdr_core::resolver::hc_agent_process(&p.process_ids, "opencode", procs)
         };
         let dp = ap.as_ref().map(|a| db::db_path(&a.line, &home));
-        let prev_session = cache.entries.get(&p.terminal_id).and_then(|was| {
-            let wp = was.path.as_deref()?;
-            same_agent(was, p, "opencode", wp)
-                .then(|| mirror::parse_mirror_path(wp).map(|(_, sid, _)| sid))
-                .flatten()
-        });
+        let prev_session = sticky_opencode_path(cache.entries.get(&p.terminal_id), p)
+            .and_then(|wp| mirror::parse_mirror_path(&wp).map(|(_, sid, _)| sid));
         metas.push(PaneMeta { pane: p, agent_proc: ap, db_path: dp, prev_session });
     }
 
     // Query sessions per distinct DB path (typically one DB for all panes).
-    let mut sessions_by_db: HashMap<PathBuf, Result<Vec<db::SessionRow>, String>> = HashMap::new();
+    let mut sessions_by_db: HashMap<PathBuf, Result<Vec<db::SessionRow>, db::DbError>> = HashMap::new();
     let mut all_sessions: Vec<db::SessionRow> = Vec::new();
     let mut seen_sids: HashSet<String> = HashSet::new();
     for m in &metas {
         let Some(ref dp) = m.db_path else { continue };
         if !sessions_by_db.contains_key(dp) {
-            let res = sources.db(dp).sessions().map_err(|e| e.note().to_string());
+            let res = sources.db(dp).sessions();
             if let Ok(ref rows) = res {
                 for r in rows {
                     if seen_sids.insert(r.id.clone()) {
@@ -380,12 +408,28 @@ fn resolve_opencode(
     let mut pick_indices: Vec<usize> = Vec::new();
     for (i, m) in metas.iter().enumerate() {
         if let Some(ref dp) = m.db_path {
-            if let Some(Err(note)) = sessions_by_db.get(dp) {
-                next.entries.insert(
-                    m.pane.terminal_id.clone(),
-                    Entry { kind: "opencode".into(), cwd: m.pane.cwd.clone(), pids: m.pane.process_ids.clone(), process: pane_process(m.pane).map(String::from), path: None, checked: now_s },
-                );
-                oc_results.insert(m.pane.terminal_id.clone(), (None, Some(note.clone())));
+            if let Some(Err(err)) = sessions_by_db.get(dp) {
+                if err.is_transient() {
+                    let sticky = sticky_opencode_path(cache.entries.get(&m.pane.terminal_id), m.pane);
+                    let existing = sticky.as_ref().filter(|ep| Path::new(ep).exists()).cloned();
+                    let note = existing.is_none().then(|| "reading this chat…".to_string());
+                    next.entries.insert(
+                        m.pane.terminal_id.clone(),
+                        Entry { kind: "opencode".into(), cwd: m.pane.cwd.clone(), pids: m.pane.process_ids.clone(), process: pane_process(m.pane).map(String::from), path: sticky, checked: now_s },
+                    );
+                    if let Some(ref n) = note {
+                        next.notes.insert(m.pane.terminal_id.clone(), n.clone());
+                    }
+                    oc_results.insert(m.pane.terminal_id.clone(), (existing, note));
+                } else {
+                    let note = err.note().to_string();
+                    next.entries.insert(
+                        m.pane.terminal_id.clone(),
+                        Entry { kind: "opencode".into(), cwd: m.pane.cwd.clone(), pids: m.pane.process_ids.clone(), process: pane_process(m.pane).map(String::from), path: None, checked: now_s },
+                    );
+                    next.notes.insert(m.pane.terminal_id.clone(), note.clone());
+                    oc_results.insert(m.pane.terminal_id.clone(), (None, Some(note)));
+                }
                 continue;
             }
         }
@@ -404,16 +448,16 @@ fn resolve_opencode(
     let mut sync_order: Vec<usize> = (0..picked.len()).collect();
     sync_order.sort_by_key(|&k| usize::from(requested_terminal != Some(picked[k].terminal_id.as_str())));
 
-    let budget_start = Instant::now();
-    for (pos, &k) in sync_order.iter().enumerate() {
+    for &k in &sync_order {
         let m = &metas[pick_indices[k]];
         let res = &picked[k];
+        let is_requested = requested_terminal == Some(res.terminal_id.as_str());
         let mut entry_path = None;
         let mut found_path = None;
         let mut note = res.note.clone();
 
         if let (Some(sid), Some(dp)) = (res.session_id.as_deref(), m.db_path.as_deref()) {
-            if pos == 0 || budget_start.elapsed() < Duration::from_secs(3) {
+            if is_requested || budget_start.elapsed() < Duration::from_secs(3) {
                 let db = sources.db(dp);
                 let st = mirror::sync(sid, dp, &dir, db.as_ref(), now_ms);
                 if st.hard_error {
@@ -437,6 +481,11 @@ fn resolve_opencode(
             m.pane.terminal_id.clone(),
             Entry { kind: "opencode".into(), cwd: m.pane.cwd.clone(), pids: m.pane.process_ids.clone(), process: pane_process(m.pane).map(String::from), path: entry_path, checked: now_s },
         );
+        if found_path.is_none() {
+            if let Some(ref n) = note {
+                next.notes.insert(m.pane.terminal_id.clone(), n.clone());
+            }
+        }
         oc_results.insert(m.pane.terminal_id.clone(), (found_path, note));
     }
 }
@@ -494,7 +543,7 @@ pub fn all_with(ws: &[Workspace], resolver: &mut SessionResolver, cache_path: Op
                         (existing, note)
                     }
                 }
-                _ => (None, None),
+                _ => (None, cache.notes.get(&p.terminal_id).cloned()),
             };
             out.push(Found { pane: p.clone(), path, note, cached: true });
         } else {
