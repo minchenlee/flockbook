@@ -545,6 +545,8 @@ struct SearchView: View {
         // The Flockbook commands that match, under the tabs (the mod's ⌘K palette lists the same).
         let commands = Palette.matching(model.searchText)
         List(selection: $selection) {
+         // Each kind under its header, as the mod's palette; a kind with no match has none.
+         if !hits.isEmpty { Section("Tabs") {
           ForEach(hits) { h in
             HStack(spacing: 8) {
                 StatusGlyph(status: h.tab.status)
@@ -559,6 +561,8 @@ struct SearchView: View {
             .listRowInsets(EdgeInsets(top: 0, leading: ScreenColumn.margin(area.width) + 8, bottom: 0, trailing: ScreenColumn.margin(area.width) + 8))
             .tag(h.id)
           }
+         } }
+         if !commands.isEmpty { Section("Commands") {
           ForEach(commands) { c in
             HStack(spacing: 8) {
                 Image(systemName: "command").foregroundStyle(.secondary).frame(width: 16)
@@ -570,6 +574,7 @@ struct SearchView: View {
             .listRowInsets(EdgeInsets(top: 0, leading: ScreenColumn.margin(area.width) + 8, bottom: 0, trailing: ScreenColumn.margin(area.width) + 8))
             .tag(Self.commandTag + c.id)
           }
+         } }
         }
         .listStyle(.sidebar)                // the sidebar's rounded, inset selection
         .scrollContentBackground(.hidden)   // on the window surface: no lighter list panel next to the sidebar
