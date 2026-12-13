@@ -1641,3 +1641,67 @@ fn copilot_two_panes_claimed_env_and_full_scan() {
         "full scan finds matching lock beyond bounded newest folders"
     );
 }
+
+#[test]
+fn copilot_session_switch_and_ambiguous_locks() {
+    let (_t, home) = tmp();
+    let start = Utc::now() - Duration::seconds(60);
+    let make = |base: &str, sid: &str, pid: i32, lock_at: Date, ev_at: Date| -> String {
+        let d = format!("{base}/session-state/{sid}");
+        fs::create_dir_all(&d).unwrap();
+        let ev = format!("{d}/events.jsonl");
+        fs::write(&ev, "").unwrap();
+        set_mtime(&ev, ev_at);
+        let lk = format!("{d}/inuse.{pid}.lock");
+        fs::write(&lk, "").unwrap();
+        set_mtime(&lk, lock_at);
+        set_mtime(&d, lock_at);
+        ev
+    };
+
+    let base = format!("{home}/.copilot");
+    let ev1 = make(&base, "sess-1", 701, start + Duration::seconds(1), start + Duration::seconds(2));
+    let procs = vec![
+        proc_(700, 1, start, "node /opt/homebrew/bin/copilot HC_TERMINAL_ID=tsw"),
+        proc_(701, 700, start + Duration::seconds(1), "/opt/copilot/copilot"),
+    ];
+    let need = Need::new("hc:tsw", "copilot", "/w", vec![700]);
+    let mut r = resolver(|r| {
+        r.home = home.clone();
+        r.recheck = 0.0;
+    });
+    assert_eq!(r.resolve_with(std::slice::from_ref(&need), &set(&[]), &HashMap::new(), Some(&procs)).get("hc:tsw"), Some(&ev1));
+
+    // Same process switches session (/new or /resume): old lock remains, new events.jsonl is newer.
+    let ev2 = make(&base, "sess-2", 701, start + Duration::seconds(5), start + Duration::seconds(10));
+    assert_eq!(
+        r.resolve_with(std::slice::from_ref(&need), &set(&[]), &HashMap::new(), Some(&procs)).get("hc:tsw"),
+        Some(&ev2),
+        "long-lived resolver rechecks copilot and picks newer events.jsonl"
+    );
+
+    // Fresh resolver with two fresh locks for the same pid also picks the newer events.jsonl.
+    let mut r_fresh = resolver(|r| r.home = home.clone());
+    assert_eq!(
+        r_fresh.resolve_with(std::slice::from_ref(&need), &set(&[]), &HashMap::new(), Some(&procs)).get("hc:tsw"),
+        Some(&ev2),
+        "two fresh locks for same pid: newer events.jsonl wins"
+    );
+
+    // Tie within 1 s -> Ambiguous -> None (does not fall through to fallback dirs).
+    let (_t2, ch) = tmp();
+    let (_t3, home_amb) = tmp();
+    make(&ch, "tie-a", 801, start + Duration::seconds(2), start + Duration::seconds(10));
+    make(&ch, "tie-b", 801, start + Duration::seconds(2), start + Duration::seconds(10) + Duration::milliseconds(500));
+    make(&format!("{home_amb}/.copilot"), "fallback-sess", 801, start + Duration::seconds(2), start + Duration::seconds(20));
+    let amb_procs = vec![
+        proc_(800, 1, start, &format!("node /opt/homebrew/bin/copilot COPILOT_HOME={ch}")),
+        proc_(801, 800, start + Duration::seconds(1), "/opt/copilot/copilot"),
+    ];
+    let mut ra = resolver(|r| r.home = home_amb.clone());
+    assert_eq!(
+        ra.resolve_with(&[Need::new("hc:tamb", "copilot", "/w", vec![800])], &set(&[]), &HashMap::new(), Some(&amb_procs)).get("hc:tamb"),
+        None,
+        "tie within 1s is Ambiguous and returns None without falling through"
+    );
+}
