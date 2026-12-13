@@ -1125,3 +1125,117 @@ fn stable_chip_ids() {
         "stable uuid: uuidString form {a}"
     );
 }
+
+// MARK: OpenCode mirror
+
+#[test]
+fn opencode_lines_and_detector() {
+    let lines = [
+        line(json!({"oc":1,"k":"user","id":"m1","ts":1_793_670_000_500_i64,"text":"Fix the test","files":1})),
+        // Has `"type": "message"` and no `"uuid"` — must hit OpenCode before the pi detector.
+        line(json!({"oc":1,"k":"text","id":"m2:0","type":"message","ts":1_793_670_001_250_i64,"text":"Checking now.","message":{"model":"anthropic/claude-opus-4"}})),
+        line(json!({"oc":1,"k":"tool","id":"c1","name":"shell","input":{"command":"cargo test"},"ts":1_793_670_002_000_i64,"message":{"model":"anthropic/claude-opus-4"}})),
+        line(json!({"oc":1,"k":"result","id":"c1","ok":true,"output":"ok","ts":1_793_670_003_000_i64})),
+        line(json!({"oc":1,"k":"status","id":"m3","text":"Context compacted","ts":1_793_670_004_000_i64})),
+        line(json!({"oc":1,"k":"text","id":"m4:0","ts":1_793_670_005_000_i64,"text":"All good.","message":{"model":"anthropic/claude-opus-4"}})),
+    ];
+    let items = parse(&lines);
+    check!(
+        describe(&items) == ["user:Fix the test", "asst:Checking now.", "chips:Ran a command", "status", "asst:All good."],
+        "opencode basic items: {:?}",
+        describe(&items)
+    );
+    check!(ids(&items) == ["oc-m1", "oc-m2:0", "tools-oc-c1", "oc-m3", "oc-m4:0"], "opencode ids: {:?}", ids(&items));
+    check!(items[0].timestamp == Some(1_793_670_000.5), "opencode ts from ms: {:?}", items[0].timestamp);
+    check!(items[1].timestamp == Some(1_793_670_001.25), "opencode assistant ts from ms: {:?}", items[1].timestamp);
+    if let ItemKind::Status(s) = &items[3].kind {
+        check!(s == "Context compacted", "opencode status text: {s}");
+    } else {
+        panic!("expected status");
+    }
+    let calls = chip_calls(&items);
+    check!(calls.len() == 1 && calls[0].tool_name == "Bash" && calls[0].summary == "cargo test" && calls[0].output.as_deref() == Some("ok") && !calls[0].is_error, "opencode bash call: {calls:?}");
+}
+
+#[test]
+fn opencode_tools_summaries_and_pending() {
+    let lines = [
+        line(json!({"oc":1,"k":"tool","id":"c1","name":"bash","input":{"command":"ls -la"},"ts":1000})),
+        line(json!({"oc":1,"k":"result","id":"c1","ok":true,"output":"file.rs","ts":1100})),
+        line(json!({"oc":1,"k":"tool","id":"c2","name":"read","input":{"path":"/a/b.rs"},"ts":1200})),
+        line(json!({"oc":1,"k":"result","id":"c2","ok":true,"output":"fn main() {}","ts":1300})),
+        line(json!({"oc":1,"k":"tool","id":"c3","name":"write","input":{"path":"/a/c.rs","content":"hi"},"ts":1400})),
+        line(json!({"oc":1,"k":"result","id":"c3","ok":true,"output":"ok","ts":1500})),
+        line(json!({"oc":1,"k":"tool","id":"c4","name":"edit","input":{"path":"/a/d.rs","oldString":"a","newString":"b"},"ts":1600})),
+        line(json!({"oc":1,"k":"result","id":"c4","ok":true,"output":"ok","ts":1700})),
+        line(json!({"oc":1,"k":"tool","id":"c5","name":"patch","input":{"patchText":"*** Update File: a"},"ts":1800})),
+        line(json!({"oc":1,"k":"result","id":"c5","ok":true,"output":"ok","ts":1900})),
+        line(json!({"oc":1,"k":"tool","id":"c6","name":"grep","input":{"pattern":"foo"},"ts":2000})),
+        line(json!({"oc":1,"k":"result","id":"c6","ok":true,"output":"hit","ts":2100})),
+        line(json!({"oc":1,"k":"tool","id":"c7","name":"glob","input":{"pattern":"*.rs"},"ts":2200})),
+        line(json!({"oc":1,"k":"result","id":"c7","ok":true,"output":"a.rs","ts":2300})),
+        line(json!({"oc":1,"k":"tool","id":"c8","name":"webfetch","input":{"url":"https://example.com"},"ts":2400})),
+        line(json!({"oc":1,"k":"result","id":"c8","ok":true,"output":"html","ts":2500})),
+        line(json!({"oc":1,"k":"tool","id":"c9","name":"websearch","input":{"query":"rust sqlite"},"ts":2600})),
+        line(json!({"oc":1,"k":"result","id":"c9","ok":true,"output":"hits","ts":2700})),
+        line(json!({"oc":1,"k":"tool","id":"c10","name":"subagent","input":{"description":"Explore repo"},"ts":2800})),
+        line(json!({"oc":1,"k":"result","id":"c10","ok":true,"output":"done","ts":2900})),
+        line(json!({"oc":1,"k":"tool","id":"c11","name":"task","input":{"description":"Run check"},"ts":3000})),
+        line(json!({"oc":1,"k":"result","id":"c11","ok":true,"output":"done","ts":3100})),
+        line(json!({"oc":1,"k":"tool","id":"c12","name":"skill","input":{"id":"tdd"},"ts":3200})),
+        line(json!({"oc":1,"k":"result","id":"c12","ok":true,"output":"loaded","ts":3300})),
+        line(json!({"oc":1,"k":"tool","id":"c13","name":"execute","input":{"code":"return await tools.a()\n// second line"},"ts":3400})),
+        line(json!({"oc":1,"k":"result","id":"c13","ok":false,"output":"boom","ts":3500})),
+        line(json!({"oc":1,"k":"tool","id":"c14","name":"question","input":{"questions":[{"question":"Proceed?"}]},"ts":3600})),
+        line(json!({"oc":1,"k":"result","id":"c14","ok":true,"output":"yes","ts":3700})),
+        line(json!({"oc":1,"k":"tool","id":"c15","name":"github_get_issue","input":{"number":42},"ts":3800})),
+        line(json!({"oc":1,"k":"result","id":"c15","ok":true,"output":"issue","ts":3900})),
+    ];
+    let items = parse(&lines);
+    let calls = chip_calls(&items);
+    let got: Vec<(&str, &str, bool)> = calls.iter().map(|c| (c.tool_name.as_str(), c.summary.as_str(), c.is_error)).collect();
+    check!(
+        got == [
+            ("Bash", "ls -la", false),
+            ("Read", "/a/b.rs", false),
+            ("Write", "/a/c.rs", false),
+            ("Edit", "/a/d.rs", false),
+            ("Edit", "patch", false),
+            ("Grep", "foo", false),
+            ("Glob", "*.rs", false),
+            ("WebFetch", "https://example.com", false),
+            ("WebSearch", "rust sqlite", false),
+            ("Agent", "Explore repo", false),
+            ("Agent", "Run check", false),
+            ("Skill", "tdd", false),
+            ("Execute", "return await tools.a()", true),
+            ("Question", "Proceed?", false),
+            ("github_get_issue", "github_get_issue", false),
+        ],
+        "opencode tool mapping: {got:?}"
+    );
+    if let ItemKind::ToolChips(chips) = &items[0].kind {
+        check!(
+            chips.iter().any(|c| c.symbol == "terminal" && c.text == "Ran 2 commands"),
+            "opencode execute shares Bash-like label: {chips:?}"
+        );
+    } else {
+        panic!("expected ToolChips");
+    }
+
+    // String input (cut), output cut, pending call -> synthetic result -> real result overwrite, late result.
+    let mut p = ConversationParser::new();
+    p.feed(&line(json!({"oc":1,"k":"result","id":"c0","ok":true,"output":"earlier"})));
+    check!(p.late_results() == 1, "opencode late result increments late counter");
+    p.feed(&line(json!({"oc":1,"k":"tool","id":"c_open","name":"execute","input":"{\"code\":\"long...","ts":4000})));
+    check!(p.has_open_tool_use() && has_perm(&p.items()), "opencode open call is pending");
+    p.feed(&line(json!({"oc":1,"k":"result","id":"c_open","ok":false,"output":"interrupted","ts":4100})));
+    check!(!p.has_open_tool_use() && !has_perm(&p.items()), "opencode synthetic result closes call");
+    let big = "x".repeat(5000);
+    p.feed(&line(json!({"oc":1,"k":"result","id":"c_open","ok":true,"output":big,"ts":4200})));
+    let c = chip_calls(&p.items()).into_iter().find(|c| c.id == "oc-c_open").unwrap();
+    check!(
+        !c.is_error && c.output.as_deref().is_some_and(|o| o.ends_with('…') && o.len() < 4100) && c.input == "{\"code\":\"long...",
+        "opencode real result overwrites synthetic interrupted and cuts output: {c:?}"
+    );
+}

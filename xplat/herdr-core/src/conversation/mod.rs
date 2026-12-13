@@ -8,6 +8,7 @@
 mod agy;
 mod cursor;
 mod grok;
+mod opencode;
 mod pi;
 
 use std::collections::HashMap;
@@ -230,6 +231,10 @@ impl ConversationParser {
         }
         if agy::is_agy(&o) {
             self.feed_agy(&o);
+            return;
+        }
+        if opencode::is_opencode(&o) {
+            self.feed_opencode(&o);
             return;
         }
         if !o.contains_key("uuid") {
