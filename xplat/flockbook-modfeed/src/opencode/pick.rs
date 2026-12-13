@@ -1259,6 +1259,25 @@ mod tests {
     }
 
     #[test]
+    fn dot_positional_is_the_live_cwd_like_no_positional() {
+        // `chdir(".")` cannot change the directory, so `opencode .` and `opencode ./` are as known as `opencode`.
+        for cmd in [
+            "opencode . HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock",
+            "opencode ./ HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=/s.sock",
+        ] {
+            let a = proc(100, 1, 1000, cmd);
+            let s = vec![sess("ses_dot", None, "/v/sub", 1000, 1001)];
+            let r = pick_all(
+                &[pane("t1", "/v/sub", Some(a.clone()), None)],
+                &[a],
+                &s,
+                &HashSet::new(),
+            );
+            assert_eq!(r[0].session_id.as_deref(), Some("ses_dot"), "{cmd}");
+        }
+    }
+
+    #[test]
     fn positional_dir_flags_relative_argv_and_unknown_flag_conservative() {
         // Relative positional (`../w` when live cwd is `/v/sub`) must be unknown (`None`), never joined again.
         let a_rel = proc(

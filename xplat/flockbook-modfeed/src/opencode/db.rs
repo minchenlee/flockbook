@@ -1096,8 +1096,15 @@ mod tests {
             )
             .is_transient());
             assert!(classify_sqlite3_stderr(
-                "exit status: 5".into(),
-                "SQLITE_BUSY: database is busy".into(),
+                "exit status: 6".into(),
+                "Error: in prepare, database table is locked (6)".into(),
+            )
+            .is_transient());
+            // On an SQL error sqlite3 echoes a slice of the failing SQL, and our sessions query names the
+            // column `time_busy`: a renamed column must be a hard error, not a "busy" database.
+            assert!(!classify_sqlite3_stderr(
+                "exit status: 1".into(),
+                "Parse error near line 1: no such column: revertx\n  ime_updated, time_archived, time_busy, time_idle, revertx FROM session_v2 LIMI\n                                      error here ---^".into(),
             )
             .is_transient());
             assert!(!classify_sqlite3_stderr(
