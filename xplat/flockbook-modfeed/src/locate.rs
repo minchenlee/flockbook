@@ -872,7 +872,14 @@ mod opencode_tests {
         let f4 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2070.0, &src).unwrap();
         assert_eq!(f4.path.as_deref(), Some(p1.as_str()));
 
-        // 4) Hard error (missing DB file / missing sqlite3) drops the sticky path.
+        // 4) Hard error (SQL schema error / missing DB file) drops the sticky path with note.
+        src.data.lock().unwrap().fail_with =
+            Some(DbError::OpenFailed("Parse error: no such column: x".into()));
+        let f_sql = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2072.0, &src).unwrap();
+        assert_eq!(f_sql.path, None);
+        assert_eq!(f_sql.note.as_deref(), Some("cannot open OpenCode's database"));
+        assert_eq!(read_cache(Some(&cache)).entries["t1"].path, None);
+
         src.data.lock().unwrap().fail_with = Some(DbError::OpenFailed("database file does not exist".into()));
         let f5 = find_with("t1", &ws, &mut fresh_resolver(), Some(&cache), 2075.0, &src).unwrap();
         assert_eq!(f5.path, None);

@@ -1016,4 +1016,28 @@ mod tests {
         assert_eq!(parts[5].message_id, "msg_3");
         assert_eq!(parts[5].output.as_deref(), Some("part command failed"));
     }
+
+    #[test]
+    fn transient_allow_list_and_json_parse_failure_is_hard_error() {
+        assert!(DbError::OpenFailed("sqlite3 timed out".into()).is_transient());
+        assert!(DbError::OpenFailed("database is locked".into()).is_transient());
+
+        for msg in [
+            "Parse error: no such column: x",
+            "Parse error: no such column: busy",
+            "unable to open database file",
+            "invalid message id",
+            "invalid session id",
+            "database path must be absolute",
+            "database file does not exist",
+        ] {
+            let err = DbError::OpenFailed(msg.into());
+            assert!(!err.is_transient(), "expected hard error for {msg:?}");
+            assert_eq!(err.note(), "cannot open OpenCode's database");
+        }
+
+        let serde_err = parse_json_rows::<SessionRow>(br#"[{"id":123}]"#).unwrap_err();
+        assert!(!serde_err.is_transient());
+        assert_eq!(serde_err.note(), "cannot open OpenCode's database");
+    }
 }

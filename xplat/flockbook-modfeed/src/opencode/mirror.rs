@@ -2326,6 +2326,20 @@ mod tests {
         assert_eq!(s2.note, None);
 
         shared.lock().unwrap().fail_with =
+            Some(DbError::OpenFailed("Parse error: no such column: x".into()));
+        let s_sql = sync("ses_1", &db_file, &mdir, &db, 5000);
+        assert!(s_sql.hard_error, "SQL error must be hard error");
+        assert_eq!(s_sql.path, None);
+        assert_eq!(s_sql.note.as_deref(), Some("cannot open OpenCode's database"));
+
+        shared.lock().unwrap().fail_with =
+            Some(DbError::OpenFailed("invalid message id".into()));
+        let s_id = sync("ses_1", &db_file, &mdir, &db, 5500);
+        assert!(s_id.hard_error, "invalid message id must be hard error");
+        assert_eq!(s_id.path, None);
+        assert_eq!(s_id.note.as_deref(), Some("cannot open OpenCode's database"));
+
+        shared.lock().unwrap().fail_with =
             Some(DbError::OpenFailed("database file does not exist".into()));
         let s3 = sync("ses_1", &db_file, &mdir, &db, 6000);
         assert!(s3.hard_error, "missing db file must remain hard error");
