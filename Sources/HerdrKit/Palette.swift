@@ -19,6 +19,8 @@ public enum Palette {
             last = i
             at = i + 1
         }
+        // The typed letters as they stand in the text count far more than the same letters picked from several words.
+        if q.count >= 3, String(s).contains(String(q)) { total += 20 }
         return total - Double(s.count) / 200
     }
 
