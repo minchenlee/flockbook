@@ -48,6 +48,9 @@ export function score(text, typed) {
     if (i === 0 || /[\s/\-_.·:#]/.test(s[i - 1])) total += 4;
     last = i; at = i + 1;
   }
+  // The typed letters as they stand in the text ("web" in "web.dev") count far more than the same letters picked
+  // from several words ("Why … the … build").
+  if (q.length >= 3 && s.includes(q)) total += 20;
   return total - s.length / 200;
 }
 
@@ -90,8 +93,8 @@ export function matches(list, typed) {
 }
 
 // The header each row is listed under: what the row is.
-export const GROUPS = ["Tabs", "Workspaces", "Commands", "From this agent", "History"];
-export const groupOf = (e) => (e.kind === "tab" ? "Tabs" : e.kind === "space" ? "Workspaces" : e.kind === "command" ? "Commands" : e.kind === "session" ? "History" : "From this agent");
+export const GROUPS = ["Tabs", "Workspaces", "Commands", "This agent's links and files", "History"];
+export const groupOf = (e) => (e.kind === "tab" ? "Tabs" : e.kind === "space" ? "Workspaces" : e.kind === "command" ? "Commands" : e.kind === "session" ? "History" : "This agent's links and files");
 // The matches under their headers. Nothing typed: the groups in their own order. Typed: the group with the best
 // match first, and in a group the best match first, so the first row is still the best match of all.
 export function grouped(list, typed) {
