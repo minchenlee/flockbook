@@ -267,7 +267,8 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
     Linux (`remote/<target>/`); or build it from that repo with
     `(cd xplat && cargo build --release -p flockbook-modfeed)`. It reads each agent's session log
     (`~/.claude/projects/`, `~/.codex/sessions/`, `~/.grok/sessions/`, `~/.cursor/projects/`,
-    `~/.pi/agent/sessions/`, `~/.gemini/antigravity-cli/`) and talks to herdr-core (`hc`) to read
+    `~/.pi/agent/sessions/`, `~/.gemini/antigravity-cli/`, and OpenCode's `$XDG_DATA_HOME/opencode/opencode.db`
+    or `~/.local/share/opencode/opencode.db` via `sqlite3` read-only, mirrored under `<herdr-app home>/flockbook/opencode/`) and talks to herdr-core (`hc`) to read
     screens and send keys and text. Commands: `feed`, `status`, `card`, `approve`, `answer`,
     `send`, `paste-image`, `helper`, `update-check`, one per `exec`, JSON Lines back
     (`herdr-app/docs/protocol.md` in that repo). Every call ends with `--home <herdr-app home>`, so
@@ -344,7 +345,7 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   A reply goes only to the agent and conversation the chat showed.
 - Esc goes to the terminal in the terminal window, so its title bar has the close button.
 - Built and tried on macOS only. The helper needs herdr-core running; agents it reads: Claude
-  Code, Codex, Grok Build, Cursor, pi, Antigravity CLI.
+  Code, Codex, Grok Build, Cursor, pi, Antigravity CLI, OpenCode.
 
 ## Done when
 

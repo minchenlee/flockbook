@@ -1,7 +1,7 @@
 // The chat's rows for one agent, kept in step with the sidecar's `feed` answers.
 export function emptyFeed(address) {
   return { address, rows: [], tail: [], older: [], start: null, olderStart: null, first: false,
-    cursor: null, path: null, size: null, agent: null, model: null, error: null, loaded: false, win: null, gen: 0 };
+    cursor: null, path: null, note: null, size: null, agent: null, model: null, error: null, loaded: false, win: null, gen: 0 };
 }
 
 // `rows` is what the chat draws: the older rows read on scroll-up, then the tail the feed keeps current. With a
@@ -128,7 +128,7 @@ export function applyFeed(state, answer) {
         dropOlder(state);
       }
       state.start = l.start ?? null;
-      state.path = l.path ?? null; state.size = Number.isInteger(l.size) ? l.size : null; state.agent = l.agent ?? state.agent; state.cursor = l.cursor ?? null;
+      state.path = l.path ?? null; state.note = l.note ?? null; state.size = Number.isInteger(l.size) ? l.size : null; state.agent = l.agent ?? state.agent; state.cursor = l.cursor ?? null;
       if (l.model) state.model = l.model;
     } else if (l.type === "splice") splice = l;
     else if (l.type === "row") rows.push(l);
