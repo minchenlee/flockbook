@@ -39,10 +39,62 @@ public enum History {
 
     /// One line for a title: the first line with text, without what an agent's own wrapper put in. Nil when nothing is left.
     public static func title(_ text: String) -> String? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty || t.hasPrefix("<") || t.hasPrefix("Caveat:") || t.hasPrefix("[Request interrupted") { return nil }
+        let cleaned = withoutNoise(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty || cleaned.hasPrefix("Caveat:") || cleaned.hasPrefix("[Request interrupted") || cleaned.hasPrefix("# AGENTS.md instructions") { return nil }
+        // A message another program wrapped (a relayed message, a wake): the words inside its tags.
+        let t = cleaned.hasPrefix("<") ? untagged(cleaned) : cleaned
         guard let line = t.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty }) else { return nil }
         return line.count > titleCharacters ? String(line.prefix(titleCharacters)) + "…" : line
+    }
+
+    /// Blocks an agent's own wrapper puts in a message: never what the person wrote.
+    static let noiseTags = ["command-name", "command-message", "command-args", "local-command-stdout", "local-command-stderr", "local-command-caveat", "system-reminder",
+                            "environment_context", "user_instructions", "INSTRUCTIONS", "task-notification", "user-prompt-submit-hook", "turn_aborted", "bash-input", "bash-stdout", "bash-stderr"]
+
+    /// `text` without the wrapper's own blocks, each from its opening tag to its closing one (to the end when it is not closed).
+    static func withoutNoise(_ text: String) -> String {
+        var s = text
+        for tag in noiseTags {
+            let open = "<\(tag)", close = "</\(tag)>"
+            var out = "", rest = Substring(s)
+            while let r = rest.range(of: open) {
+                let after = rest[r.upperBound...]
+                // "<command-name" must not take "<command-names>".
+                guard let next = after.first, ">\n /".contains(next) else { out += rest[..<r.upperBound]; rest = after; continue }
+                out += rest[..<r.lowerBound]
+                out += "\n"
+                rest = after.range(of: close).map { after[$0.upperBound...] } ?? Substring()
+            }
+            s = out + rest
+        }
+        return s
+    }
+
+    /// `text` with every `<...>` tag taken out (a line break in its place).
+    static func untagged(_ text: String) -> String {
+        var out = "", inside = false
+        for c in text {
+            if c == "<" { inside = true }
+            else if c == ">", inside { inside = false; out.append("\n") }
+            else if !inside { out.append(c) }
+        }
+        return out
+    }
+
+    /// The name a Claude Code conversation was given: the last `custom-title` line (the person's `/rename`), else the
+    /// last `ai-title` line (Claude Code's own), in the log's start (`lines`) or its end.
+    static func claudeName(path: String, lines: [[String: Any]]) -> String? {
+        var all = lines
+        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.intValue ?? 0
+        if size > headBytes, let text = Usage.tail(URL(fileURLWithPath: path), bytes: 64 * 1024) {
+            for l in text.split(whereSeparator: \.isNewline) {
+                if let o = try? JSONSerialization.jsonObject(with: Data(l.utf8)) as? [String: Any] { all.append(o) }
+            }
+        }
+        func named(_ kind: String, _ key: String) -> String? {
+            all.filter { ($0["type"] as? String) == kind }.compactMap { ($0[key] as? String) ?? ($0["title"] as? String) }.compactMap { title($0) }.last
+        }
+        return named("custom-title", "customTitle") ?? named("ai-title", "aiTitle")
     }
 
     /// The text of a message's `content`: a string, or the `text` parts of a list.
@@ -66,8 +118,8 @@ public enum History {
         let lines = head(path)
         if lines.isEmpty || lines.contains(where: { ($0["isSidechain"] as? Bool) == true }) { return nil }
         let cwd = lines.lazy.compactMap { $0["cwd"] as? String }.first
-        var found: String?
-        for l in lines where (l["type"] as? String) == "user" && (l["isMeta"] as? Bool) != true {
+        var found: String? = claudeName(path: path, lines: lines)
+        for l in lines where found == nil && (l["type"] as? String) == "user" && (l["isMeta"] as? Bool) != true {
             if let t = contentText((l["message"] as? [String: Any])?["content"]).lazy.compactMap({ title($0) }).first { found = t; break }
         }
         return HistorySession(agent: "claude", sessionID: id, cwd: cwd, title: found, at: at, path: path)

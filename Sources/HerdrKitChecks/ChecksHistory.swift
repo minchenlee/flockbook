@@ -18,6 +18,15 @@ func checksHistory() {
     check(History.title("  Fix the login flow\nand more") == "Fix the login flow", "history: a title is the first line")
     check(History.title("<command-name>/clear</command-name>") == nil && History.title("Caveat: The messages below") == nil && History.title("  ") == nil,
           "history: wrapper text is not a title")
+    check(History.title("<system-reminder>be kind</system-reminder>\n\nFix the tests") == "Fix the tests", "history: the wrapper's block goes, the words stay")
+    check(History.title("<environment_context>\n<cwd>/w</cwd>\n</environment_context>") == nil && History.title("# AGENTS.md instructions for /w/app\n\n<INSTRUCTIONS>be brief</INSTRUCTIONS>") == nil,
+          "history: Codex's context and its copy of AGENTS.md are not what the person wrote")
+    check(History.title("<wake reason=\"mention\">\n  <thread ts=\"c1\">\n    <message from=\"human\">can you add a test?</message>\n  </thread>\n</wake>") == "can you add a test?",
+          "history: a relayed message: the words inside its tags")
+    check(History.title("<command-names>x</command-names> hello") == "x" && History.title("if a < b then") == "if a < b then", "history: only the wrapper's own tags are noise")
+    check(History.claudeName(path: "/nonexistent", lines: [["type": "ai-title", "aiTitle": "Look at the build"]]) == "Look at the build"
+          && History.claudeName(path: "/nonexistent", lines: [["type": "ai-title", "aiTitle": "Look at the build"], ["type": "custom-title", "customTitle": "build-fix"]]) == "build-fix"
+          && History.claudeName(path: "/nonexistent", lines: [["type": "user"]]) == nil, "history: a conversation goes by the name it was given, the person's own first")
     check(History.title(String(repeating: "a", count: 200))?.count == 161, "history: a long title is cut at 160 with an ellipsis")
 
     let a = write("claude/projects/-w-app/1111-aaaa.jsonl", [
