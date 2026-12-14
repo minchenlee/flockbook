@@ -58,7 +58,7 @@ Left to right:
        left", then a block for each account (rings, name, a **Pin** button; a row for each window
        with its label, a 118 px bar of the share left, "81% left" and when it starts again; under
        them each model's own limit, by its name or id, with the same rows; or one line of why
-       there is no reading), then "Top bar: follow the shown agent" with its own Pin (`auto`).
+       there is no reading), then "Top bar: the account of the agent on screen" with Follow / Following (`auto`).
        Pin saves `quota_pin`; the pinned one says "Pinned".
    - **Chat**: a reading column at most 760 px wide, 24 px gutters, centered.
      - User message: a right-aligned bubble, at most 78% of the column, 16 px corners, `raised`.
