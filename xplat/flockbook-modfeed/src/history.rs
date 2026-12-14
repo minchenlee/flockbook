@@ -130,7 +130,7 @@ fn claude_name(path: &Path, lines: &[Value]) -> Option<String> {
     }
     let named = |kind: &str, key: &str| {
         lines.iter().chain(tail.iter()).filter(|l| l.get("type").and_then(Value::as_str) == Some(kind))
-            .filter_map(|l| l.get(key).or_else(|| l.get("title")).and_then(Value::as_str)).filter_map(title).last()
+            .filter_map(|l| l.get(key).or_else(|| l.get("title")).and_then(Value::as_str)).filter_map(title).next_back()
     };
     named("custom-title", "customTitle").or_else(|| named("ai-title", "aiTitle"))
 }
