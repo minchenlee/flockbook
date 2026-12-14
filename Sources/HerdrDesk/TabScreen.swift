@@ -520,7 +520,7 @@ struct ShellCard: View {
     }
 }
 
-/// Search: the system search field in the toolbar (⌘K opens this screen and focuses it), results in a selectable list.
+/// Search: the system search field in the toolbar (the sidebar's Search row opens this screen and focuses it; ⌘K opens the palette dialog, `PaletteDialog.swift`), results in a selectable list.
 /// Return opens the selected row (the first hit is selected while typing); arrows move the selection in the list;
 /// double click opens.
 struct SearchView: View {
@@ -597,6 +597,7 @@ struct SearchView: View {
     /// A command row's tag in the list: this, then the command's id (a tab's tag is its id).
     static let commandTag = "command:"
 
+<<<<<<< HEAD
     private func run(_ command: String) {
         switch command {
         case "needs": model.screen = .inbox
@@ -613,9 +614,11 @@ struct SearchView: View {
         }
     }
 
+=======
+>>>>>>> claude/palette
     private func open(_ id: String?, in hits: [Hit]) {
-        if let id, id.hasPrefix(Self.commandTag) { run(String(id.dropFirst(Self.commandTag.count))); return }
-        if hits.isEmpty, let c = Palette.matching(model.searchText).first { run(c.id); return }
+        if let id, id.hasPrefix(Self.commandTag) { model.runCommand(String(id.dropFirst(Self.commandTag.count))); return }
+        if hits.isEmpty, let c = Palette.matching(model.searchText).first { model.runCommand(c.id); return }
         guard let h = hits.first(where: { $0.id == id }) ?? hits.first else { return }
         model.select(tab: h.tab, in: h.ws)
     }

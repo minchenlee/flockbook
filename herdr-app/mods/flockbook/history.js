@@ -10,9 +10,12 @@ import * as sidecar from "./sidecar.js";
 import { setting } from "./config.js";
 import { icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp, showScreen } from "./state.js";
 import { startTop, BAR_H } from "./top.js";
+import { markdownView } from "./mdblocks.js";
 
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 export const LIST_W = 340, ROW_H = 52, RELOAD_MS = 30_000;
+// The preview's text size over the chat's default 16 px.
+export const PREVIEW_K = 13.5 / 16;
 export const historyOn = () => setting("history") === "on";
 
 // "Today", "Yesterday", else "Mon 12 Jan" (with the year when it is another one).
@@ -155,9 +158,13 @@ export class HistoryView {
     const button = (id, label, act, strong = false, tip = null) => div().id(id).when(Boolean(tip), (el) => el.tooltip(tip)).h(28).px(12).flex().items_center().rounded(7).text_size(12.5).flex_none()
       .text_color(strong ? t.background : t.foreground).bg(strong ? t.accent : t.chrome).border(1).border_color(strong ? t.accent : t.border)
       .hover((x) => x.opacity(0.85)).on_click((_e, cx) => act(cx)).child(label);
+    const textWidth = Math.max(240, (this.width || 1100) - LIST_W - 48);
     const turn = (m, i) => v_flex().id(`hist-turn-${i}`).w_full().gap(3).py(8)
       .child(div().text_size(11).font_semibold().text_color(t.muted).child(m.role === "user" ? "You" : NAMES[s.agent] ?? s.agent))
-      .child(div().w_full().text_size(13.5).text_color(t.foreground).when(m.role === "user", (el) => el.px(10).py(6).rounded(10).bg(t.raised)).child(m.text ?? ""));
+      // The agent's reply as Markdown (headings, lists, code boxes, tables: the chat's own drawing); what you typed stays as typed.
+      .child(m.role === "user"
+        ? div().w_full().text_size(13.5).text_color(t.foreground).px(10).py(6).rounded(10).bg(t.raised).child(m.text ?? "")
+        : div().w_full().text_color(t.foreground).child(markdownView(`hist-${String(s.id).slice(0, 8)}-${i}`, m.text ?? "", t, textWidth, PREVIEW_K)));
     return v_flex().id("hist-detail").flex_1().min_w(0).h_full()
       .child(v_flex().px(24).pt(BAR_H).pb(12).gap(6).flex_none().border_b(1).border_color(t.border)
         .child(div().truncate().text_size(16).font_semibold().text_color(t.foreground).child(titleOf(s)))
@@ -175,7 +182,7 @@ export class HistoryView {
   render(cx) {
     const t = theme();
     const off = !historyOn();
-    return watchEdge(h_flex().id("history-screen").size_full().bg(t.background).on_size_change((size) => noteWindowHeight(size, BAR_H)))
+    return watchEdge(h_flex().id("history-screen").size_full().bg(t.background).on_size_change((size) => { noteWindowHeight(size, BAR_H); if (size?.width > 0) this.width = Math.round(size.width); }))
       .when(off, (el) => el.child(div().p(32).pt(BAR_H + 16).text_size(13).text_color(t.muted).child("History is off. To turn it on: Flockbook settings, History.")))
       .when(!off, (el) => el.child(this.list(t)).child(this.detail(t, cx)));
   }
