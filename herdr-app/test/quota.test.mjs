@@ -148,8 +148,8 @@ test("the pin: the shown agent's account, or the one picked on the card", async 
   let el = card.render(fakeCx());
   assert.match(textOf(byId(el, "card-claude")), /Claude Code.*5h.*15% left.*7d.*81% left/s);
   assert.match(textOf(byId(el, "card-codex")), /Codex.*60% left.*codex_bengalfox.*7% left/s);
-  assert.equal(textOf(byId(el, "pin-auto")), "Pinned");
-  assert.match(textOf(byId(el, "quota-legend")), /5h and 7d limits/);
+  assert.equal(textOf(byId(el, "pin-auto")), "Following");
+  assert.match(textOf(byId(el, "quota-legend")), /what is left of a limit/);
   assert.match(byId(el, "bar-claude-300")._a.tooltip, /^5-hour limit: 15% left\. Starts again in/);
   assert.match(byId(el, "pin-codex")._a.tooltip, /Always show this account/);
   config({});
@@ -162,6 +162,6 @@ test("the pin: the shown agent's account, or the one picked on the card", async 
   assert.equal(pinnedLine(agent("t1", "idle")).agent, "codex", "pinned: not the shown agent's");
   el = card.render(fakeCx());
   assert.equal(textOf(byId(el, "pin-codex")), "Pinned");
-  assert.equal(textOf(byId(el, "pin-auto")), "Pin");
+  assert.equal(textOf(byId(el, "pin-auto")), "Follow");
   assert.ok(cardHeight() > 200);
 });

@@ -134,7 +134,7 @@ struct UsageCard: View {
                 Spacer()
                 Text("as each provider reports it").font(.caption).foregroundStyle(.secondary)
             }
-            Text("5h and 7d limits · time: until it starts again").font(.caption2).foregroundStyle(.secondary)
+            Text("Each bar: what is left of a limit · time: until it starts again").font(.caption2).foregroundStyle(.secondary)
             ForEach(usage.shown, id: \.agent) { r in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -154,7 +154,7 @@ struct UsageCard: View {
             }
             Divider()
             HStack {
-                Text("Toolbar: follow the shown agent").font(.caption).foregroundStyle(.secondary)
+                Text("Toolbar: the account of the agent on screen").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 pinButton("auto")
             }
@@ -165,7 +165,7 @@ struct UsageCard: View {
 
     private func pinButton(_ value: String) -> some View {
         let on = usage.pin == value || (value == "auto" && usage.pin != "claude" && usage.pin != "codex")
-        return Button(on ? "Pinned" : "Pin") { usage.setPin(value) }
+        return Button(value == "auto" ? (on ? "Following" : "Follow") : on ? "Pinned" : "Pin") { usage.setPin(value) }
             .controlSize(.small)
             .disabled(on)
             .help(value == "auto" ? (on ? "The toolbar shows the account of the agent on screen" : "Make the toolbar show the account of the agent on screen")
