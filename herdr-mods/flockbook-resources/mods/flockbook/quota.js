@@ -210,7 +210,7 @@ export class QuotaCard {
     const pinButton = (id, on, value) => div().id(id).tooltip(pinTip(on, value)).h(20).px(8).flex().items_center().rounded(10).text_size(11)
       .text_color(on ? t.background : t.muted).bg(on ? t.accent : t.chrome).border(1).border_color(on ? t.accent : t.border)
       .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
-      .on_click((_e, cx) => this.pin(value, cx)).child(on ? "Pinned" : "Pin");
+      .on_click((_e, cx) => this.pin(value, cx)).child(value === "auto" ? (on ? "Following" : "Follow") : on ? "Pinned" : "Pin");
     const block = (l) => {
       const old = stale(l, now);
       const el = v_flex().id(`card-${l.agent}`).w_full().pb(12)
@@ -232,12 +232,12 @@ export class QuotaCard {
       .child(h_flex().h(30).items_center()
         .child(div().flex_1().text_size(13.5).font_semibold().text_color(t.foreground).child("Usage left"))
         .child(div().text_size(11).text_color(t.muted).child("as each provider reports it")))
-      .child(div().id("quota-legend").h(LEGEND_H).truncate().text_size(11).text_color(t.muted).child("5h and 7d limits · time: until it starts again"))
+      .child(div().id("quota-legend").h(LEGEND_H).truncate().text_size(11).text_color(t.muted).child("Each bar: what is left of a limit · time: until it starts again"))
       .children(lines.map(block))
       .when(!lines.length, (el) => el.child(div().py(8).text_size(12).text_color(t.muted).child("No Claude Code or Codex account was found on this computer.")))
       .child(div().h(1).my(4).bg(t.border))
       .child(h_flex().id("pin-auto-row").h(30).gap(8).items_center()
-        .child(div().flex_1().text_size(12).text_color(t.muted).child("Top bar: follow the shown agent"))
+        .child(div().flex_1().text_size(12).text_color(t.muted).child("Top bar: the account of the agent on screen"))
         .child(pinButton("pin-auto", pin === "auto", "auto")));
   }
 }
