@@ -49,4 +49,55 @@ public enum Palette {
         let scored = commands.enumerated().compactMap { i, c in score(c.title, typed: typed).map { (c, $0, i) } }
         return scored.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }.map(\.0)
     }
+
+    // MARK: The ⌘K dialog's rows (the mod's `entries`, `matches`, `grouped`)
+
+    /// What a row of the dialog is. The raw value is the header it is listed under.
+    public enum Kind: String, Sendable, CaseIterable {
+        case tab = "Tabs", space = "Workspaces", command = "Commands", resource = "This agent's links and files", session = "History"
+    }
+
+    /// One row: `id` is unique in the list, `title` the main line, `sub` the small text beside it.
+    public struct Entry: Hashable, Sendable, Identifiable {
+        public var id: String
+        public var kind: Kind
+        public var title: String
+        public var sub: String
+        public init(id: String, kind: Kind, title: String, sub: String = "") {
+            self.id = id; self.kind = kind; self.title = title; self.sub = sub
+        }
+    }
+
+    /// The rows for what was typed: nothing typed, all in their order; else the matches, the best first. Each typed
+    /// word must match the title, or else the small text (that counts half); a word's letters are never taken partly
+    /// from both. Several words also match as one in the title ("rel no" for "release notes").
+    public static func matches(_ list: [Entry], typed: String) -> [Entry] {
+        let words = typed.split(whereSeparator: \.isWhitespace).map(String.init)
+        if words.isEmpty { return list }
+        func one(_ e: Entry, _ w: String) -> Double? {
+            if let a = score(e.title, typed: w) { return a + 2 }
+            if !e.sub.isEmpty, let b = score(e.sub, typed: w) { return b / 2 }
+            return nil
+        }
+        var found: [(e: Entry, sc: Double, i: Int)] = []
+        for (i, e) in list.enumerated() {
+            if words.count > 1, let whole = score(e.title, typed: words.joined()) { found.append((e, whole + 2, i)); continue }
+            var sc = 0.0, all = true
+            for w in words { if let x = one(e, w) { sc += x } else { all = false; break } }
+            if all { found.append((e, sc, i)) }
+        }
+        return found.sorted { $0.sc != $1.sc ? $0.sc > $1.sc : $0.i < $1.i }.map(\.e)
+    }
+
+    /// The matches under their headers. Nothing typed: the kinds in their own order. Typed: the kind with the best
+    /// match first, and in a kind the best match first, so the first row is still the best match of all.
+    public static func grouped(_ list: [Entry], typed: String) -> [Entry] {
+        let rows = matches(list, typed: typed)
+        var order = Kind.allCases
+        if !typed.trimmingCharacters(in: .whitespaces).isEmpty {
+            order = []
+            for e in rows where !order.contains(e.kind) { order.append(e.kind) }
+        }
+        return order.flatMap { k in rows.filter { $0.kind == k } }
+    }
 }
