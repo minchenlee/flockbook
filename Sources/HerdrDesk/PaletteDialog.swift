@@ -7,6 +7,7 @@ extension AppModel {
         switch command {
         case "needs": screen = .inbox
         case "overview": screen = .overview
+        case "history": if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { screen = .history }
         case "resources": toggleResources()   // it goes to the tab screen itself, and keeps an open panel open
         case "terminal": screen = .tab; showTerminal = true
         case "sidebar": toggleSidebar()

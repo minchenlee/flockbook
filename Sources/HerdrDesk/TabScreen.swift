@@ -597,25 +597,6 @@ struct SearchView: View {
     /// A command row's tag in the list: this, then the command's id (a tab's tag is its id).
     static let commandTag = "command:"
 
-<<<<<<< HEAD
-    private func run(_ command: String) {
-        switch command {
-        case "needs": model.screen = .inbox
-        case "overview": model.screen = .overview
-        case "history": if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { model.screen = .history }
-        case "resources": model.toggleResources()   // it goes to the tab screen itself, and keeps an open panel open
-        case "terminal": model.screen = .tab; model.showTerminal = true
-        case "sidebar": model.toggleSidebar()
-        case "find": model.screen = .tab; model.openFind()
-        case "settings": model.showSettings()
-        case "new-tab": model.screen = .tab; model.newTab()
-        case "shortcuts": ShortcutsPanel.toggle()
-        default: break
-        }
-    }
-
-=======
->>>>>>> claude/palette
     private func open(_ id: String?, in hits: [Hit]) {
         if let id, id.hasPrefix(Self.commandTag) { model.runCommand(String(id.dropFirst(Self.commandTag.count))); return }
         if hits.isEmpty, let c = Palette.matching(model.searchText).first { model.runCommand(c.id); return }
