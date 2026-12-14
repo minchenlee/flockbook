@@ -53,7 +53,11 @@ func checksPRStatus() {
     check(run.handText.hasSuffix("Find the cause, fix it, and tell me what you changed.") && run.handText.contains("It is still a draft."), "pr status: one thing wrong, one cause (\(run.handText))")
     check(PRStatus.Failure.failed("To get started with GitHub CLI, please run:  gh auth login").text == "gh is not signed in: run gh auth login in a terminal", "pr status: gh not signed in, in plain words")
     var merged = s; merged.state = "merged"
-    check(merged.parts.first?.text == "Merged" && !merged.needsWork, "pr status: a merged one needs no work")
+    check(merged.parts.map(\.text) == ["Merged"] && merged.tone == .good && !merged.needsWork, "pr status: a merged one needs no work and shows no old failing checks (\(merged.line))")
+    var bare = ok; bare.review = "none"; bare.passed = 0
+    check(bare.line == "#12 · No checks", "pr status: a pull request without checks says so (\(bare.line))")
+    check(PRStatus.plain("**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange)</sub></sub>  Preserve the draft** when it `fails`") == "Preserve the draft when it `fails`"
+          && PRStatus.plain("if a < b and c > d") == "if a < b and c > d" && PRStatus.cut("<details>\n\n**Fix** this") == "Fix this", "pr status: a comment as plain words")
     let over = Data(#"{"data":{"repository":{"pullRequest":{"state":"OPEN","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"}]}}}}]}}}}}"#.utf8)
     check(PRStatus.parse(over, ref: ref)?.failed == 1, "pr status: GitHub's verdict counts when the failing check is past the listed ones")
     check(PRStatus.parse(Data(#"{"data":{"repository":{"pullRequest":null}}}"#.utf8), ref: ref) == nil && PRStatus.parse(Data("x".utf8), ref: ref) == nil, "pr status: no pull request, no status")

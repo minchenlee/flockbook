@@ -50,13 +50,15 @@ const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 export function prParts(s) {
   if (!s) return [];
   const out = [];
-  if (s.state === "merged") out.push({ text: "Merged", tone: "good" });
-  else if (s.state === "closed") out.push({ text: "Closed", tone: "plain" });
-  else if (s.draft) out.push({ text: "Draft", tone: "plain" });
+  // A merged or closed one is over: its last checks and reviews are no longer something to act on.
+  if (s.state === "merged") return [{ text: "Merged", tone: "good" }];
+  if (s.state === "closed") return [{ text: "Closed", tone: "plain" }];
+  if (s.draft) out.push({ text: "Draft", tone: "plain" });
   const c = s.checks ?? {};
   if (c.failed > 0) out.push({ text: `${n(c.failed, "check failing", "checks failing")}`, tone: "bad" });
   else if (c.pending > 0) out.push({ text: `${n(c.pending, "check running", "checks running")}`, tone: "wait" });
   else if (c.passed > 0) out.push({ text: "Checks pass", tone: "good" });
+  else out.push({ text: "No checks", tone: "plain" });
   if (s.review === "approved") out.push({ text: "Approved", tone: "good" });
   else if (s.review === "changes_requested") out.push({ text: "Changes requested", tone: "bad" });
   else if (s.review === "review_required" && s.state === "open") out.push({ text: "Review needed", tone: "wait" });
@@ -108,7 +110,7 @@ export function handText(s) {
     for (const t of items) lines.push(`- ${t.path ?? "(no file)"}${t.line ? `:${t.line}` : ""}${t.author ? ` (${t.author}${t.outdated ? ", outdated" : ""})` : t.outdated ? " (outdated)" : ""}: ${t.text}`);
     if (s.threads.unresolved > items.length) lines.push(`- and ${s.threads.unresolved - items.length} more`);
   }
-  if (s.draft) lines.splice(1, 0, "It is still a draft.");
+  if (s.draft && s.state === "open") lines.splice(1, 0, "It is still a draft.");
   const things = (s.checks?.failed ?? 0) + (s.threads?.unresolved ?? 0) + (s.mergeable === "conflicting" ? 1 : 0);
   lines.push(things > 1 ? "Find the cause of each, fix what needs fixing, and tell me what you changed." : "Find the cause, fix it, and tell me what you changed.");
   return lines.join("\n");

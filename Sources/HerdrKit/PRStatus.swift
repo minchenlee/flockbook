@@ -64,8 +64,27 @@ public struct PRStatus: Equatable, Sendable {
         ["api", "graphql", "-f", "query=\(query)", "-f", "o=\(r.owner)", "-f", "r=\(r.repo)", "-F", "n=\(r.number)"]
     }
 
+    /// A line of a comment as plain words: without pictures (`![alt](address)`, a review bot's badge), HTML tags
+    /// (`<sub>`) and the stars of bold text.
+    static func plain(_ line: String) -> String {
+        let c = Array(line)
+        var out = "", i = 0
+        while i < c.count {
+            if c[i] == "!", i + 1 < c.count, c[i + 1] == "[",
+               let close = c[i...].firstIndex(of: "]"), close + 1 < c.count, c[close + 1] == "(", let end = c[close...].firstIndex(of: ")") {
+                i = end + 1; continue
+            }
+            if c[i] == "<", i + 1 < c.count, c[i + 1].isASCII, c[i + 1].isLetter || c[i + 1] == "/", let end = c[i...].firstIndex(of: ">") {
+                i = end + 1; continue
+            }
+            if c[i] == "*", i + 1 < c.count, c[i + 1] == "*" { i += 2; continue }
+            out.append(c[i]); i += 1
+        }
+        return out.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     static func cut(_ s: String) -> String {
-        let line = s.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        let line = s.split(whereSeparator: \.isNewline).map { plain(String($0)) }.first { !$0.isEmpty } ?? ""
         return line.count <= textCharacters ? line : String(line.prefix(textCharacters)) + "…"
     }
 
@@ -131,12 +150,14 @@ public struct PRStatus: Equatable, Sendable {
     /// The words of the status, in reading order (the mod's prParts).
     public var parts: [Part] {
         var out: [Part] = []
-        if state == "merged" { out.append(Part(text: "Merged", tone: .good)) }
-        else if state == "closed" { out.append(Part(text: "Closed", tone: .plain)) }
-        else if draft { out.append(Part(text: "Draft", tone: .plain)) }
+        // A merged or closed one is over: its last checks and reviews are no longer something to act on.
+        if state == "merged" { return [Part(text: "Merged", tone: .good)] }
+        if state == "closed" { return [Part(text: "Closed", tone: .plain)] }
+        if draft { out.append(Part(text: "Draft", tone: .plain)) }
         if failed > 0 { out.append(Part(text: Self.count(failed, "check failing", "checks failing"), tone: .bad)) }
         else if pending > 0 { out.append(Part(text: Self.count(pending, "check running", "checks running"), tone: .wait)) }
         else if passed > 0 { out.append(Part(text: "Checks pass", tone: .good)) }
+        else { out.append(Part(text: "No checks", tone: .plain)) }
         if review == "approved" { out.append(Part(text: "Approved", tone: .good)) }
         else if review == "changes_requested" { out.append(Part(text: "Changes requested", tone: .bad)) }
         else if review == "review_required", state == "open" { out.append(Part(text: "Review needed", tone: .wait)) }
@@ -180,7 +201,7 @@ public struct PRStatus: Equatable, Sendable {
             }
             if unresolved > threads.count { lines.append("- and \(unresolved - threads.count) more") }
         }
-        if draft { lines.insert("It is still a draft.", at: 1) }
+        if draft, state == "open" { lines.insert("It is still a draft.", at: 1) }
         let things = failed + unresolved + (mergeable == "conflicting" ? 1 : 0)
         lines.append(things > 1 ? "Find the cause of each, fix what needs fixing, and tell me what you changed." : "Find the cause, fix it, and tell me what you changed.")
         return lines.joined(separator: "\n")

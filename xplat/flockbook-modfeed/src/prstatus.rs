@@ -46,10 +46,41 @@ pub fn parse_url(url: &str) -> Option<PrRef> {
     Some(PrRef { owner: owner.into(), repo: repo.into(), number: n.parse().ok()? })
 }
 
+/// A line of a comment as plain words: without pictures (`![alt](address)`, a review bot's badge), HTML tags
+/// (`<sub>`) and the stars of bold text.
+pub fn plain(line: &str) -> String {
+    let c: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] == '!' && c.get(i + 1) == Some(&'[') {
+            let close = c[i..].iter().position(|x| *x == ']').map(|j| i + j);
+            let end = close.filter(|j| c.get(j + 1) == Some(&'(')).and_then(|j| c[j..].iter().position(|x| *x == ')').map(|k| j + k));
+            if let Some(end) = end {
+                i = end + 1;
+                continue;
+            }
+        }
+        if c[i] == '<' && c.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic() || *n == '/') {
+            if let Some(j) = c[i..].iter().position(|x| *x == '>') {
+                i += j + 1;
+                continue;
+            }
+        }
+        if c[i] == '*' && c.get(i + 1) == Some(&'*') {
+            i += 2;
+            continue;
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn cut(s: &str) -> String {
-    let line = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let line = s.lines().map(plain).find(|l| !l.is_empty()).unwrap_or_default();
     if line.chars().count() <= TEXT_CHARS {
-        return line.to_string();
+        return line;
     }
     let mut t: String = line.chars().take(TEXT_CHARS).collect();
     t.push('…');
@@ -253,6 +284,14 @@ pub fn run(url: &str) -> Result<Value, (&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_as_plain_words() {
+        assert_eq!(plain("**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange)</sub></sub>  Preserve the draft** when it `fails`"), "Preserve the draft when it `fails`");
+        assert_eq!(plain("if a < b and c > d"), "if a < b and c > d");
+        assert_eq!(plain("see ![x] and !"), "see ![x] and !");
+        assert_eq!(cut("<details>\n\n**Fix** this"), "Fix this", "a line that is only a tag is skipped");
+    }
 
     #[test]
     fn urls() {

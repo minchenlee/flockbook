@@ -52,7 +52,9 @@ test("the words and the mark", () => {
   const running = { ...ok, draft: true, review: "review_required", checks: { passed: 1, failed: 0, pending: 1 }, mergeable: "conflicting" };
   assert.deepEqual(P.prParts(running).map((p) => p.text), ["Draft", "1 check running", "Review needed", "Conflicts"]);
   assert.equal(P.prTone({ ...ok, review: "review_required", checks: { passed: 0, failed: 0, pending: 2 } }), "wait");
-  assert.deepEqual(P.prParts({ ...STATUS, state: "merged" }).map((p) => p.text)[0], "Merged");
+  assert.deepEqual(P.prParts({ ...STATUS, state: "merged" }).map((p) => p.text), ["Merged"], "merged: its last failing checks are no longer shown");
+  assert.equal(P.prTone({ ...STATUS, state: "merged" }), "good");
+  assert.equal(P.prLine({ ...ok, review: "none", checks: { passed: 0, failed: 0, pending: 0 } }), "#12 · No checks", "a pull request without checks says so");
   assert.equal(P.prNeedsWork({ ...STATUS, state: "merged" }), false);
   assert.deepEqual(P.prParts(null), []);
   assert.equal(P.prLine(STATUS), "#12 · 2 checks failing · Changes requested · 3 unresolved", "the number, as the text for the agent names it");
