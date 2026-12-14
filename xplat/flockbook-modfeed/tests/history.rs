@@ -61,6 +61,26 @@ fn lists_both_agents_with_titles_folders_and_commands() {
 }
 
 #[test]
+fn a_claude_code_conversation_goes_by_the_name_it_was_given() {
+    let t = home();
+    let p = t.path().join(".claude/projects/-w-app/22222222-bbbb.jsonl");
+    write(&p, &[
+        json!({"type": "user", "cwd": "/w/app", "message": {"role": "user", "content": "<relay from=\"coordinator\"><cited>please look at the build</cited></relay>"}}),
+        json!({"type": "ai-title", "aiTitle": "Look at the build", "sessionId": "22222222-bbbb"}),
+    ]);
+    let title = |v: &[Value]| v.iter().find(|l| l["id"] == "22222222-bbbb").unwrap()["title"].as_str().map(String::from);
+    assert_eq!(title(&run(t.path(), &["history"])), Some("Look at the build".into()), "Claude Code's own title");
+    write(&p, &[
+        json!({"type": "user", "cwd": "/w/app", "message": {"role": "user", "content": "<relay from=\"coordinator\"><cited>please look at the build</cited></relay>"}}),
+        json!({"type": "ai-title", "aiTitle": "Look at the build"}),
+        json!({"type": "custom-title", "customTitle": "build-fix"}),
+    ]);
+    assert_eq!(title(&run(t.path(), &["history"])), Some("build-fix".into()), "the person's own name wins");
+    write(&p, &[json!({"type": "user", "cwd": "/w/app", "message": {"role": "user", "content": "<relay from=\"coordinator\"><cited>please look at the build</cited></relay>"}})]);
+    assert_eq!(title(&run(t.path(), &["history"])), Some("please look at the build".into()), "no name: the words inside a relayed message");
+}
+
+#[test]
 fn shows_a_listed_log_and_no_other_file() {
     let t = home();
     let log = t.path().join(".claude/projects/-w-app/11111111-aaaa.jsonl");

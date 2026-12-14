@@ -8,7 +8,7 @@ use crate::tail;
 use herdr_core::model::ItemKind;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -19,6 +19,13 @@ pub const MAX_LIMIT: usize = 1000;
 /// How much of a log's start is read for its folder and first message.
 const HEAD_BYTES: u64 = 256 * 1024;
 const TITLE_CHARS: usize = 160;
+/// How much of a Claude Code log's end is read for the name the conversation was given later.
+const NAME_TAIL_BYTES: u64 = 64 * 1024;
+/// Blocks an agent's own wrapper puts in a message: never what the person wrote.
+const NOISE_TAGS: &[&str] = &[
+    "command-name", "command-message", "command-args", "local-command-stdout", "local-command-stderr", "local-command-caveat", "system-reminder",
+    "environment_context", "user_instructions", "INSTRUCTIONS", "task-notification", "user-prompt-submit-hook", "turn_aborted", "bash-input", "bash-stdout", "bash-stderr",
+];
 /// `history-show`: the messages given, at most, and the length a message is cut at.
 pub const SHOW_ITEMS: usize = 60;
 const SHOW_CHARS: usize = 4000;
@@ -56,16 +63,76 @@ fn head(path: &Path) -> Vec<Value> {
 /// One line for a title: the first line with text, without what an agent's own wrapper put in (`<...>` blocks,
 /// "Caveat:" notes), cut at `TITLE_CHARS`. None when nothing is left.
 pub fn title(text: &str) -> Option<String> {
-    let t = text.trim();
-    if t.is_empty() || t.starts_with('<') || t.starts_with("Caveat:") || t.starts_with("[Request interrupted") {
+    let cleaned = without_noise(text);
+    let t = cleaned.trim();
+    if t.is_empty() || t.starts_with("Caveat:") || t.starts_with("[Request interrupted") || t.starts_with("# AGENTS.md instructions") {
         return None;
     }
-    let line = t.lines().map(str::trim).find(|l| !l.is_empty())?;
+    // A message another program wrapped (a relayed message, a wake): the words inside its tags.
+    let inner = if t.starts_with('<') { untagged(t) } else { t.to_string() };
+    let line = inner.lines().map(str::trim).find(|l| !l.is_empty())?;
     let mut s: String = line.chars().take(TITLE_CHARS).collect();
     if line.chars().count() > TITLE_CHARS {
         s.push('…');
     }
     Some(s)
+}
+
+/// `text` without the wrapper's own blocks (`NOISE_TAGS`), each from its opening tag to its closing one (to the end
+/// when it is not closed).
+fn without_noise(text: &str) -> String {
+    let mut s = text.to_string();
+    for tag in NOISE_TAGS {
+        let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
+        let mut from = 0;
+        while let Some(i) = s[from..].find(&open).map(|i| i + from) {
+            // "<command-name" must not take "<command-names>".
+            if !s[i + open.len()..].starts_with(['>', ' ', '\n', '/']) {
+                from = i + open.len();
+                continue;
+            }
+            let end = s[i..].find(&close).map(|j| i + j + close.len()).unwrap_or(s.len());
+            s.replace_range(i..end, "\n");
+            from = i;
+        }
+    }
+    s
+}
+
+/// `text` with every `<...>` tag taken out (a line break in its place).
+fn untagged(text: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in text.chars() {
+        match c {
+            '<' => inside = true,
+            '>' if inside => {
+                inside = false;
+                out.push('\n');
+            }
+            _ if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The name a Claude Code conversation was given: the last `custom-title` line (the person's `/rename`), else the
+/// last `ai-title` line (Claude Code's own), in the log's start (`lines`) or its end.
+fn claude_name(path: &Path, lines: &[Value]) -> Option<String> {
+    let mut tail = vec![];
+    if let Ok(mut f) = std::fs::File::open(path) {
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len > HEAD_BYTES && f.seek(SeekFrom::Start(len.saturating_sub(NAME_TAIL_BYTES))).is_ok() {
+            // The first line may be cut: it is not JSON then, and skipped.
+            tail = BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok()).collect();
+        }
+    }
+    let named = |kind: &str, key: &str| {
+        lines.iter().chain(tail.iter()).filter(|l| l.get("type").and_then(Value::as_str) == Some(kind))
+            .filter_map(|l| l.get(key).or_else(|| l.get("title")).and_then(Value::as_str)).filter_map(title).last()
+    };
+    named("custom-title", "customTitle").or_else(|| named("ai-title", "aiTitle"))
 }
 
 /// The text of a message's `content`: a string, or the `text` parts of a list.
@@ -95,11 +162,13 @@ fn claude_session(path: &Path, at: SystemTime) -> Option<Session> {
         return None;
     }
     let cwd = lines.iter().find_map(|l| l.get("cwd").and_then(Value::as_str)).map(String::from);
-    let title = lines
-        .iter()
-        .filter(|l| l.get("type").and_then(Value::as_str) == Some("user") && l.get("isMeta").and_then(Value::as_bool) != Some(true))
-        .flat_map(|l| content_text(l.get("message").and_then(|m| m.get("content"))))
-        .find_map(|t| title(&t));
+    let title = claude_name(path, &lines).or_else(|| {
+        lines
+            .iter()
+            .filter(|l| l.get("type").and_then(Value::as_str) == Some("user") && l.get("isMeta").and_then(Value::as_bool) != Some(true))
+            .flat_map(|l| content_text(l.get("message").and_then(|m| m.get("content"))))
+            .find_map(|t| title(&t))
+    });
     Some(Session { agent: "claude", id, cwd, title, at: ms(at), path: path.to_path_buf() })
 }
 
@@ -239,6 +308,16 @@ mod tests {
         assert_eq!(title("<command-name>/clear</command-name>"), None);
         assert_eq!(title("Caveat: The messages below were generated"), None);
         assert_eq!(title("   "), None);
+        assert_eq!(title("<system-reminder>be kind</system-reminder>\n\nFix the tests"), Some("Fix the tests".into()), "the wrapper's block goes, the words stay");
+        assert_eq!(title("<environment_context>\n<cwd>/w</cwd>\n</environment_context>"), None);
+        assert_eq!(title("# AGENTS.md instructions for /w/app\n\n<INSTRUCTIONS>be brief</INSTRUCTIONS>"), None, "Codex's copy of AGENTS.md is not what the person wrote");
+        assert_eq!(
+            title("<wake reason=\"mention\">\n  <thread ts=\"c1\">\n    <message from=\"human\">can you add a test?</message>\n  </thread>\n</wake>"),
+            Some("can you add a test?".into()),
+            "a relayed message: the words inside its tags"
+        );
+        assert_eq!(title("<command-names>x</command-names> hello"), Some("x".into()), "only the wrapper's own tags are noise");
+        assert_eq!(title("if a < b then"), Some("if a < b then".into()));
         let long = "x".repeat(300);
         assert_eq!(title(&long).map(|t| t.chars().count()), Some(TITLE_CHARS + 1));
     }
