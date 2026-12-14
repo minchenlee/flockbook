@@ -317,7 +317,8 @@ struct DeskCommands: Commands {
             Button("Show in Overview") { model.screen = .overview }.keyboardShortcut("\\", modifiers: [.command, .shift])
             Button("History") { if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { model.screen = .history } }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
-            Button("Search…") { model.screen = .search }.keyboardShortcut("k")
+            Button("Command Palette…") { model.paletteOpen.toggle() }.keyboardShortcut("k")
+            Button("Search…") { model.screen = .search }
             Button("Needs You") { model.screen = .inbox }.keyboardShortcut("i", modifiers: [.command, .shift])
             Button("Resources") { model.toggleResources() }.keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
@@ -370,6 +371,8 @@ struct RootView: View {
                     PictureViewerView(viewer: v, step: { model.viewerStep($0) }, close: { model.closeViewer() })
                 }
             }
+            // The command palette (⌘K): a dialog over the whole window, on any screen.
+            .overlay { if model.paletteOpen { PaletteDialog() } }
             // Workspace modals live here, once: the sidebar can be on screen twice (docked and the hover peek).
             .sheet(isPresented: Binding(get: { model.newWorkspaceOpen }, set: { model.newWorkspaceOpen = $0 })) { NewWorkspaceSheet().environment(model) }
             .confirmationDialog("Close workspace “\(model.closingWorkspace?.label ?? "")”?",

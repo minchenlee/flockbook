@@ -48,6 +48,12 @@ struct HistoryView: View {
                 try? await Task.sleep(for: .seconds(30))
             }
         }
+        // A conversation chosen in the palette (⌘K): shown here, whatever was typed or chosen before.
+        .onChange(of: model.historyPick, initial: true) { _, pick in
+            guard let pick else { return }
+            typed = ""; folderOnly = false; picked = pick
+            model.historyPick = nil
+        }
         .task(id: current?.id) {
             guard let s = current else { turns = []; turnsOf = nil; return }
             if turnsOf == s.id { return }
@@ -160,9 +166,14 @@ struct HistoryView: View {
                         ForEach(turnsOf == s.id ? turns : []) { t in
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(t.user ? "You" : History.name(s.agent)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                Text(t.text).textSelection(.enabled)
-                                    .padding(.horizontal, t.user ? 10 : 0).padding(.vertical, t.user ? 6 : 0)
-                                    .background(t.user ? Color.primary.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                                // The agent's reply as Markdown (the chat's own view); what you typed stays as typed.
+                                if t.user {
+                                    Text(t.text).textSelection(.enabled)
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
+                                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                                } else {
+                                    MarkdownView(text: t.text)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }

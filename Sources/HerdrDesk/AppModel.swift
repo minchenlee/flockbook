@@ -48,6 +48,10 @@ final class AppModel {
     private(set) var screenBeforeSettings: Screen = .tab
     var splitDirection: String = "down"
     var searchText = ""
+    /// The command palette (⌘K) is open over the window (`PaletteDialog.swift`).
+    var paletteOpen = false
+    /// A conversation chosen in the palette for the History screen to show (its id: the log's path). The screen takes it.
+    var historyPick: String?
     /// Width of the tab row toolbar item. Follows the detail column, never the tab count (see `setDetailWidth`).
     var tabRowWidth: CGFloat = 420
     @ObservationIgnored var toolbarNudge: (() -> Void)?

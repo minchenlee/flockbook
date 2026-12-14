@@ -11,4 +11,21 @@ func checksPalette() {
     check(Palette.matching("").map(\.id) == Palette.commands.map(\.id), "palette: nothing typed, every command in menu order")
     check(Palette.matching("over").first?.id == "overview" && Palette.matching("zzzz").isEmpty, "palette: commands by what was typed")
     check(Set(Palette.commands.map(\.id)).count == Palette.commands.count, "palette: command ids are unique")
+    // The dialog's rows: the same cases as the mod's `matches` and `grouped`.
+    let list = [
+        Palette.Entry(id: "t1", kind: .tab, title: "release notes", sub: "web · Claude Code"),
+        Palette.Entry(id: "t2", kind: .tab, title: "api server", sub: "backend"),
+        Palette.Entry(id: "s1", kind: .space, title: "web", sub: "Workspace"),
+        Palette.Entry(id: "c1", kind: .command, title: "New tab", sub: "⌘T"),
+        Palette.Entry(id: "r1", kind: .resource, title: "Fix the widget", sub: "https://example.com/pull/7"),
+    ]
+    check(Palette.matches(list, typed: "").map(\.id) == list.map(\.id), "palette rows: nothing typed, all in order")
+    check(Palette.matches(list, typed: "rel no").first?.id == "t1", "palette rows: several words as one in the title")
+    check(Palette.matches(list, typed: "backend").map(\.id) == ["t2"], "palette rows: the small text matches too")
+    check(!Palette.matches(list, typed: "new").contains { $0.id == "r1" }, "palette rows: a word is never split over title and small text")
+    check(Palette.matches(list, typed: "api web").isEmpty && Palette.matches(list, typed: "notes web").map(\.id) == ["t1"], "palette rows: every word must match")
+    check(Palette.grouped(list, typed: "").map(\.kind) == [.tab, .tab, .space, .command, .resource], "palette rows: nothing typed, kinds in their order")
+    let g = Palette.grouped(list, typed: "web")
+    check(g.first?.id == "s1" && g.map(\.id) == ["s1", "t1"], "palette rows: the best match's kind comes first")
+    check(Palette.Kind.allCases.map(\.rawValue) == ["Tabs", "Workspaces", "Commands", "This agent's links and files", "History"], "palette rows: the mod's headers")
 }

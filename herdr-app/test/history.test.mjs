@@ -60,6 +60,8 @@ test("the list, the first one's preview, and the folder choice", async () => {
   await new Promise((r) => setTimeout(r, 20));
   el = v.render(fakeCx());
   assert.match(textOf(byId(el, "hist-detail")), /Fix the login flow.*Resume in a new tab.*Fork.*Copy ID.*Earlier messages are not shown.*You.*Done\. The login works\./s);
+  assert.equal(byId(el, "md-hist-1111-aaa-1-0")?._a.text, "Done. The login works.", "the agent's reply is drawn as Markdown");
+  assert.equal(byId(el, "md-hist-1111-aaa-0-0"), null, "what you typed stays as typed");
   assert.equal(byId(el, "hist-resume")._a.tooltip, "Opens a new tab in /w/app and runs: claude --resume 1111-aaaa");
   assert.match(byId(el, "hist-fork")._a.tooltip, /This one stays as it is/);
   assert.match(byId(el, "hist-scope-folder")._a.tooltip, /Only \/w\/docs/);
