@@ -23,7 +23,11 @@ One block, `{"mod": "flockbook", "props": {"view": "chat"}}`, as wide and tall a
 - A card between the chat and the reply box when the agent waits: an approval (the command, **1 Allow
   once**, **2 Deny**) or a question (its options, then **Send answer**).
 - No agent in the shown tab: "No agent to show. Start one with +."
-- No helper: "The Flockbook helper is missing. Get it from github.com/minchenlee/flockbook/releases."
+- No helper: "The Flockbook helper is missing. Install it with this command in a terminal:", the one-line
+  install in a box, and **Copy install command**.
+- Any other problem (the log not found or not readable, herdr-core not answering): one line, the helper's
+  own message in full below it, and buttons: **Try again**, **Open terminal** (when the terminal is there)
+  and **Copy details**.
 
 The block takes its colors from your theme.
 

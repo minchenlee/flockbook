@@ -295,8 +295,8 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
 
 - The mod alone draws nothing, and the layout alone shows empty blocks. Copy both, and the themes
   the layout names.
-- Without the helper, the chat says "The Flockbook helper is missing. Get it from
-  github.com/minchenlee/flockbook/releases." Every other view still works.
+- Without the helper, the chat says "The Flockbook helper is missing. Install it with this command in a
+  terminal:", the one-line install in a box, and **Copy install command**. Every other view still works.
 - Tell the person before adding it: the mod runs programs (`exec` of the helper and `osascript`;
   the helper runs `hc` and sends keys and text to agents' terminals, only on a press or a key), and
   reads files outside its folder: the agents' session logs (`~/.claude/projects/`,
