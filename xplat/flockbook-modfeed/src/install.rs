@@ -17,11 +17,13 @@ pub use embedded::{FILES, KEYS, KNOWN};
 const RELEASES: &str = "https://github.com/minchenlee/flockbook/releases";
 const HELP: &str = "\
 Installs the Flockbook layout, mod, themes, keys and helper into a herdr-app home.
-Usage: flockbook-modfeed install [--home <herdr-app home>] [--helper <flockbook-modfeed>] [--remote <folder>] [--dry-run]
+Usage: flockbook-modfeed install [--home <herdr-app home>] [--helper <flockbook-modfeed>] [--remote <folder>] [--backup] [--dry-run]
  - The home is --home, else $HERDR_APP_HOME, else ~/.config/herdr-app. With no HOME, give --home.
  - A keys.json, layout or theme that is a symlink stays one; the file it points to is written.
  - It never overwrites what you have: if a layout, mod or theme with the same name is there and
    this did not put it there (or you changed it since), it stops and writes nothing.
+ - --backup: instead of stopping, those files are moved to <home>/flockbook/backup/<time>/ first,
+   so you can compare them with the new ones or put them back.
  - keys.json is merged: your sections and keys stay; a key you already use keeps your command.
  - --helper copies flockbook-modfeed to <home>/flockbook/bin/. Without it, a helper already there
    stays; with none there, it says where to get one.
@@ -29,18 +31,39 @@ Usage: flockbook-modfeed install [--home <herdr-app home>] [--helper <flockbook-
    against <folder>/SHA256SUMS) to <home>/flockbook/remote/.
  - After copying it runs `herdr-app check` on the mod. --dry-run prints the plan and writes nothing.
  - What it installed (with hashes) is kept in <home>/flockbook/install.json, so a later install
-   can update its own files.
+   can update its own files. `flockbook-modfeed uninstall` removes them again.
 ";
+
+/// What to do after an install, printed whenever it ends well.
+fn next_step(home: &Path) -> String {
+    format!(
+        "Next: in the Herdr app, run layout.switch {{\"name\": \"flockbook\"}}. ctrl-shift-l switches back to your own layout.\n\
+         To remove Flockbook later: {} uninstall",
+        home.join("flockbook").join("bin").join("flockbook-modfeed").display()
+    )
+}
+
+/// The herdr-app home: `--home`, else $HERDR_APP_HOME, else ~/.config/herdr-app. Err when there is no HOME.
+pub(crate) fn resolve_home(home: Option<String>) -> Result<PathBuf, String> {
+    let nonempty = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    match home.or_else(|| nonempty("HERDR_APP_HOME")) {
+        Some(h) => Ok(PathBuf::from(h)),
+        None => match nonempty("HOME").or_else(|| nonempty("USERPROFILE")) {
+            Some(h) => Ok(Path::new(&h).join(".config").join("herdr-app")),
+            None => Err("STOP: HOME is not set, so there is no ~/.config/herdr-app. Name the folder with --home <herdr-app home>. Nothing was written.".into()),
+        },
+    }
+}
 
 fn sha(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn sha_file(p: &Path) -> Option<String> {
+pub(crate) fn sha_file(p: &Path) -> Option<String> {
     fs::read(p).ok().map(|b| sha(&b))
 }
 
-fn stop(lines: &[String]) -> i32 {
+pub(crate) fn stop(lines: &[String]) -> i32 {
     for l in lines {
         eprintln!("{l}");
     }
@@ -50,7 +73,7 @@ fn stop(lines: &[String]) -> i32 {
 /// Writes through a temp file beside `dest` and a rename, so a reader never sees half a file.
 /// When `dest` is a symlink (a keys.json kept in a dotfiles folder), the file it points to is written,
 /// in that file's own folder, and the link stays.
-fn put(dest: &Path, bytes: &[u8], exe: bool) -> std::io::Result<()> {
+pub(crate) fn put(dest: &Path, bytes: &[u8], exe: bool) -> std::io::Result<()> {
     let real;
     let dest = if fs::symlink_metadata(dest).is_ok_and(|m| m.file_type().is_symlink()) {
         // A link to a file that is not there yet: create it where the link points.
@@ -242,6 +265,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut helper: Option<String> = None;
     let mut remote: Option<String> = None;
     let mut dry = false;
+    let mut backup = false;
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -269,6 +293,11 @@ pub fn run(args: &[String]) -> i32 {
                 i += 1;
                 continue;
             }
+            "--backup" => {
+                backup = true;
+                i += 1;
+                continue;
+            }
             "-h" | "--help" => {
                 print!("{HELP}");
                 return 0;
@@ -280,13 +309,9 @@ pub fn run(args: &[String]) -> i32 {
         }
         i += 2;
     }
-    let nonempty = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let home = match home.or_else(|| nonempty("HERDR_APP_HOME")) {
-        Some(h) => PathBuf::from(h),
-        None => match nonempty("HOME").or_else(|| nonempty("USERPROFILE")) {
-            Some(h) => Path::new(&h).join(".config").join("herdr-app"),
-            None => return stop(&["STOP: HOME is not set, so there is no ~/.config/herdr-app. Name the folder with --home <herdr-app home>. Nothing was written.".into()]),
-        },
+    let home = match resolve_home(home) {
+        Ok(h) => h,
+        Err(e) => return stop(&[e]),
     };
     if let Some(h) = &helper {
         if !Path::new(h).is_file() {
@@ -306,12 +331,25 @@ pub fn run(args: &[String]) -> i32 {
     let known = known_files(KNOWN);
     let Sorted { clash, older, gone } = sort_files(&home, &files, &mine, &known);
     let mod_dest = home.join("mods").join("flockbook");
-    if !clash.is_empty() {
+    if !clash.is_empty() && !backup {
         let mut lines = vec![format!("STOP: these are already in {} and were not installed by this script (or you changed them):", home.display())];
         lines.extend(clash.iter().map(|r| format!("  {r}")));
         lines.push("Nothing was written. Move or rename them, then run this again.".into());
+        lines.push("Or run it again with --backup: they are moved to flockbook/backup/ first, to compare or put back.".into());
+        lines.push("(In the one-line install, put -s -- --backup after sh.)".into());
         return stop(&lines);
     }
+    // --backup: the person's files go to flockbook/backup/<time>/, under the same paths, before anything is written.
+    let backup_dir = {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let mut d = home.join("flockbook").join("backup").join(t.to_string());
+        let mut n = 1;
+        while d.exists() {
+            d = home.join("flockbook").join("backup").join(format!("{t}-{n}"));
+            n += 1;
+        }
+        d
+    };
 
     // Keys: add our sections and keys; a key the person already set to another command stays theirs.
     let ours: Keys = serde_json::from_slice(KEYS).expect("herdr-app/keys.json");
@@ -358,8 +396,9 @@ pub fn run(args: &[String]) -> i32 {
         println!("  {rel}");
     }
     println!("  mods/flockbook/... ({} files)", files.keys().filter(|r| r.starts_with("mods/")).count());
-    for (rel, v) in &older {
-        println!("    {rel}: older Flockbook ({v}), replaced");
+    let moved = clash.iter().map(|rel| (rel, "yours, moved to ".to_string() + &rel_of(&backup_dir.join(rel), &home)));
+    for (rel, what) in moved.chain(older.iter().map(|(rel, v)| (rel, format!("older Flockbook ({v}), replaced")))) {
+        println!("    {rel}: {what}");
     }
     for (rel, v) in &gone {
         println!("    {rel}: older Flockbook ({v}), removed (this version does not have it)");
@@ -383,6 +422,13 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     let written = (|| -> std::io::Result<()> {
+        for rel in &clash {
+            let to = backup_dir.join(rel);
+            if let Some(d) = to.parent() {
+                fs::create_dir_all(d)?;
+            }
+            fs::rename(home.join(rel), &to)?;
+        }
         for (rel, bytes) in &files {
             put(&home.join(rel), bytes, false)?;
         }
@@ -439,13 +485,13 @@ pub fn run(args: &[String]) -> i32 {
     let status = std::process::Command::new("herdr-app").arg("check").arg(&mod_dest).env("HERDR_APP_HOME", &home).status();
     match status {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            println!("Installed, but herdr-app is not on PATH, so herdr-app check did not run.");
+            println!("Installed, but herdr-app is not on PATH, so herdr-app check did not run.\n{}", next_step(&home));
             0
         }
         Err(e) => stop(&[format!("herdr-app check did not run: {e}. The files are installed.")]),
         Ok(s) if !s.success() => stop(&["herdr-app check found a problem (see above). The files are installed.".into()]),
         Ok(_) => {
-            println!("Installed. In herdr-app run: layout.switch {{\"name\": \"flockbook\"}}");
+            println!("Installed.\n{}", next_step(&home));
             0
         }
     }

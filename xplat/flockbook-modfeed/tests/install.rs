@@ -482,3 +482,116 @@ fn an_install_restarts_the_phone_page_that_runs_this_helper() {
     assert!(s.calls().iter().any(|c| c == "systemctl --user try-restart flockbook-serve"), "{:?}", s.calls());
     assert!(out(&r).contains("the phone page (Flockbook settings): restarted"), "{}", out(&r));
 }
+
+#[test]
+fn a_good_install_says_what_to_do_next_and_how_to_remove_it() {
+    let s = sandbox();
+    let r = s.run(&["--home", s.app_s()]);
+    assert!(out(&r).contains("Next: in the Herdr app, run layout.switch {\"name\": \"flockbook\"}"), "{}", out(&r));
+    assert!(out(&r).contains("flockbook/bin/flockbook-modfeed uninstall"), "{}", out(&r));
+    // Also when herdr-app is not on PATH (the app without its command line).
+    fs::remove_file(s.root.join("bin/herdr-app")).unwrap();
+    let r = s.run(&["--home", s.app_s()]);
+    assert!(out(&r).contains("Next: in the Herdr app"), "{}", out(&r));
+}
+
+#[test]
+fn a_stop_names_backup_and_backup_moves_the_persons_files_aside() {
+    let s = sandbox();
+    fs::create_dir_all(s.app.join("layouts")).unwrap();
+    fs::write(s.app.join("layouts/flockbook.json"), "{\"mine\": true}\n").unwrap();
+    fs::create_dir_all(s.app.join("mods/flockbook")).unwrap();
+    fs::write(s.app.join("mods/flockbook/extra.js"), "mine\n").unwrap();
+    let r = s.run(&["--home", s.app_s()]);
+    assert_eq!(r.status.code(), Some(1));
+    assert!(err(&r).contains("--backup"), "{}", err(&r));
+    let r = s.run(&["--home", s.app_s(), "--backup", "--dry-run"]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(out(&r).contains("layouts/flockbook.json: yours, moved to flockbook/backup/"), "{}", out(&r));
+    assert_eq!(read(s.app.join("layouts/flockbook.json")), "{\"mine\": true}\n", "a dry run moves nothing");
+    let r = s.run(&["--home", s.app_s(), "--backup"]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert_eq!(read(s.app.join("layouts/flockbook.json")), read(mod_dir().join("layouts/flockbook.json")));
+    assert!(!s.app.join("mods/flockbook/extra.js").exists());
+    let backups: Vec<_> = fs::read_dir(s.app.join("flockbook/backup")).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(read(backups[0].join("layouts/flockbook.json")), "{\"mine\": true}\n");
+    assert_eq!(read(backups[0].join("mods/flockbook/extra.js")), "mine\n");
+}
+
+fn uninstall(s: &Sandbox, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_flockbook-modfeed"))
+        .arg("uninstall")
+        .args(args)
+        .env_clear()
+        .env("PATH", s.path_env())
+        .env("HOME", &s.home)
+        .env("FLOCKBOOK_PHONE_BIN", s.root.join("bin"))
+        .env("FLOCKBOOK_PHONE_SERVICE", "systemd")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn uninstall_removes_what_install_put_there_and_keeps_the_persons_own() {
+    let s = sandbox();
+    fs::write(s.app.join("keys.json"), "{\"global\": {\"cmd-k\": \"mine\"}, \"layout:flockbook\": {\"cmd-b\": \"my.own\"}}\n").unwrap();
+    fs::create_dir_all(s.app.join("layouts")).unwrap();
+    fs::write(s.app.join("layouts/other.json"), "{}\n").unwrap();
+    let r = s.run(&["--home", s.app_s(), "--helper", s.helper.to_str().unwrap()]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    fs::write(s.app.join("themes/flockbook.json"), "{\"edited\": 1}\n").unwrap();
+    fs::write(s.app.join("mods/flockbook/jsconfig.json"), "{}\n").unwrap();
+    fs::create_dir_all(s.app.join("layouts/.state")).unwrap();
+    fs::write(s.app.join("layouts/.state/flockbook.json"), "{}\n").unwrap();
+
+    let r = uninstall(&s, &["--home", s.app_s(), "--dry-run"]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(out(&r).contains("themes/flockbook.json: kept, you changed it"), "{}", out(&r));
+    assert!(s.app.join("mods/flockbook/mod.json").exists(), "a dry run removes nothing");
+
+    let r = uninstall(&s, &["--home", s.app_s()]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(!s.app.join("layouts/flockbook.json").exists());
+    assert!(!s.app.join("mods/flockbook").exists(), "the mod folder is gone, with herdr-app's jsconfig.json");
+    assert!(!s.app.join("flockbook").exists());
+    assert!(!s.app.join("layouts/.state/flockbook.json").exists());
+    assert!(!s.app.join("themes/flockbook-light.json").exists());
+    assert_eq!(read(s.app.join("themes/flockbook.json")), "{\"edited\": 1}\n", "a changed file stays");
+    assert_eq!(read(s.app.join("layouts/other.json")), "{}\n");
+    assert_eq!(keys_of(&s.app), json!({"global": {"cmd-k": "mine"}, "layout:flockbook": {"cmd-b": "my.own"}}), "only Flockbook's keys go");
+
+    let r = uninstall(&s, &["--home", s.app_s()]);
+    assert_eq!(r.status.code(), Some(0));
+    assert!(out(&r).contains("not installed"), "{}", out(&r));
+}
+
+#[test]
+fn uninstall_turns_off_the_phone_page_first() {
+    let s = sandbox();
+    let bin = s.root.join("bin");
+    write_exe(&bin.join("systemctl"), &format!("#!/bin/sh\necho \"systemctl $*\" >> \"{}\"\n", s.root.join("calls").display()));
+    s.run(&["--home", s.app_s()]);
+    let unit = s.home.join(".config/systemd/user/flockbook-serve.service");
+    fs::create_dir_all(unit.parent().unwrap()).unwrap();
+    fs::write(&unit, format!("# {}\n[Service]\nExecStart=\"x\" \"serve\"\n", modfeedkit::phone::MARKER)).unwrap();
+    fs::create_dir_all(s.home.join(".flockbook/serve")).unwrap();
+    let r = uninstall(&s, &["--home", s.app_s()]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(!unit.exists());
+    assert!(s.calls().iter().any(|c| c == "systemctl --user disable --now flockbook-serve"), "{:?}", s.calls());
+    assert!(!s.home.join(".flockbook/serve").exists());
+}
+
+#[test]
+fn help_and_version_are_plain_text_for_a_person() {
+    let run = |a: &str| Command::new(env!("CARGO_BIN_EXE_flockbook-modfeed")).arg(a).output().unwrap();
+    for a in ["--help", "-h", "help"] {
+        let o = run(a);
+        assert_eq!(o.status.code(), Some(0));
+        assert!(out(&o).contains("install") && out(&o).contains("uninstall") && !out(&o).contains("\"type\""), "{}", out(&o));
+    }
+    let o = run("--version");
+    assert!(out(&o).starts_with("flockbook-modfeed "), "{}", out(&o));
+    assert!(!out(&o).contains('{'));
+}

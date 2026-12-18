@@ -1,0 +1,209 @@
+//! `flockbook-modfeed uninstall`: takes out what `install` put in a herdr-app home, and Flockbook's own
+//! folder. Plain text for a person, and an exit code (0 done, 1 stopped, 2 bad arguments); not JSON Lines.
+//! A layout, mod or theme file you changed since the install stays, and so does a key you set yourself.
+#![allow(clippy::print_stdout, reason = "a command for a person: its answer is text on stdout")]
+
+use crate::install::{put, resolve_home, sha_file, stop, KEYS};
+use indexmap::IndexMap;
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const HELP: &str = "\
+Removes Flockbook from a herdr-app home.
+Usage: flockbook-modfeed uninstall [--home <herdr-app home>] [--dry-run]
+ - The home is --home, else $HERDR_APP_HOME, else ~/.config/herdr-app.
+ - It removes the layout, mod and theme files the install wrote (listed in flockbook/install.json).
+   A file you changed since then stays, and it says which.
+ - In keys.json it removes the Flockbook keys of the \"layout:flockbook\" section; a key you set stays.
+ - It turns off the phone page if Flockbook settings turned it on, then removes the flockbook/ folder
+   (helper, settings, pasted images, state) and the phone page's ~/.flockbook/serve/.
+ - A helper Flockbook put on another machine stays there: remove it first from the tab menu
+   (Remove helper from ...), or delete ~/.local/share/flockbook/helper on that machine.
+ - --dry-run prints the plan and writes nothing.
+";
+
+type Keys = IndexMap<String, IndexMap<String, Value>>;
+
+/// Only the install's own paths, never one that leaves the home.
+fn own_path(rel: &str) -> bool {
+    !rel.split('/').any(|c| c == ".." || c.is_empty())
+        && (rel == "layouts/flockbook.json" || rel.starts_with("mods/flockbook/") || (rel.starts_with("themes/flockbook") && rel.matches('/').count() == 1))
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let mut home: Option<String> = None;
+    let mut dry = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--home" => match args.get(i + 1) {
+                Some(v) => {
+                    home = Some(v.clone());
+                    i += 2;
+                }
+                None => {
+                    eprintln!("--home needs a folder");
+                    return 2;
+                }
+            },
+            "--dry-run" => {
+                dry = true;
+                i += 1;
+            }
+            "-h" | "--help" => {
+                print!("{HELP}");
+                return 0;
+            }
+            a => {
+                eprintln!("unknown argument: {a} (see --help)");
+                return 2;
+            }
+        }
+    }
+    let home = match resolve_home(home) {
+        Ok(h) => h,
+        Err(e) => return stop(&[e.replace("Nothing was written.", "Nothing was removed.")]),
+    };
+    let own = home.join("flockbook");
+    let marker = own.join("install.json");
+    let listed: Vec<(String, String)> = match fs::read(&marker) {
+        Ok(b) => match serde_json::from_slice::<Value>(&b).ok().and_then(|v| v.get("files").and_then(|f| f.as_object()).cloned()) {
+            Some(m) => m.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect(),
+            None => return stop(&[format!("STOP: {} is not what the install writes. Nothing was removed.", marker.display())]),
+        },
+        Err(_) if own.exists() => Vec::new(),
+        Err(_) => {
+            println!("Flockbook is not installed in {} (no flockbook/ folder there). Nothing to remove.", home.display());
+            return 0;
+        }
+    };
+    let mut remove = Vec::new();
+    let mut changed = Vec::new();
+    for (rel, h) in &listed {
+        let p = home.join(rel);
+        if !own_path(rel) || !p.is_file() {
+            continue;
+        }
+        if sha_file(&p).as_deref() == Some(h.as_str()) {
+            remove.push(rel.clone());
+        } else {
+            changed.push(rel.clone());
+        }
+    }
+
+    // Keys: ours, only where the person did not set another command.
+    let ours: Keys = serde_json::from_slice(KEYS).expect("herdr-app/keys.json");
+    let keys_path = home.join("keys.json");
+    let mut keys: Option<Keys> = fs::read(&keys_path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let mut dropped = 0;
+    if let Some(k) = keys.as_mut() {
+        for (section, binds) in &ours {
+            if let Some(have) = k.get_mut(section) {
+                for (key, cmd) in binds {
+                    if have.get(key) == Some(cmd) {
+                        have.shift_remove(key);
+                        dropped += 1;
+                    }
+                }
+                if have.is_empty() {
+                    k.shift_remove(section);
+                }
+            }
+        }
+    }
+
+    let env = crate::phone::Env::from_process();
+    let service = env.file();
+    let phone_on = fs::read_to_string(&service).is_ok_and(|t| t.contains(crate::phone::MARKER));
+    let serve_dir = env.user_home.join(".flockbook").join("serve");
+    let log = env.user_home.join("Library/Logs/flockbook-modfeed-serve.log");
+    let state = home.join("layouts").join(".state").join("flockbook.json");
+    let extra: Vec<PathBuf> = [state, serve_dir, log].into_iter().filter(|p| p.exists()).collect();
+
+    println!("{}{}", if dry { "Dry run: would remove from " } else { "Removing from " }, home.display());
+    for rel in remove.iter().filter(|r| !r.starts_with("mods/")) {
+        println!("  {rel}");
+    }
+    let mods = remove.iter().filter(|r| r.starts_with("mods/")).count();
+    if mods > 0 {
+        println!("  mods/flockbook/... ({mods} files)");
+    }
+    for rel in &changed {
+        println!("  {rel}: kept, you changed it since the install");
+    }
+    if dropped > 0 {
+        println!("  keys.json: {dropped} Flockbook keys");
+    }
+    if phone_on {
+        println!("  the phone page: turned off ({})", service.display());
+    }
+    println!("  flockbook/ (helper, settings, pasted images, state)");
+    for p in &extra {
+        println!("  {}", p.display());
+    }
+    if dry {
+        println!("Dry run: nothing was removed.");
+        return 0;
+    }
+
+    // The phone page runs this helper as a service: off first, or it keeps running a program that is gone.
+    if phone_on {
+        if let Err((_, e)) = crate::phone::off(&env) {
+            return stop(&[format!("STOP: the phone page could not be turned off: {e}"), "Turn it off in Flockbook settings, then run this again. Nothing was removed.".into()]);
+        }
+    }
+    let done = (|| -> std::io::Result<()> {
+        for rel in &remove {
+            fs::remove_file(home.join(rel))?;
+        }
+        // The mod folder: herdr-app's own files in it (jsconfig.json, *.d.ts) go too, then every empty folder.
+        let mod_dir = home.join("mods").join("flockbook");
+        if !changed.iter().any(|r| r.starts_with("mods/")) {
+            if let Ok(rd) = fs::read_dir(&mod_dir) {
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if e.path().is_file() && (n == "jsconfig.json" || n.ends_with(".d.ts") || n == ".DS_Store") {
+                        fs::remove_file(e.path())?;
+                    }
+                }
+            }
+        }
+        prune(&mod_dir);
+        if let (Some(k), true) = (&keys, dropped > 0) {
+            put(&keys_path, (serde_json::to_string_pretty(k).unwrap_or_default() + "\n").as_bytes(), false)?;
+        }
+        if own.exists() {
+            fs::remove_dir_all(&own)?;
+        }
+        for p in &extra {
+            if p.is_dir() {
+                fs::remove_dir_all(p)?;
+            } else {
+                fs::remove_file(p)?;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = done {
+        return stop(&[format!("STOP: removing from {} failed part way: {e}. Run this again to finish.", home.display())]);
+    }
+    println!("Removed. If the Herdr app still shows Flockbook, press ctrl-shift-l to switch to your own layout.");
+    if !changed.is_empty() {
+        println!("The files you changed are still there; delete them by hand if you do not want them.");
+    }
+    println!("A helper Flockbook put on another machine stays there: delete ~/.local/share/flockbook/helper on that machine.");
+    0
+}
+
+/// Removes `dir` and the folders under it that are empty, deepest first; a folder with a file in it stays.
+fn prune(dir: &Path) {
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if e.path().is_dir() {
+                prune(&e.path());
+            }
+        }
+    }
+    let _ = fs::remove_dir(dir);
+}
