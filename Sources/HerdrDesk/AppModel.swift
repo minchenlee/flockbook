@@ -1,3 +1,4 @@
+import AppKit
 import HerdrKit
 import SwiftUI
 import Observation
@@ -434,6 +435,9 @@ final class AppModel {
     @ObservationIgnored var drafts: [String: ComposerDraft] = [:]
     func setDraft(_ d: ComposerDraft, for paneID: String) {
         let old = drafts[paneID]
+        var d = d
+        // The conversation the text was started in, also if the pane's agent moved on to a new one since.
+        d.session = old?.session ?? store.workspaces.flatMap(\.tabs).flatMap(\.panes).first { $0.id == paneID }?.agent?.sessionId
         drafts[paneID] = d.isEmpty ? nil : d
         if old?.text != drafts[paneID]?.text { scheduleDraftsWrite() }
     }
@@ -441,7 +445,18 @@ final class AppModel {
     /// An unsent text kept across a quit: the agent session it was typed for, so it only comes back to that conversation.
     struct SavedDraft: Codable, Equatable { var text: String; var session: String; var at: Date }
     /// Where the unsent texts are kept (the app sets it; nil in checks and snapshots: memory only).
-    @ObservationIgnored var draftsFile: URL? { didSet { loadSavedDrafts() } }
+    @ObservationIgnored var draftsFile: URL? { didSet { loadSavedDrafts(); flushDraftsOnQuit() } }
+    @ObservationIgnored private var quitObserver: NSObjectProtocol?
+    /// A quit within the write delay still keeps the texts as they are now.
+    private func flushDraftsOnQuit() {
+        guard draftsFile != nil, quitObserver == nil else { return }
+        quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.draftsWrite?.cancel()
+                self?.writeDrafts()
+            }
+        }
+    }
     /// Texts read at launch, by pane id, not yet back in their composer: each goes back once its pane shows the same
     /// agent session (`restoreSavedDrafts`, from `prune`).
     @ObservationIgnored private var savedDrafts: [String: SavedDraft] = [:]
@@ -462,7 +477,7 @@ final class AppModel {
             guard let s = savedDrafts[p.id], let sid = p.agent?.sessionId else { continue }
             savedDrafts[p.id] = nil
             if sid == s.session, drafts[p.id] == nil {
-                drafts[p.id] = ComposerDraft(text: s.text)
+                drafts[p.id] = ComposerDraft(text: s.text, session: s.session)
                 composerResets[p.id, default: 0] += 1
             }
         }
@@ -479,13 +494,12 @@ final class AppModel {
         }
     }
 
-    /// The composers' texts now, with the kept ones not back yet. A pane without a known agent session is not kept.
+    /// The composers' texts now, with the kept ones not back yet. A text without a known agent session is not kept.
     func writeDrafts() {
         guard let url = draftsFile else { return }
         var out = savedDrafts
-        let panes = store.workspaces.flatMap(\.tabs).flatMap(\.panes)
         for (id, d) in drafts where !d.text.isEmpty {
-            guard let sid = panes.first(where: { $0.id == id })?.agent?.sessionId else { continue }
+            guard let sid = d.session else { continue }
             out[id] = SavedDraft(text: d.text, session: sid, at: Date())
         }
         if out.isEmpty { try? FileManager.default.removeItem(at: url); return }
