@@ -385,6 +385,7 @@ struct RootView: View {
                     model.select(tab: t, in: w)
                     NSApp.activate(ignoringOtherApps: true)
                 }
+                Notifier.shared.isOnScreen = { tab in model.screen == .tab && model.tab?.id == tab && !model.coveredBySettings }
                 Notifier.shared.approvalPrompt = { tab in await model.approvalPrompt(in: tab) }
                 Notifier.shared.onAnswer = { action, pane, prompt in await model.answerNotice(action: action, paneID: pane, prompt: prompt) }
                 if !flat { Notifier.shared.start() }
