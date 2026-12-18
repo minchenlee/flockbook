@@ -75,7 +75,7 @@ The install never overwrites what you have: if a layout, mod or theme called flo
    ~/.config/herdr-app/flockbook/bin/flockbook-modfeed uninstall
    ```
 
-   (Use your herdr-app home instead of `~/.config/herdr-app` if you installed with `--home` or `$HERDR_APP_HOME`.) It turns off the Phone page if Flockbook settings turned it on, removes the layout, mod and theme files the install wrote, the Flockbook keys in `keys.json` that you did not change, and the `flockbook/` folder (the helper, your Flockbook settings, pasted images and state). A file you changed since the install stays, and it says which.
+   If you installed into another herdr-app home (`--home` or `$HERDR_APP_HOME`), run that home's helper and add `--home <that folder>`; the last line of the install says the exact command. It turns off the Phone page if Flockbook settings turned it on, removes the layout, mod and theme files the install wrote, the Flockbook keys in `keys.json` that you did not change, and the `flockbook/` folder (the helper, your Flockbook settings, pasted images and state). A file you changed since the install stays, and it says which. Files that `install --backup` moved aside stay too, in `flockbook-backup/`.
 3. If the Herdr app still shows Flockbook, press `ctrl-shift-l` to switch back to your own layout.
 
 <details>

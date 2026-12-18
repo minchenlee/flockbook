@@ -17,7 +17,8 @@ Usage: flockbook-modfeed uninstall [--home <herdr-app home>] [--dry-run]
    A file you changed since then stays, and it says which.
  - In keys.json it removes the Flockbook keys of the \"layout:flockbook\" section; a key you set stays.
  - It turns off the phone page if Flockbook settings turned it on, then removes the flockbook/ folder
-   (helper, settings, pasted images, state) and the phone page's ~/.flockbook/serve/.
+   (helper, settings, pasted images, state) and the phone page's ~/.flockbook/serve/. Files that
+   install --backup moved aside are kept: flockbook/backup/ becomes <home>/flockbook-backup/.
  - A helper Flockbook put on another machine stays there: remove it first from the tab menu
    (Remove helper from ...), or delete ~/.local/share/flockbook/helper on that machine.
  - --dry-run prints the plan and writes nothing.
@@ -139,6 +140,19 @@ pub fn run(args: &[String]) -> i32 {
         println!("  the phone page: turned off ({})", service.display());
     }
     println!("  flockbook/ (helper, settings, pasted images, state)");
+    // install --backup's files stay, beside the home's other folders.
+    let kept_backup = {
+        let mut d = home.join("flockbook-backup");
+        let mut n = 1;
+        while d.exists() {
+            d = home.join(format!("flockbook-backup-{n}"));
+            n += 1;
+        }
+        d
+    };
+    if own.join("backup").is_dir() {
+        println!("  flockbook/backup/: your files that install --backup moved aside stay, in {}", kept_backup.display());
+    }
     for p in &extra {
         println!("  {}", p.display());
     }
@@ -176,6 +190,10 @@ pub fn run(args: &[String]) -> i32 {
             (Some(k), true) => put(&keys_path, (serde_json::to_string_pretty(k).unwrap_or_default() + "\n").as_bytes(), false)?,
             _ => {}
         }
+        // Files `install --backup` moved aside are the person's: they move out of flockbook/ before it goes.
+        if own.join("backup").is_dir() {
+            fs::rename(own.join("backup"), &kept_backup)?;
+        }
         if own.exists() {
             fs::remove_dir_all(&own)?;
         }
@@ -194,6 +212,9 @@ pub fn run(args: &[String]) -> i32 {
     println!("Removed. If the Herdr app still shows Flockbook, press ctrl-shift-l to switch to your own layout.");
     if !changed.is_empty() {
         println!("The files you changed are still there; delete them by hand if you do not want them.");
+    }
+    if kept_backup.is_dir() {
+        println!("Your files from install --backup are in {}.", kept_backup.display());
     }
     println!("A helper Flockbook put on another machine stays there: delete ~/.local/share/flockbook/helper on that machine.");
     0

@@ -488,7 +488,12 @@ fn a_good_install_says_what_to_do_next_and_how_to_remove_it() {
     let s = sandbox();
     let r = s.run(&["--home", s.app_s()]);
     assert!(out(&r).contains("Next: in the Herdr app, run layout.switch {\"name\": \"flockbook\"}"), "{}", out(&r));
-    assert!(out(&r).contains("flockbook/bin/flockbook-modfeed uninstall"), "{}", out(&r));
+    assert!(out(&r).contains(&format!("flockbook/bin/flockbook-modfeed uninstall --home {}", s.app_s())), "{}", out(&r));
+    // A home with a space: quoted, so the line can be pasted.
+    let spaced = s.root.join("my app");
+    fs::create_dir(&spaced).unwrap();
+    let r = s.run(&["--home", spaced.to_str().unwrap()]);
+    assert!(out(&r).contains(&format!("uninstall --home '{}'", spaced.display())), "{}", out(&r));
     // Also when herdr-app is not on PATH (the app without its command line).
     fs::remove_file(s.root.join("bin/herdr-app")).unwrap();
     let r = s.run(&["--home", s.app_s()]);
@@ -517,6 +522,13 @@ fn a_stop_names_backup_and_backup_moves_the_persons_files_aside() {
     assert_eq!(backups.len(), 1);
     assert_eq!(read(backups[0].join("layouts/flockbook.json")), "{\"mine\": true}\n");
     assert_eq!(read(backups[0].join("mods/flockbook/extra.js")), "mine\n");
+    // Uninstall keeps them: flockbook/backup/ moves out of flockbook/ before it goes.
+    let stamp = backups[0].file_name().unwrap().to_owned();
+    let r = uninstall(&s, &["--home", s.app_s()]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(!s.app.join("flockbook").exists());
+    assert_eq!(read(s.app.join("flockbook-backup").join(&stamp).join("layouts/flockbook.json")), "{\"mine\": true}\n");
+    assert!(out(&r).contains("flockbook-backup"), "{}", out(&r));
 }
 
 fn uninstall(s: &Sandbox, args: &[&str]) -> Output {

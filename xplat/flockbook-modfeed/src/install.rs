@@ -34,12 +34,24 @@ Usage: flockbook-modfeed install [--home <herdr-app home>] [--helper <flockbook-
    can update its own files. `flockbook-modfeed uninstall` removes them again.
 ";
 
-/// What to do after an install, printed whenever it ends well.
+/// A path as a shell reads it: in single quotes when it has a space or a shell character.
+fn shell_word(p: &Path) -> String {
+    let s = p.display().to_string();
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~+=:,@%".contains(c)) {
+        s
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// What to do after an install, printed whenever it ends well. The uninstall names the home: it goes by
+/// --home, $HERDR_APP_HOME or ~/.config/herdr-app, not by where the helper is, so a custom home must be given.
 fn next_step(home: &Path) -> String {
     format!(
         "Next: in the Herdr app, run layout.switch {{\"name\": \"flockbook\"}}. ctrl-shift-l switches back to your own layout.\n\
-         To remove Flockbook later: {} uninstall",
-        home.join("flockbook").join("bin").join("flockbook-modfeed").display()
+         To remove Flockbook later: {} uninstall --home {}",
+        shell_word(&home.join("flockbook").join("bin").join("flockbook-modfeed")),
+        shell_word(home)
     )
 }
 
