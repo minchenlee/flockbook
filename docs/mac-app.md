@@ -74,7 +74,9 @@ The "needs you" notification shows the command and has the same buttons; on macO
 
 ### Needs you
 
-Agents that wait for you are collected in one list, marked in orange.
+Agents that wait for you are collected in one list, marked in orange (⇧⌘I). Each row is named by its tab, with the agent and workspace under it. Select one to see what it waits on: an approval card you can answer there, or the question it asks with its options and **Answer in Tab**. The Dock icon shows how many agents wait.
+
+A tab whose agent finished while you looked at another tab gets a blue dot, in the tab bar and the Overview, until you open it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/needs-you-dark.png">
@@ -98,6 +100,26 @@ Press Control-backtick (⌃`) to see the real terminal of the pane in a sheet.
   <source media="(prefers-color-scheme: dark)" srcset="media/terminal-dark.png">
   <img src="media/terminal-light.png" alt="Embedded terminal" width="800">
 </picture>
+
+### Since you left and Summaries
+
+Back on a chat after 5 minutes or more, a card says how long you were away, how many messages came, and what the log shows (for example "Edited 5 files · tests passed"). Turn on **Summaries** in Settings > General > What agents did (off by default), and for Claude Code, Codex and pi agents a model adds two lines: the state of the work, and what it needs from you. The README's [Privacy](../README.md#privacy) section says what is sent to the model.
+
+### Resources
+
+⇧⌘R, or the toolbar button with a badge of new items, opens a panel right of the chat with the docs, artifacts, PRs, commands and links the session touched. **Show in chat** jumps to the message.
+
+### Find and Search
+
+⌘F finds a word in the whole chat: ↑ / Return / ⌘G go to the older match, ↓ / ⇧Return / ⇧⌘G to the newer, Esc goes back. ⌘K searches every tab by its name, its workspace, its agent's name or program, and the name of the folder it works in; Return opens the selected one.
+
+### Notifications
+
+When an agent starts to wait for you, macOS shows a notification with its tab and workspace; for a permission prompt it has **Allow** and **Deny** under **Options**. There is none for the tab you are looking at. Turn them off or change their sound in System Settings > Notifications > Flockbook.
+
+### Keyboard shortcuts
+
+⌘/ lists every shortcut, with a search field. A few to start: ⌘T new tab, ⌘1–⌘9 go to a tab, ⌃Tab next tab, ⌥⌘↑ / ⌥⌘↓ workspaces, ⌘B sidebar, ⇧⌘\ Overview, ⇧⌘I Needs you, ⌃` terminal.
 
 ### Remote access (phone)
 
@@ -150,6 +172,18 @@ xattr -dr com.apple.quarantine /Applications/Flockbook.app
 ```
 
 Signed builds update themselves: once an hour Flockbook checks for a new release, and it installs one only after you agree (Sparkle; turn the check off in Settings, or use Flockbook > Check for Updates…). Versions up to 0.1.2 have no updater: install the next release by hand once.
+
+## Uninstall
+
+Before you delete the app, undo what it changed outside its own folders:
+
+1. **Settings > Agents**: switch off **Show Claude Code status line** and **Show Grok Build status line** if they are on. They put your own status line back. If you skip this, Claude Code and Grok keep running a program inside the deleted app, and their status line stays empty.
+2. **Settings > Agents > Answer Claude questions from the phone** (shown while Remote access is on): click **Uninstall…** if it is installed. It removes the hook from `~/.claude/settings.json`.
+3. **Settings > Remote**: at Tailscale Serve click **Turn Off**, then switch off Remote access.
+4. Quit Flockbook and move `Flockbook.app` to the Trash.
+5. Delete what it kept: `~/Library/Application Support/Flockbook/`, `~/Library/Caches/HerdrDesk/` and its settings (`defaults delete dev.mclee.flockbook`).
+
+Steps 1 and 2 back up each settings file first, next to it (`settings.json.flockbook-*.bak`, `config.toml.flockbook-*.bak`); delete those too when you no longer need them.
 
 ## Build
 
