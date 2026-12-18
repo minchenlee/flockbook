@@ -22,9 +22,32 @@ final class AppModel {
     var remote: RemoteHub?
     /// The picture viewer that is open (`PictureViewer.swift`); another screen, workspace or tab closes it.
     var viewer: PictureViewer?
-    var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false; find.drop() }; if screen != oldValue { closeViewer() }; updateVisibleSessions() } }
+    var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false; find.drop() }; if screen != oldValue { closeViewer() }; updateVisibleSessions(); markShownRead() } }
     var workspaceID: String? { didSet { if workspaceID != oldValue { closeViewer() }; updateVisibleSessions() } }
-    var tabID: String? { didSet { if tabID != oldValue { closeViewer() }; updateVisibleSessions() } }
+    var tabID: String? { didSet { if tabID != oldValue { closeViewer() }; updateVisibleSessions(); markShownRead() } }
+
+    /// Tabs whose agent finished (working, then done or idle) while another tab or screen showed: a dot on the tab
+    /// until it shows. Memory only.
+    var unread: Set<String> = []
+    @ObservationIgnored private var lastStatus: [String: AgentStatus] = [:]
+    /// The tab whose chat shows now; nil on another screen.
+    var shownTabID: String? { screen == .tab ? tab?.id : nil }
+    /// Call on every workspace update: marks the tabs that just finished out of sight, drops the gone ones.
+    func noteFinished(_ workspaces: [Workspace]) {
+        var next: [String: AgentStatus] = [:]
+        var u = unread
+        for t in workspaces.flatMap(\.tabs) {
+            next[t.id] = t.status
+            if lastStatus[t.id] == .working, t.status == .done || t.status == .idle, t.id != shownTabID { u.insert(t.id) }
+        }
+        lastStatus = next
+        u = u.filter { next[$0] != nil && next[$0] != .working }
+        if let id = shownTabID { u.remove(id) }
+        if u != unread { unread = u }
+    }
+    private func markShownRead() {
+        if let id = shownTabID, unread.contains(id) { unread.remove(id) }
+    }
     var showTerminal = false
     /// The Settings page covers the screen under it (`underSettings` in its views): nothing there sends to a pane.
     var coveredBySettings: Bool { screen == .settings }

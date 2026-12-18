@@ -7,7 +7,7 @@ import AppKit
 /// Glass materials (.glassEffect, .bar, .thinMaterial) may not render off-screen.
 @MainActor
 enum SnapshotRunner {
-    struct Case { let name: String; let screen: Screen; let dark: Bool; let tab: Int; let terminal: Bool; var search = ""; var real = false; var zoom = false; var quiet = false; var group: String? = nil; var dense = false; var sidebarW: CGFloat = 250; var pane: String? = nil; var question = false }
+    struct Case { let name: String; let screen: Screen; let dark: Bool; let tab: Int; let terminal: Bool; var search = ""; var real = false; var zoom = false; var quiet = false; var group: String? = nil; var dense = false; var sidebarW: CGFloat = 250; var pane: String? = nil; var question = false; var unread: Set<String> = [] }
 
     static func run(dir: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -27,6 +27,8 @@ enum SnapshotRunner {
             Case(name: "sidebar-320", screen: .tab, dark: false, tab: 0, terminal: false, dense: true, sidebarW: 320),
             Case(name: "search", screen: .search, dark: false, tab: 0, terminal: false, search: "mob"),
             Case(name: "inbox-question", screen: .inbox, dark: false, tab: 0, terminal: false, question: true),
+            Case(name: "unread", screen: .tab, dark: false, tab: 0, terminal: false, unread: ["d", "j1"]),
+            Case(name: "unread-overview", screen: .overview, dark: false, tab: 0, terminal: false, unread: ["d", "j1"]),
         ]
         for c in cases { render(c, dir: dir) }
         for dark in [false, true] {
@@ -1486,6 +1488,7 @@ enum SnapshotRunner {
         if let id = c.pane, let ws = store.workspaces.first(where: { $0.tabs.contains { $0.panes.contains { $0.id == id } } }),
            let t = ws.tabs.first(where: { $0.panes.contains { $0.id == id } }) { model.select(tab: t, in: ws) }
         model.screen = c.screen
+        model.unread = c.unread
         model.searchText = c.search
         if c.zoom, let t = model.tab, let p = t.panes.first { model.toggleZoom(p, in: t) }
         let size = NSSize(width: 1440, height: 900)

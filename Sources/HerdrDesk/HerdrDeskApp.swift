@@ -395,6 +395,7 @@ struct RootView: View {
             .onChange(of: model.store.snapshots) { _, _ in model.prunePulled() }
             .onChange(of: model.store.workspaces) { _, ws in
                 model.prune()
+                model.noteFinished(ws)
                 if !flat { Notifier.shared.update(ws) }
             }
     }

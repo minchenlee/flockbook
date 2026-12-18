@@ -201,7 +201,7 @@ struct TabPill: View {
         let probes = TabProbe.writes(host, model)
         HStack(spacing: 4) {
             HStack(spacing: 6) {
-                StatusGlyph(status: tab.status, size: 13)
+                StatusGlyph(status: tab.status, size: 13).unreadDot(model.unread.contains(tab.id))
                 if renaming {
                     TextField("Tab name", text: Bindable(model).renameDraft)
                         .textFieldStyle(.plain).font(.callout).frame(width: 120)

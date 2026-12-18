@@ -289,7 +289,7 @@ struct OverviewView: View {
             ForEach(rows, id: \.1.id) { ws, t in
                 Button { model.select(tab: t, in: ws) } label: {
                     HStack(spacing: 10) {
-                        StatusGlyph(status: t.status, size: 16)
+                        StatusGlyph(status: t.status, size: 16).unreadDot(model.unread.contains(t.id))
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(t.primaryAgent?.name ?? t.label).font(.headline).lineLimit(1)
