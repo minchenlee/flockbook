@@ -567,6 +567,16 @@ fn uninstall_removes_what_install_put_there_and_keeps_the_persons_own() {
 }
 
 #[test]
+fn uninstall_removes_a_keys_file_that_only_had_flockbook_keys() {
+    let s = sandbox();
+    s.run(&["--home", s.app_s()]);
+    assert!(s.app.join("keys.json").exists());
+    let r = uninstall(&s, &["--home", s.app_s()]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(!s.app.join("keys.json").exists(), "no empty keys.json left behind");
+}
+
+#[test]
 fn uninstall_turns_off_the_phone_page_first() {
     let s = sandbox();
     let bin = s.root.join("bin");

@@ -170,8 +170,11 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         prune(&mod_dir);
-        if let (Some(k), true) = (&keys, dropped > 0) {
-            put(&keys_path, (serde_json::to_string_pretty(k).unwrap_or_default() + "\n").as_bytes(), false)?;
+        // No keys left (the install made the file): the file goes, so herdr-app is back to no keys.json at all.
+        match (&keys, dropped > 0) {
+            (Some(k), true) if k.is_empty() && !fs::symlink_metadata(&keys_path).is_ok_and(|m| m.file_type().is_symlink()) => fs::remove_file(&keys_path)?,
+            (Some(k), true) => put(&keys_path, (serde_json::to_string_pretty(k).unwrap_or_default() + "\n").as_bytes(), false)?,
+            _ => {}
         }
         if own.exists() {
             fs::remove_dir_all(&own)?;
