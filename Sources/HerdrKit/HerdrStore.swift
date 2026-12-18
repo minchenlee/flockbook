@@ -374,7 +374,9 @@ public final class HerdrStore {
                 found = await ConnectionCheck.diagnose(remote: session, bridge: bridge)
                 diagnosing = false
             } else {
-                found = await Task.detached { ConnectionCheck.diagnose(session: session) }.value
+                let tui = await Task.detached { ConnectionCheck.diagnose(session: session) }.value
+                // No herdr program, and the Herdr app (hc) followed but silent: the app is most likely just closed.
+                found = tui == .herdrMissing && plan.hc && !hcConnected ? .herdrAppClosed : tui
             }
             if found != tuiProblem, !tuiConnected, plan.tuiDown(hcConnected: hcConnected) == .report { tuiProblem = found }
         }
