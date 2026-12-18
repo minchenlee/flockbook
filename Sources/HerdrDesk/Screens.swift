@@ -4,6 +4,8 @@ import SwiftUI
 struct InboxView: View {
     @Environment(AppModel.self) private var model
     @State private var pick: String?
+    /// Claude's question pickers read from the screen (read-only), by pane id, for the tab shown on the right.
+    @State private var screenQuestions: [String: QuestionRequest] = [:]
 
     var body: some View {
         let items = model.allBlocked
@@ -44,8 +46,9 @@ struct InboxView: View {
                                 StatusGlyph(status: .blocked, size: 13).background(Circle().fill(sel ? Color.accentColor : Color(nsColor: .windowBackgroundColor)))
                             }
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(t.primaryAgent?.name ?? t.label).fontWeight(.semibold).lineLimit(1)
-                                Text("\(Monogram.displayName(ws.label)) · \(t.label)").font(.caption)
+                                // The tab names the work; many tabs run the same agent ("claude" five times says nothing).
+                                Text(t.label).fontWeight(.semibold).lineLimit(1)
+                                Text([t.primaryAgent?.name, Monogram.displayName(ws.label)].compactMap { $0 }.joined(separator: " · ")).font(.caption)
                                     .foregroundStyle(sel ? Color.white.opacity(0.8) : Color.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 0)
@@ -64,8 +67,9 @@ struct InboxView: View {
                             HStack(spacing: 10) {
                                 StatusGlyph(status: .working, size: 14)
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text(t.primaryAgent?.name ?? t.label).font(.callout).lineLimit(1)
-                                    Text(t.label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(t.label).font(.callout).lineLimit(1)
+                                    Text([t.primaryAgent?.name, Monogram.displayName(ws.label)].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
                             }.padding(.horizontal, 16).padding(.vertical, 4).contentShape(Rectangle())
@@ -94,6 +98,7 @@ struct InboxView: View {
             let agent = t.primaryAgent
             OptionalScroll { detailBody(ws, t, agent) }   // the whole detail width scrolls; the content stays in the column
                 .task(id: t.id) { await model.watchPrompts(tabId: t.id) }
+                .task(id: t.id) { await readQuestions(tabId: t.id) }
         } else {
             Color.clear
         }
@@ -115,8 +120,8 @@ struct InboxView: View {
                     StatusGlyph(status: .blocked, size: 18)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(agent?.name ?? t.label).font(.title.bold())
-                    Text("\(ws.label) · \(t.label) · Needs you").foregroundStyle(.secondary)
+                    Text(t.label).font(.title.bold())
+                    Text(([agent?.name, ws.label].compactMap { $0 } + ["Needs you"]).joined(separator: " · ")).foregroundStyle(.secondary)
                 }
             }
             if let cardPane, let request, request.state == .pending {
@@ -125,6 +130,8 @@ struct InboxView: View {
                              onDeny: { model.approve(pane: cardPane, allow: false, bound: request) },
                              onOpen: { model.select(tab: t, in: ws); model.showTerminal = true })
                     .frame(maxWidth: 560)
+            } else if let q = question(in: t) {
+                QuestionSummary(request: q) { model.select(tab: t, in: ws) }
             } else {
                 Text("The request text is not available from the session log. Open the tab to see it.")
                     .foregroundStyle(.secondary)
@@ -132,6 +139,64 @@ struct InboxView: View {
             }
         }
         .padding(32).padding(.top, 16).screenColumn("needs-you")
+    }
+
+    /// The question a blocked pane of `t` waits on: Claude's picker read from the screen, else a pending question in the
+    /// log (Codex), as the tab's own question card finds it.
+    private func question(in t: Tab) -> QuestionRequest? {
+        for p in t.panes where p.agent?.status == .blocked {
+            if let q = QuestionProbe.injected { return q }   // snapshots only (nil in the app)
+            if let q = screenQuestions[p.id] { return q }
+            if let a = p.agent, let q = PaneView.liveQuestion(model.store.conversation(for: a.sessionId), status: a.status) { return q }
+        }
+        return nil
+    }
+
+    /// READ-ONLY: reads the question pickers on the blocked Claude panes of the tab shown, every 2 s. Sends nothing.
+    private func readQuestions(tabId: String) async {
+        while !Task.isCancelled {
+            let panes = model.store.workspaces.flatMap(\.tabs).first { $0.id == tabId }?.panes ?? []
+            var found: [String: QuestionRequest] = [:]
+            for p in panes where PermissionGate.readQuestion(p.agent) {
+                if let screen = model.screen(for: p), let q = try? await screen.pendingQuestion(paneId: p.id) { found[p.id] = q }
+            }
+            if found != screenQuestions { screenQuestions = found }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+}
+
+/// Needs you: the question an agent asks, read-only, with a button to the tab where the question card answers it.
+struct QuestionSummary: View {
+    let request: QuestionRequest
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(request.questions.enumerated()), id: \.offset) { _, q in
+                VStack(alignment: .leading, spacing: 8) {
+                    if !q.header.isEmpty {
+                        Text(q.header.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    Text(q.text).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    ForEach(Array(q.options.enumerated()), id: \.offset) { i, o in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(o.recommended ? "\(o.label) (Recommended)" : o.label)
+                                if !o.detail.isEmpty {
+                                    Text(o.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Button("Answer in Tab", action: open).buttonStyle(.borderedProminent)
+        }
+        .padding(16)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: Radius.card))
     }
 }
 
