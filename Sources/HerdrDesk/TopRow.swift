@@ -53,7 +53,9 @@ struct TopRow: View {
     /// The cap keeps the item inside the space NSToolbar offers, so it cannot fall into ">>" overflow.
     private var islandWidth: CGFloat {
         let wanted = contentWidth + 2 * Self.inset
-        return max(120, min(model.tabRowWidth - TopRowActions.width, wanted))
+        // The usage rings, when they show, take room beside the buttons too.
+        let rings: CGFloat = model.usage.reading(kind: model.tab?.primaryAgent?.kind) != nil ? 40 : 0
+        return max(120, min(model.tabRowWidth - TopRowActions.width - rings, wanted))
     }
 
     private func strip(_ tabs: [Tab]) -> some View {
@@ -461,6 +463,10 @@ struct TopRowActions: ToolbarContent {
             }
             .help("Resources (⌘⇧R)")
             .accessibilityValue(model.resources.badge(model.resourcesKey) > 0 ? "\(model.resources.badge(model.resourcesKey)) new" : "")
+            // What is left of the shown agent's limits (`UsageView.swift`): only with a reading and Usage on.
+            if let r = model.usage.reading(kind: model.tab?.primaryAgent?.kind) {
+                UsageButton(usage: model.usage, reading: r)
+            }
         }
     }
 }
@@ -528,6 +534,9 @@ struct FullScreenTopRow: View {
                 .toggleStyle(.button)
                 .help("Resources (⌘⇧R)")
                 .accessibilityLabel("Resources")
+                if let r = model.usage.reading(kind: model.tab?.primaryAgent?.kind) {
+                    UsageButton(usage: model.usage, reading: r).frame(width: 36, height: TopRow.height)
+                }
             }
             .buttonStyle(.borderless)
             .font(.system(size: 15, weight: .medium))

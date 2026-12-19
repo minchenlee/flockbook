@@ -138,3 +138,17 @@ export const openCheck = (path) => call("open-check", ["--path", path]);
 // `chunk`: a long log read the first time comes in parts of about that many bytes, newest first (an older helper reads it
 // whole: its answer has no `more`).
 export const resources = (terminal, since = null, chunk = null) => call("resources", ["--terminal", terminal, "--cache", cachePath(), ...(since ? ["--since", since] : []), ...(chunk ? ["--chunk", String(chunk)] : [])]);
+// What is left of each agent account's quota, as the provider reports it (docs/protocol.md, quota). It reads
+// files on this machine; nothing goes to an agent or over the network. Refused while the setting Usage is off.
+export const quota = () => call("quota", []);
+// Flockbook's status line wrapper in Claude Code's settings (Rust helper; hasCommand("statusline")): "state", or "on"/"off"
+// on the person's click only.
+export const statusline = (what) => call("statusline", [what]);
+// The conversations Claude Code and Codex kept on this computer, newest first (docs/protocol.md, history).
+// `folder`: only those that ran there. Refused while the setting History is off.
+export const history = (folder = null, limit = 200, query = null) => call("history", [...(folder ? ["--folder", folder] : []), "--limit", String(limit), ...(query ? ["--query", query] : [])]);
+// What GitHub says about one pull request (docs/protocol.md, pr-status): the helper runs the person's own `gh`, on the
+// machine of the agent at `terminal`. Refused while the setting PR status is off.
+export const prStatus = (url, terminal = null) => call("pr-status", ["--url", url, ...(terminal ? ["--terminal", terminal, "--cache", cachePath()] : [])]);
+// The last messages of one listed log.
+export const historyShow = (path) => call("history-show", ["--path", path]);

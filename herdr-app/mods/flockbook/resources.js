@@ -75,6 +75,7 @@ export const GROUPS = [
   { id: "links", label: "Links", kinds: ["link", "local"] },
 ];
 // The row actions' icons (Lucide, ISC: RECIPE.md "Art").
+import { pollPrs, prFor, prParts, prNotes, prTone, prWhy, sharedWhy, prOn, prNeedsWork, handText, fillReply } from "./prstatus.js";
 export const ACT_ICONS = { jump: "message", copy: "copy", remove: "eye-off" };
 const ICON = { doc: "doc", artifact: "grid", pr: "branch", issue: "branch", ci: "refresh", local: "terminal", link: "link", cmd: "terminal" };
 export const OPENS = ["md", "html", "htm", "pdf", "png", "svg"];
@@ -490,6 +491,7 @@ export class ResourcesView {
     this.note = null;   // why the last click did not open
     this.hover = null;  // the row the pointer is on: its actions show
     this.expanded = new Set(p.refit && Array.isArray(p.expanded) ? p.expanded : []); // groups shown past ROW_LIMIT
+    this.openPrs = new Set(p.refit && Array.isArray(p.openPrs) ? p.openPrs : []);     // pull requests whose details show
     cx?.spawn?.((cx) => (p.refit ? pollResources(cx) : pollResources(cx, true, true)));
     cx?.timer?.every?.(1000, (cx) => this.tick(cx));
     // A window does not take the keyboard when it opens: focus it, after the first frame, so Esc reaches it.
@@ -505,6 +507,9 @@ export class ResourcesView {
       if (a) cx?.spawn?.((cx) => pollResources(cx, true, true));
     }
     cx?.spawn?.((cx) => pollResources(cx));
+    // The pull requests' status (setting PR status): only while this list shows them.
+    const d = dataFor(this.address);
+    if (d?.items?.length && prOn()) cx?.spawn?.((cx) => pollPrs(cx, visible(d.items, this.address ? shared(removedKey(term(this.address))) : []).filter((i) => i.kind === "pr").sort(byNewest), this.address));
     this.markSeen();
     this.refit();
   }
@@ -515,7 +520,7 @@ export class ResourcesView {
     if (!isWindow() || !panelOpen()) return;
     const p = placeNow([...this.expanded]);
     if (!needsRefit(shared(KEY_FRAME), p, this.inside || this.hover !== null)) return;
-    openPanel(p, { refit: true, focus: Boolean(this.h?.is_focused?.()), seenAtOpen: this.seenAtOpen, expanded: [...this.expanded] }, props()?.overlay ?? shared(KEY_OPEN));
+    openPanel(p, { refit: true, focus: Boolean(this.h?.is_focused?.()), seenAtOpen: this.seenAtOpen, expanded: [...this.expanded], openPrs: [...this.openPrs] }, props()?.overlay ?? shared(KEY_OPEN));
   }
 
   // Shown is seen: the badge goes.
@@ -564,6 +569,37 @@ export class ResourcesView {
       const gone = it.kind === "doc" && it.exists !== true;
       const fresh = isNew(it, this.seenAtOpen);
       const sub = gone ? `${it.detail} · File not found` : it.detail;
+      // A pull request: what GitHub says (prstatus.js), in place of the small line; its details open in place.
+      const pr = it.kind === "pr" && prOn() ? prFor(it.target, address) : null;
+      // A reason every pull request shares (gh not signed in) is said once over the group, not here.
+      const ps = pr?.status ?? null, parts = prParts(ps), why = ps || sharedWhy(pr?.error) ? null : prWhy(pr?.error);
+      const TONE = { bad: t.blocked, wait: t.working ?? t.accent, good: t.done ?? t.muted, plain: t.muted };
+      const prOpen = Boolean(ps) && this.openPrs.has(it.id);
+      const small = (text, color = t.muted) => div().text_size(11.5).text_color(color).child(text);
+      const head = (text) => div().pt(2).text_size(11).font_semibold().text_color(t.muted).child(text);
+      const prDetails = () => v_flex().id(`res-pr-${it.id}`).pt(4).gap(3)
+        .children(prNotes(ps).map((line, i) => div().id(`res-pr-note-${it.id}-${i}`).text_size(11.5).text_color(t.foreground).child(line)))
+        .when((ps.checks?.failed ?? 0) > 0, (el) => el.child(head("Failing checks")))
+        // A failing check opens its page (the CI run's log) when GitHub gave one.
+        .children((ps.checks?.failing ?? []).map((f, i) => h_flex().id(`res-pr-check-${it.id}-${i}`).gap(6).items_center().rounded(4)
+          .when(Boolean(f.url), (el) => el.hover((x) => x.bg(t.hover)).tooltip(`Open ${f.url}`).on_mouse_down("left", stop)
+            .on_click((_e, cx) => { cx?.stop_propagation?.(); cx?.open_url?.(f.url); }))
+          .child(div().size(6).flex_none().rounded(3).bg(t.blocked))
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).when(Boolean(f.url), (el) => el.underline()).child(f.name))
+          .when(Boolean(f.url), (el) => el.child(svg(icon("link")).size(11).flex_none().text_color(t.muted)))))
+        .when((ps.checks?.failed ?? 0) > (ps.checks?.failing ?? []).length, (el) => el.child(small(`and ${ps.checks.failed - ps.checks.failing.length} more failing`)))
+        .when((ps.threads?.unresolved ?? 0) > 0, (el) => el.child(head("Unresolved review comments")))
+        .children((ps.threads?.items ?? []).map((c, i) => v_flex().id(`res-pr-thread-${it.id}-${i}`).gap(0)
+          .child(div().truncate().text_size(11).text_color(t.muted).font_family("mono").child(`${c.path ?? "(no file)"}${c.line ? `:${c.line}` : ""}${c.outdated ? " · outdated" : ""}`))
+          .child(div().text_size(11.5).text_color(t.foreground).child(`${c.author ? `${c.author}: ` : ""}${c.text}`))))
+        .when((ps.threads?.unresolved ?? 0) > (ps.threads?.items ?? []).length, (el) => el.child(small(`and ${ps.threads.unresolved - ps.threads.items.length} more unresolved`)))
+        .when(!prNeedsWork(ps), (el) => el.child(small(ps.state === "open" ? "Nothing waits on this pull request." : "This pull request is not open.")))
+        .when(prNeedsWork(ps) && Boolean(address), (el) => el.child(h_flex().pt(3).child(div().id(`res-pr-hand-${it.id}`).h(24).px(10).flex().items_center().rounded(6)
+          .bg(t.raised).border(1).border_color(t.border).text_size(11.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
+          .tooltip("Puts what is wrong in the reply box. Nothing is sent.")
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => { cx?.stop_propagation?.(); fillReply(address, handText(ps)); this.note = { id: it.id, text: "In the reply box. Read it, then send.", ok: true }; cx?.notify?.(); })
+          .child("Hand to agent"))));
       return h_flex().id(`res-${it.id}`).relative().px(10).py(7).mx(4).gap(10).items_start().rounded(8)
         .hover((s) => s.bg(t.hover))
         .on_hover((inside, cx) => { const was = this.hover; this.hover = inside ? it.id : this.hover === it.id ? null : this.hover; if (was !== this.hover) cx?.notify?.(); })
@@ -581,7 +617,18 @@ export class ResourcesView {
             .child(div().flex_1().min_w(0).truncate().text_size(13).font_weight(550).text_color(gone ? t.dim : t.foreground)
               .when(gone, (el) => el.line_through()).child(it.title || it.target))
             .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(it.last_ts, now))))
-          .child(div().truncate().text_size(11.5).text_color(t.muted).when(it.kind === "doc" || it.kind === "cmd", (el) => el.font_family("mono")).child(sub || it.target))
+          .when(!parts.length, (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).when(it.kind === "doc" || it.kind === "cmd", (el) => el.font_family("mono")).child(why ? `${sub || it.target} · ${why}` : sub || it.target)))
+          // The repository stays (the small line), and the status words under it wrap: none is cut off in 320 px.
+          .when(parts.length > 0, (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(sub || it.target)))
+          .when(parts.length > 0, (el) => el.child(h_flex().id(`res-pr-line-${it.id}`).flex_wrap().gap(6).items_center().rounded(4)
+            .tooltip(prOpen ? "Hide the details" : "Show the details")
+            .on_mouse_down("left", stop)
+            .on_click((_e, cx) => { cx?.stop_propagation?.(); if (prOpen) this.openPrs.delete(it.id); else this.openPrs.add(it.id); cx?.notify?.(); })
+            .child(div().size(7).flex_none().rounded(4).bg(TONE[prTone(ps)]))
+            .child(div().flex_none().text_size(11.5).text_color(t.muted).child(`#${ps.number}`))
+            .children(parts.map((p, i) => div().id(`res-pr-part-${it.id}-${i}`).flex_none().text_size(11.5).text_color(p.tone === "plain" ? t.muted : TONE[p.tone]).child(p.text)))
+            .child(svg(icon(prOpen ? "chevron-down" : "chevron-right")).size(11).flex_none().text_color(t.muted))))
+          .when(prOpen, (el) => el.child(prDetails()))
           .when(this.note?.id === it.id, (el) => el.child(div().text_size(11.5).text_color(this.note.ok ? t.muted : t.blocked).child(this.note.text))))
         .when(this.hover === it.id, (el) => el.child(h_flex().id(`res-acts-${it.id}`).gap(2).flex_none()
           .when(canJump, (a) => a.child(iconBtn(`res-jump-${it.id}`, ACT_ICONS.jump, "Show in chat", () => jumpTo(it, tk))))
@@ -598,6 +645,17 @@ export class ResourcesView {
       .child(svg(icon(g.collapsed ? "chevron-right" : "chevron-down")).id(`res-chev-${g.id}`).size(12).flex_none())
       .child(div().flex_1().text_size(11).font_weight(600).child(g.label))
       .child(div().text_size(11).font_weight(600).child(String(g.items.length)));
+    // Why no pull request has a status, said once (gh not signed in), with its command to copy.
+    const groupNote = (g) => {
+      if (!prOn()) return null;
+      const why = g.items.filter((i) => i.kind === "pr").map((i) => sharedWhy(prFor(i.target, address)?.error)).find(Boolean);
+      if (!why) return null;
+      return v_flex().id("res-pr-why").px(10).mx(4).py(5).gap(4).rounded(8).bg(t.raised)
+        .child(div().text_size(11.5).text_color(t.muted).child(why.text))
+        .when(Boolean(why.copy), (el) => el.child(h_flex().gap(6).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_family("mono").text_color(t.foreground).child(why.copy))
+          .child(iconBtn("res-pr-why-copy", "copy", "Copy", (_e, cx) => cx?.write_to_clipboard?.(why.copy)))));
+    };
     const more = (g) => div().id(`res-more-${g.id}`).px(10).mx(4).py(6).rounded(8).text_size(12).text_color(t.muted)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop)
@@ -606,6 +664,7 @@ export class ResourcesView {
     const body = items.length
       ? v_flex().id("res-list").flex_1().min_h(0).py(4).overflow_y_scrollbar().children(layoutGroups(items, shared(KEY_COLLAPSED), [...this.expanded]).map((g) => v_flex().id(`res-group-${g.id}`)
         .child(title(g))
+        .when(g.id === "github" && !g.collapsed, (el) => { const n = groupNote(g); return n ? el.child(n) : el; })
         .children(g.shown.map(row))
         .when(g.rest > 0, (el) => el.child(more(g)))))
         // Older parts still coming: a quiet line at the end (drawn only then: a hidden spinner still costs frames).

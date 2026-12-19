@@ -6,6 +6,7 @@ import { theme, panes, home, exec, window } from "herdr";
 import { agentName, icon, SPIN_MS } from "./state.js";
 import * as sidecar from "./sidecar.js";
 import { setting } from "./config.js";
+import { takeFill } from "./prstatus.js";
 
 export const STATUS_MS = 5000;
 
@@ -247,6 +248,9 @@ export class Composer {
       this.setText(d.text); this.files = d.files; this.empty = !d.text.trim();
       this.address = a; this.note = null; this.statusAt = 0;
     }
+    // A text another view handed over ("Hand to agent" on a pull request): after what is typed; not sent.
+    const fill = takeFill(a);
+    if (fill) { const cur = this.input.value(); this.setText(cur.trim() ? `${cur.replace(/\s+$/, "")}\n\n${fill}` : fill); this.empty = false; }
     return a ? this : null;
   }
 

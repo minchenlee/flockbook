@@ -149,7 +149,10 @@
 			</noscript>
 		</div>
 		<div class="meta">
-			<p><strong>Flockbook</strong> for Herdr</p>
+			<p>
+				<strong>Flockbook</strong> for Herdr · <a href="https://mclee.dev">by mclee.dev</a> ·
+				<a href="https://mclee.dev/#work">More apps</a>
+			</p>
 			<p>
 				{#if links.github}<a href={links.github}>GitHub</a>{' · '}{/if}MIT License · Unofficial. Not affiliated
 				with, endorsed by, or supported by Herdr, Inc.
