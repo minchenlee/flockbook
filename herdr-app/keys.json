@@ -25,6 +25,7 @@
     "cmd-shift-r": "flockbook.resources",
     "cmd-b": "flockbook.sidebar",
     "cmd-k": "flockbook.palette",
+    "cmd-shift-h": "flockbook.history",
     "cmd-f": "flockbook.find",
     "cmd-g": "flockbook.find-next",
     "cmd-shift-g": "flockbook.find-prev",

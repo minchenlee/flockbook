@@ -6,7 +6,7 @@ import os
 /// Notification button decisions: `log show --predicate 'subsystem == "dev.mclee.flockbook" && category == "notice"' --info`.
 let noticeLog = Logger(subsystem: "dev.mclee.flockbook", category: "notice")
 
-enum Screen: Hashable { case tab, inbox, overview, search, settings }
+enum Screen: Hashable { case tab, inbox, overview, history, search, settings }
 
 @MainActor @Observable
 final class AppModel {
@@ -18,6 +18,7 @@ final class AppModel {
     let usage = UsageModel()
     /// The Resources panel (`ResourcesPanel.swift`).
     let resources = ResourcesModel()
+    let prStatus = PRStatusModel()
     /// The chat's find bar (`FindBar.swift`).
     let find = FindModel()
     /// Remote access; nil in checks and previews (they never listen).
@@ -49,6 +50,8 @@ final class AppModel {
     var searchText = ""
     /// The command palette (⌘K) is open over the window (`PaletteDialog.swift`).
     var paletteOpen = false
+    /// A conversation chosen in the palette for the History screen to show (its id: the log's path). The screen takes it.
+    var historyPick: String?
     /// Width of the tab row toolbar item. Follows the detail column, never the tab count (see `setDetailWidth`).
     var tabRowWidth: CGFloat = 420
     @ObservationIgnored var toolbarNudge: (() -> Void)?
@@ -154,6 +157,39 @@ final class AppModel {
         runLayout(ws.backend, "New tab", then: { [weak self] in self?.selectCreatedTab(in: wsID, before: before) }) {
             try await $0.createTab(workspaceId: wsID, label: nil, cwd: cwd)
         }
+    }
+    /// A new tab in `cwd` (the current workspace) with `command` typed into its shell and Enter pressed: History's
+    /// Resume and Fork. The command is the agent's own (`claude --resume <id>`); nothing else is typed.
+    func newTab(running command: String, cwd: String?, label: String? = nil) {
+        guard writesEnabled, let ws = workspace, layoutOK(ws) else { notice = "No workspace to open a tab in."; return }
+        let wsID = ws.id, before = Set(ws.tabs.map(\.id)), name = label.map(Self.tabLabel)
+        runLayout(ws.backend, "New tab", then: { [weak self] in
+            guard let self else { return }
+            self.selectCreatedTab(in: wsID, before: before)
+            guard let w = self.store.workspaces.first(where: { $0.id == wsID }),
+                  let id = Self.createdTabID(before: before, after: w.tabs.map(\.id)),
+                  let pane = w.tabs.first(where: { $0.id == id })?.panes.first else { return }
+            self.screen = .tab
+            let paneID = pane.id, backend = self.store.backend(forPane: paneID)
+            // Until the agent's log is found, the chat says the conversation is opening (not "No conversation log").
+            if let label { self.opening[paneID] = (label, Date()) }
+            Task { [weak self] in
+                do { try await backend?.send(text: command, to: paneID) } catch { self?.notice = "The command could not be typed: \(error)" }
+            }
+        }) { try await $0.createTab(workspaceId: wsID, label: name, cwd: cwd) }
+    }
+    /// A conversation's title as a tab's name: one line, at most 40 characters.
+    nonisolated static func tabLabel(_ title: String) -> String {
+        let one = title.split(whereSeparator: \.isNewline).first.map(String.init) ?? title
+        return one.count > 40 ? String(one.prefix(39)) + "…" : one
+    }
+    /// Panes History's Resume or Fork just opened: the conversation's title and when. The chat shows "Opening…"
+    /// for a minute at most while the agent loads it.
+    var opening: [String: (title: String, at: Date)] = [:]
+    /// The title of the conversation `paneID` is opening, while that is recent.
+    func openingTitle(_ paneID: String, now: Date = Date()) -> String? {
+        guard let o = opening[paneID], now.timeIntervalSince(o.at) < 60 else { return nil }
+        return o.title
     }
     /// Selects the tab herdr just created: the tab of `wsID` that was not in `before` (tab.create gives no id to the
     /// app). Called in the same main-actor turn as the refresh, so the old tab is not drawn with the new list.

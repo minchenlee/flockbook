@@ -35,6 +35,7 @@ public enum Palette {
     public static let commands: [Command] = [
         Command(id: "needs", title: "Needs you", keys: "⌘⇧I"),
         Command(id: "overview", title: "Overview", keys: "⌘⇧\\"),
+        Command(id: "history", title: "History", keys: "⌘⇧H"),
         Command(id: "resources", title: "Resources", keys: "⌘⇧R"),
         Command(id: "terminal", title: "Agent's terminal", keys: "⌃`"),
         Command(id: "sidebar", title: "Show or hide the sidebar", keys: "⌘B"),

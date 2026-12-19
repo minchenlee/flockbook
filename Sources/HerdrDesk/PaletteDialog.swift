@@ -7,6 +7,7 @@ extension AppModel {
         switch command {
         case "needs": screen = .inbox
         case "overview": screen = .overview
+        case "history": if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { screen = .history }
         case "resources": toggleResources()   // it goes to the tab screen itself, and keeps an open panel open
         case "terminal": screen = .tab; showTerminal = true
         case "sidebar": toggleSidebar()
@@ -20,14 +21,16 @@ extension AppModel {
 }
 
 /// The command palette (⌘K): a dialog over the whole window, as the mod's. Type a few letters and jump to a tab of
-/// any workspace, a workspace, something the shown agent pointed to (the Resources list), or run a Flockbook
-/// command. Up and Down move, Return goes, Esc or a click outside closes. The rows and their order are
+/// any workspace, a workspace, something the shown agent pointed to (the Resources list), a conversation of the History, or run a
+/// Flockbook command. Up and Down move, Return goes, Esc or a click outside closes. The rows and their order are
 /// `Palette.grouped`, the same rules as the mod.
 struct PaletteDialog: View {
     @Environment(AppModel.self) private var model
     @State private var typed = ""
     @State private var at = 0
     @FocusState private var focused: Bool
+    @AppStorage(History.onKey, store: AppDefaults.store) private var historyOn = true
+    @State private var sessions: [HistorySession] = []
 
     /// A row with what choosing it does.
     struct Row { let entry: Palette.Entry; let status: AgentStatus?; let go: () -> Void }
@@ -39,16 +42,20 @@ struct PaletteDialog: View {
         for ws in spaces {
             for tab in ws.tabs {
                 let agent = tab.primaryAgent?.name
-                let sub = [ws.label, agent == tab.label ? nil : agent].compactMap { $0 }.joined(separator: " · ")
-                out.append(Row(entry: Palette.Entry(id: "tab-\(tab.id)", kind: .tab, title: tab.label, sub: sub), status: tab.status,
+                let title = Self.tabTitle(tab)
+                // The workspace, the agent's program and its folder: a few letters of any of them find the tab.
+                let folder = tab.panes.first.map { History.shortFolder($0.cwd) }
+                let sub = [Monogram.displayName(ws.label), agent == title ? nil : agent, folder].compactMap { $0 }.joined(separator: " · ")
+                out.append(Row(entry: Palette.Entry(id: "tab-\(tab.id)", kind: .tab, title: title, sub: sub), status: tab.status,
                                go: { model.select(tab: tab, in: ws) }))
             }
         }
         for ws in spaces {
-            out.append(Row(entry: Palette.Entry(id: "space-\(ws.id)", kind: .space, title: ws.label, sub: "Workspace"), status: nil,
+            out.append(Row(entry: Palette.Entry(id: "space-\(ws.id)", kind: .space, title: Monogram.displayName(ws.label), sub: "Workspace"), status: nil,
                            go: { model.select(workspace: ws.id) }))
         }
-        for c in Palette.commands {
+        // History is left out while it is off (Settings > General > History): choosing it would do nothing.
+        for c in Palette.commands where historyOn || c.id != "history" {
             out.append(Row(entry: Palette.Entry(id: "cmd-\(c.id)", kind: .command, title: c.title, sub: c.keys), status: nil,
                            go: { model.runCommand(c.id) }))
         }
@@ -60,12 +67,13 @@ struct PaletteDialog: View {
                                go: { model.resources.click(it, machine: machine) }))
             }
         }
-        out.append(contentsOf: more())
+        // History's conversations (read when the dialog opens; none with History off).
+        for h in sessions {
+            out.append(Row(entry: Palette.Entry(id: "session-\(h.id)", kind: .session, title: h.shownTitle, sub: "History · \(History.shortFolder(h.cwd))"),
+                           status: nil, go: { model.historyPick = h.id; model.screen = .history }))
+        }
         return out
     }
-
-    /// Rows of other kinds that other files add (History's conversations).
-    private func more() -> [Row] { PaletteMore.rows(model) }
 
     /// The rows for what is typed, under their headers' order.
     private func rows() -> [Row] {
@@ -76,6 +84,15 @@ struct PaletteDialog: View {
     }
 
     private func close() { model.paletteOpen = false }
+
+    /// A tab's name in the list. herdr names an unnamed tab by its number ("1"), which says nothing in a search:
+    /// then the agent's title, else the folder it runs in, says what it is.
+    static func tabTitle(_ tab: Tab) -> String {
+        guard tab.label.isEmpty || tab.label.allSatisfy(\.isNumber) else { return tab.label }
+        if let t = tab.primaryAgent?.title.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+        if let cwd = tab.panes.first?.cwd, !cwd.isEmpty { return (cwd as NSString).lastPathComponent + " (tab \(tab.label))" }
+        return "Tab \(tab.label)"
+    }
     private func choose(_ row: Row?) {
         guard let row else { return }
         close()
@@ -147,6 +164,10 @@ struct PaletteDialog: View {
         }
         .onChange(of: typed) { _, _ in at = 0 }
         .onAppear { focused = true }
+        .task {
+            guard historyOn else { return }
+            sessions = await HistoryView.read(folder: nil)
+        }
         .onExitCommand { close() }
     }
 
@@ -162,9 +183,4 @@ struct PaletteDialog: View {
         .background(chosen ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .padding(.horizontal, 6)
     }
-}
-
-/// Where other features add their rows to the palette.
-enum PaletteMore {
-    @MainActor static func rows(_ model: AppModel) -> [PaletteDialog.Row] { [] }
 }

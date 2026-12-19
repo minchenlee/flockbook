@@ -140,6 +140,8 @@ struct SettingsView: View {
         }
         SummariesGroup(usage: since?.usageText() ?? "", models: summaryModels ?? SummaryModels(fixed: [:]))
         UsageGroup()
+        HistoryGroup()
+        PRStatusGroup()
     }
 
     @ViewBuilder private var agents: some View {
