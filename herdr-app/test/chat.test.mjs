@@ -4,7 +4,7 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId, calls, lastList } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
-import { ChatView, chipIcon, oneLine } from "../mods/flockbook/chat.js";
+import { ChatView, chipIcon, oneLine, INSTALL_COMMAND } from "../mods/flockbook/chat.js";
 import { MenuView } from "../mods/flockbook/menu.js";
 import { parseAnswer, forgetCommands } from "../mods/flockbook/sidecar.js";
 import { pictureBox, GUTTER } from "../mods/flockbook/estimate.js";
@@ -210,13 +210,41 @@ test("messages for a missing sidecar, a wrong protocol and a non-agent terminal"
     const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); return textOf(v.render(cx)); };
   const missing = await show(null);
   assert.match(missing, /sidecar did not answer/);
-  assert.match(missing, /helper is missing\. Get it from github\.com\/minchenlee\/flockbook\/releases\./);
+  assert.match(missing, /helper is missing\. Install it with this command in a terminal:/);
+  assert.match(missing, /curl -fsSL https:\/\/github\.com\/minchenlee\/flockbook\/releases\/latest\/download\/install\.sh \| sh/);
+  assert.match(missing, /Copy install command/);
   assert.match(await show(() => jl({ ...header, protocol: 2 }, end)), /protocol 2; this mod needs 1/);
   assert.match(await show(() => jl(header, { type: "error", code: "not-agent", message: "t1 runs no agent" }, { type: "end", ok: false })), /runs no agent/);
   // Issue #17: no log found is not an empty conversation; say the log was not found.
   const nolog = await show(() => jl(header, logLine("c1", null), { type: "splice", at: 0, count: 0 }, end));
   assert.match(nolog, /has not found this agent's log/);
   assert.doesNotMatch(nolog, /No conversation yet|Send the first message/);
+});
+
+test("a problem screen has what to do: copy the install command or the details, try again, open the terminal", async () => {
+  const cx = fakeCx(); reset(); fake.spaces = [space()]; fake.agents = [agent("t1", "idle")];
+  const copied = []; cx.write_to_clipboard = (x) => copied.push(x);
+  const long = "x".repeat(300);
+  fake.exec = () => jl(header, { type: "error", code: "read", message: `cannot read /l.jsonl: ${long}` }, { type: "end", ok: false });
+  const v = new ChatView(cx); await cx.settle();
+  let el = v.render(cx);
+  assert.ok(byId(el, "problem-retry") && byId(el, "problem-terminal"), "Try again and Open terminal");
+  assert.ok(!byId(el, "problem-details")._a.truncate, "the details are not cut off");
+  assert.match(textOf(byId(el, "problem-details")), new RegExp(long));
+  byId(el, "problem-copy")._h.on_click(null, cx);
+  assert.deepEqual(copied, [`read: cannot read /l.jsonl: ${long}`]);
+  assert.match(textOf(byId(v.render(cx), "problem-copy")), /Copied/);
+  fake.exec = () => jl(header, logLine("c1"), { type: "splice", at: 0, count: 1 }, user("u1", "back"), end);
+  await byId(v.render(cx), "problem-retry")._h.on_click(null, cx);
+  v.width = 900; v.render(cx);
+  assert.match(textOf(lastList._args.render({ start: 0, end: 1 })[0]), /back/, "Try again reads the conversation again");
+  // Helper missing: the install command, copied whole; no Try again (it would fail the same way).
+  fake.exec = null; reset(); fake.spaces = [space()]; fake.agents = [agent("t1", "idle")];
+  const w = new ChatView(cx); await cx.settle();
+  el = w.render(cx);
+  assert.ok(!byId(el, "problem-retry"));
+  byId(el, "problem-copy-install")._h.on_click(null, cx);
+  assert.equal(copied.at(-1), INSTALL_COMMAND);
 });
 
 test("switching agents shows the other agent's rows", async () => {

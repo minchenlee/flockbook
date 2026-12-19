@@ -4,7 +4,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { theme, run, shared, setShared, settings, appHome } from "herdr";
-import { currentAgent, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H } from "./state.js";
+import { currentAgent, currentTerminal, openTerminal, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H } from "./state.js";
 import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
 import * as sidecar from "./sidecar.js";
@@ -84,11 +84,15 @@ function noteInputHeight(size) {
   if (h > 0 && shared(KEY_INPUT_H) !== h) setShared(KEY_INPUT_H, h);
 }
 
+// The one-line install (xplat/flockbook-modfeed/src/update.rs ONE_LINE): a missing helper or another version.
+export const INSTALL_COMMAND = "curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh";
+
 export class ChatView {
   constructor(cx) {
     this.scroll = VirtualListScrollHandle.new();
     this.feeds = new Map();      // address → feed state (emptyFeed)
     this.address = null;         // the agent shown
+    this.copied = null;          // "install" or "details": the problem screen's button that says Copied
     this.width = 0;              // the pane's width, from on_size_change
     this.follow = true;          // keep the newest row on screen
     this.open = new Set();       // tool rows that show their calls
@@ -547,7 +551,8 @@ export class ChatView {
     }
   }
 
-  // A failed `feed` in words people can act on; the sidecar's own message small below.
+  // A failed `feed` in words people can act on, with what to do: the install command (helper missing or another
+  // version), Try again, Open terminal, and Copy details. The sidecar's own message below, whole (not cut off).
   problem(t, err) {
     if (isRemoteProblem(err)) return this.helper.problem(t, err, machineOf(this.address), this.refresh);
     // Helper on other machines: Never. One plain line: it is off, and where to turn it on.
@@ -559,12 +564,28 @@ export class ChatView {
       core: "herdr-core did not answer. Trying again.",
       locate: "This agent's conversation was not found yet.",
       read: "This agent's conversation could not be read.",
-      "no-sidecar": "The Flockbook helper is missing. Get it from github.com/minchenlee/flockbook/releases.",
-      protocol: "The Flockbook helper does not match this version. Install both again.",
+      "no-sidecar": "The Flockbook helper is missing. Install it with this command in a terminal:",
+      protocol: "The Flockbook helper does not match this version. Install both again with this command in a terminal:",
     }[err.code] ?? "The conversation could not be loaded.";
-    return v_flex().size_full().items_center().justify_center().gap(6).px(32)
-      .child(div().text_size(13.5).text_color(t.foreground).child(say))
-      .child(div().max_w(560).text_size(11.5).text_color(t.dim).truncate().child(err.message || ""));
+    const install = err.code === "no-sidecar" || err.code === "protocol";
+    const details = [err.code, err.message].filter(Boolean).join(": ");
+    const copy = (what, text) => (cx) => { cx.write_to_clipboard?.(text); this.copied = what; cx.notify?.(); };
+    const button = (id, label, act) => div().id(id).h(28).px(12).flex().items_center().rounded(7).text_size(12.5)
+      .text_color(t.foreground).bg(t.chrome).border(1).border_color(t.border).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => act(cx)).child(label);
+    const here = currentTerminal();
+    const actions = [
+      install && button("problem-copy-install", this.copied === "install" ? "Copied" : "Copy install command", copy("install", INSTALL_COMMAND)),
+      !install && err.code !== "not-agent" && err.code !== "no-terminal" && button("problem-retry", "Try again", (cx) => this.refresh(cx)),
+      ["locate", "read", "not-agent"].includes(err.code) && here && button("problem-terminal", "Open terminal", () => openTerminal(here)),
+      details && button("problem-copy", this.copied === "details" ? "Copied" : "Copy details", copy("details", details)),
+    ].filter(Boolean);
+    return v_flex().id("problem").size_full().items_center().justify_center().gap(10).px(32)
+      .child(div().max_w(560).text_size(13.5).text_color(t.foreground).child(say))
+      .when(install, (el) => el.child(div().id("problem-command").max_w(620).px(10).py(6).rounded(6).bg(t.raised)
+        .border(1).border_color(t.border).text_size(11.5).font_family("Menlo").text_color(t.foreground).child(INSTALL_COMMAND)))
+      .when(actions.length > 0, (el) => el.child(h_flex().gap(8).items_center().children(actions)))
+      .when(Boolean(err.message), (el) => el.child(div().id("problem-details").max_w(560).text_size(11.5).text_color(t.dim).child(err.message)));
   }
 
   center(t, text) {

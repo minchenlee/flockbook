@@ -2,13 +2,14 @@ import HerdrKit
 import SwiftUI
 
 /// One selectable sidebar row (the New tab row is an action, not a selection).
-enum SidebarItem: Hashable { case inbox, overview, search, settings, workspace(String) }
+enum SidebarItem: Hashable { case inbox, overview, history, search, settings, workspace(String) }
 
 /// The sidebar is a system sidebar `List`: the system gives row height, selection look (accent, inactive-window dimming),
 /// arrow-key navigation, type-select and VoiceOver's list semantics.
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @State private var panel: CGRect = .zero   // global frame of the sidebar panel
+    @AppStorage(History.onKey, store: AppDefaults.store) private var historyOn = true
 
     /// Screen and workspace <-> list selection. Choosing the current workspace again keeps its tab.
     private var selection: Binding<SidebarItem?> {
@@ -16,6 +17,7 @@ struct SidebarView: View {
             switch model.screen {
             case .inbox: .inbox
             case .overview: .overview
+            case .history: .history
             case .search: .search
             case .tab: model.workspace.map { .workspace($0.id) }
             case .settings: .settings
@@ -24,7 +26,8 @@ struct SidebarView: View {
             switch item {
             case .inbox: model.screen = .inbox
             case .overview: model.screen = .overview
-            case .search: model.screen = .search
+            case .history: model.screen = .history
+            case .search: model.paletteOpen = true
             case .settings: model.showSettings()
             case .workspace(let id):
                 if id == model.workspace?.id { model.screen = .tab } else { model.select(workspace: id) }
@@ -108,7 +111,12 @@ struct SidebarView: View {
                 // The Needs-you count keeps the app's one orange badge (a list .badge is plain text, without the fill).
                 navRow("Needs you", "tray", .inbox, badge: model.allBlocked.count)
                 navRow("Overview", "square.grid.2x2", .overview)
-                navRow("Search", "magnifyingglass", .search)
+                if historyOn { navRow("History", "clock.arrow.circlepath", .history) }
+                // Search is the command palette (⌘K), as in the Herdr mod: a dialog over the window, not a screen.
+                Button { model.paletteOpen = true } label: { SidebarLine(title: "Search", symbol: "magnifyingglass") }
+                    .buttonStyle(.plain)
+                    .help("Jump to a tab, a workspace, a conversation or a command (⌘K)")
+                    .probe { ChromeProbe.rows["Search"] = $0 }
             }
             Section {
                 // The header is a row (not a section header): it gets the rows' own leading and trailing edges, so

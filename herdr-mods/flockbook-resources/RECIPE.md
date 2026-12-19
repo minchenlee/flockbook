@@ -23,8 +23,8 @@ One block, `{"mod": "flockbook", "props": {"view": "resources"}}`, as wide and t
 - While a long log is read the first time: a spinner and "Reading this chat…", then the items so far and
   "Loading earlier… 35%".
 - Empty: "No resources yet". No agent in the shown tab: "No agent here".
-- No helper: "No Flockbook helper" and "Install the Flockbook helper to see resources here. Get it from
-  github.com/minchenlee/flockbook/releases." A helper too old for it: "Helper too old".
+- No helper: "No Flockbook helper" and "Install the Flockbook helper to see resources here:" and the one-line
+  install (`curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh`). A helper too old for it: "Helper too old".
 
 The block takes its colors from your theme.
 

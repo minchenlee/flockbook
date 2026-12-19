@@ -56,6 +56,11 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `summary` | `--terminal <addr> [--cache <file>]` (Rust sidecar only) | `summary`, only with the setting `summaries` on |
 | `summary-models` | `--by <claude\|codex\|pi>` (Rust sidecar only) | `models` |
 | `summary-usage` | `--cache <file> [--since <ms>]…` (Rust sidecar only) | one `summary-usage` per `--since` |
+| `quota` | (Rust sidecar only; this machine) | one `quota` per agent program found here, only with the setting `quota` on |
+| `history` | `[--folder <cwd>] [--limit <n>] [--query <words>]` (Rust sidecar only; this machine) | one `session` per conversation, newest first, only with the setting `history` on |
+| `statusline` | `state\|on\|off` (Rust sidecar only; this machine) | one `statusline`; `on`/`off` change Claude Code's settings, on the person's click only |
+| `history-show` | `--path <log>` (Rust sidecar only; this machine) | `shown`, then one `turn` per message |
+| `pr-status` | `--url <pull request>` `[--terminal <addr>]` (Rust sidecar only) | `pr`, only with the setting `pr_status` on |
 | `resources` | `--terminal <addr>` `[--since <cursor>]` `[--cache <file>]` (Rust sidecar only) | one `res` per resource; `end` has `cursor` and `full` |
 | `open-check` | `--path <file>` (Rust sidecar only; this machine) | `openable` |
 | `picture` | `--log <file> --pic <json> --dir <folder>` and `--box <w>x<h>`, `--view` or `--full` (Rust sidecar only; this machine) | `picture` |
@@ -163,12 +168,18 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `universal-a
 | `write` | `phone on` / `off`: the service file could not be written or removed; `message` says why. No `.new` file is left. |
 | `remote-off` | The person chose Never for the helper on other machines (config.json `remote_helper`). Nothing ran there. |
 | `remote_failed` | hc could not run it there: unknown machine, no answer in 30 s, or too much output. |
+| `quota-off` | `quota`: the person turned Usage off (config.json `quota`). Nothing was read. |
+| `pr-status-off` | `pr-status`: the person turned PR status off (config.json `pr_status`). Nothing ran. |
+| `bad-url` | `pr-status`: not `https://github.com/<owner>/<repo>/pull/<n>`. Nothing ran. |
+| `no-gh` | `pr-status`: GitHub's command line tool (`gh`) is not installed on that machine. |
+| `gh-failed` | `pr-status`: `gh` failed (not signed in, no such pull request, no answer in 20 s); `message` has its first line. |
+| `history-off` | `history`, `history-show`: the person turned History off (config.json `history`). Nothing was read. |
 | `checksum` | `helper install`: the file is not the one the user said yes to, or it arrived changed. Nothing was installed. |
 
 ### `version`
 
 ```json
-{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search", "picture"],"release":"0.9.0","type":"version"}
+{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search","picture","quota","history","history-show","pr-status","statusline"],"release":"0.9.0","type":"version"}
 ```
 
 `commands`: the commands this sidecar has. The mod hides actions whose command is missing.
@@ -416,6 +427,106 @@ approval is the `card` command's job.
 | `tags[]` | `kind` (`model`, `effort`, `context`, `cost`, `own`), `text`, `percent` (context only), `warn` (context 80% or more). |
 
 The mod adds the cwd, the branch and the agent name from herdr-app's own `panes()` data.
+
+### `quota` (`quota`)
+
+What is left of each agent account's limits, as the provider itself reports it. The helper reads files on this
+machine only: nothing goes to an agent or over the network, and nothing is estimated from tokens. One line for
+each agent program found here (Claude Code: its config folder exists; Codex: `~/.codex/sessions` exists).
+
+```json
+{"age":4,"agent":"claude","at":1797000000,"source":"statusline","tightest":300,"type":"quota","windows":[{"label":"5h","left":15,"level":20,"minutes":300,"resets_at":1797007200,"resets_in":"2h","used":85},{"label":"7d","left":81,"level":null,"minutes":10080,"resets_at":1797350000,"resets_in":"4d 2h","used":19}]}
+{"agent":"codex","source":"none","type":"quota","why":"no-reading","windows":[]}
+```
+
+| Field | Meaning |
+|---|---|
+| `agent` | `claude` or `codex`. |
+| `source` | `statusline`: the newest record Flockbook's status line wrapper saved (Claude Code's `rate_limits`; any session of the account, at most 24 h old). `rollout`: the newest `token_count` event with `rate_limits` in Codex's own logs (at most 7 days old). `none`: no reading. |
+| `why` | With `none`: `statusline-off` (Claude Code's settings do not run Flockbook's status line wrapper, so nothing saves its numbers) or `no-reading` (nothing reported yet: no subscription, or no answer from the provider yet). |
+| `at`, `age` | When the reading was taken (Unix seconds), and how many seconds ago. The mod marks a `statusline` reading older than 10 minutes as old, a `rollout` one older than an hour (Codex writes its numbers only while it runs). An old reading still sends the low-usage notice while its window has not started again (the use can only have grown since). |
+| `windows[]` | `minutes` (300: five hours; 10080: a week), `label` (`5h`, `7d`), `used` and `left` (percent, whole numbers, 0 to 100), `level` (20, 10 or 5 when that little or less is left, else `null`), `resets_at` (Unix seconds or `null`), `resets_in` (`2h 14m`, `4d 3h`, `12m`, `now`, or `null`). A window whose reset time has passed has started again: `used` 0, `left` 100, `resets_at` and `resets_in` `null` until the provider reports the new window (the Mac app's rule too). |
+| `tightest` | `minutes` of the window with the least left. |
+| `models[]` | Codex only, when its logs have them: the limits that are one model's own (a `limit_id` other than `codex`), newest reading of each: `id`, `name` (the provider's `limit_name`, or `null`), `at`, `age`, `windows[]` as above. |
+
+Error: `quota-off`.
+
+### `history` (`session`) and `history-show` (`shown`, `turn`)
+
+The conversations Claude Code and Codex kept on this machine, from their own logs (Claude Code:
+`<config folder>/projects/*/*.jsonl`, without the side conversations of sub-agents; Codex:
+`~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`). Nothing is changed, nothing goes to an agent or over
+the network. `--folder` keeps the conversations that ran in exactly that folder; `--limit` is 200 when left out.
+`--query`: only the conversations with every word (case ignored) in their title, folder, id, agent name, or in the
+messages the person wrote and the agent answered (not tool output, not an agent wrapper's own blocks; the last 32 MB
+of each log). Every log is looked at, not only the newest, and each line then has `match`: the line of the
+messages where the first word only they had is (at most 140 characters, `…` where it was cut), or `null` when the
+title, folder, id or agent name had all the words.
+
+```json
+{"agent":"claude","at":1797000000000,"cwd":"/w/app","fork":["claude","--resume","1111-aaaa","--fork-session"],"id":"1111-aaaa","path":"/home/me/.claude/projects/-w-app/1111-aaaa.jsonl","resume":["claude","--resume","1111-aaaa"],"title":"Fix the login flow","type":"session"}
+```
+
+| Field | Meaning |
+|---|---|
+| `agent` | `claude` or `codex`. |
+| `id` | The agent's own id of the conversation. |
+| `cwd` | The folder it ran in, or `null`. |
+| `title` | The start of the person's first message (one line), or `null`. |
+| `at` | When the log last changed (Unix milliseconds). |
+| `path` | The log; `history-show` takes it. |
+| `resume`, `fork` | The agent's own command (argv) that goes on with the conversation, and the one that starts a new conversation from it; `null` when the agent has none (Codex: no `fork`). The mod runs it in a new tab in `cwd`. |
+
+`history-show` answers for a `.jsonl` file inside those two folders only (after links are followed); anything else
+is the error `read`. `shown` has `agent` and `earlier` (true when older messages were left out); then the last 60
+messages, oldest first: `turn` with `role` (`user` or `assistant`), `text` (at most 4000 characters), `at`
+(Unix milliseconds or `null`) and `tools` (how many tools that answer used, when any).
+
+Errors: `history-off`, `read`.
+
+### `statusline` (`statusline state|on|off`)
+
+Flockbook's status line wrapper in Claude Code's settings, for the `quota` line of Claude Code when the Mac app is not
+there to put it in (the usage card's Turn on). Claude Code tells what is left of its limits only to its status line
+command. `on` writes the wrapper `~/.config/flockbook/statusline/flockbook-statusline` (POSIX sh, mode 700; the same
+script the Mac app writes on a host), keeps the person's own `statusLine` in `~/.config/flockbook/statusline/lines`
+(`.original`, and its command in `.original-command`) and puts the wrapper in its place: Claude Code runs the
+wrapper, which runs their command with the same input and prints its output unchanged, and saves the input there for
+`quota`. The settings file is backed up next to it first (`settings.json.flockbook-statusline-<time>.bak`; the first
+and the newest four are kept), read again right before the write (left alone when it changed meanwhile), written
+whole with its mode; a link is refused. `off` puts their line back (or none, when they had none). `state` only reads.
+
+```json
+{"backup":"/home/me/.claude/settings.json.flockbook-statusline-20261219-101500.bak","dir":"/home/me/.config/flockbook/statusline/lines","settings":"/home/me/.claude/settings.json","state":"on","type":"statusline","wrapper":"/home/me/.config/flockbook/statusline/flockbook-statusline"}
+```
+
+`state`: `on`, `off`, `moved` (an older copy of this wrapper with the same folder; `on` fixes the path), `replaced`
+(it was on, and the person set another line since) or `elsewhere` (another Flockbook's wrapper is in: the Mac app's,
+which `quota` reads already; `on` is refused then). `backup`: `null` when nothing was written or there was no file.
+
+Errors: `statusline` (the message says why), `usage`.
+
+### `pr-status` (`pr`)
+
+What GitHub says about one pull request, for its row in the Resources window. The helper runs the person's own
+`gh` (`gh api graphql`, one read) with the login `gh` already has: it stores no token and writes nothing. Only an
+address of the form `https://github.com/<owner>/<repo>/pull/<n>` is taken (what follows the number is ignored); the
+owner, the repository and the number go to `gh` as variables. With `--terminal` of an agent on another machine, the
+helper there answers (that machine's `gh`).
+
+```json
+{"branch":"fix-login","checks":{"failed":1,"failing":[{"name":"tests","url":"https://github.com/acme/app/actions/runs/1/job/2"}],"passed":4,"pending":0,"skipped":1,"state":"failure"},"draft":false,"mergeable":"mergeable","number":12,"repo":"acme/app","review":"changes_requested","reviews":[{"author":"ann","state":"changes_requested"}],"state":"open","threads":{"items":[{"author":"ann","line":40,"outdated":false,"path":"src/login.rs","text":"This can be empty."}],"unresolved":1},"title":"Fix the login flow","type":"pr","url":"https://github.com/acme/app/pull/12"}
+```
+
+| Field | Meaning |
+|---|---|
+| `state`, `draft` | `open`, `closed` or `merged`; a draft. |
+| `review`, `reviews[]` | GitHub's review decision: `approved`, `changes_requested`, `review_required` or `none`; and each reviewer's latest approval or request for changes (`author`, `state`). |
+| `mergeable` | `mergeable`, `conflicting` or `unknown` (GitHub has not worked it out yet). |
+| `checks` | The checks of the last commit: `state` (`failure` when any failed, else `pending` when any runs, else `success`, `none` without checks), the counts `passed`, `failed`, `pending`, `skipped`, and `failing[]` (at most 10: `name`, `url`). |
+| `threads` | The review comments not resolved: `unresolved` (of the first 100 threads) and `items[]` (at most 10: `path`, `line`, `outdated`, `author`, `text`: the first line of the first comment, at most 200 characters). |
+
+Errors: `pr-status-off`, `bad-url`, `no-gh`, `gh-failed`, `usage`, and for another machine `remote-off`, `no-core`, `remote_failed`.
 
 ### `glance` (`glance`)
 

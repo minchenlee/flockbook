@@ -6,6 +6,7 @@ import { theme, panes, home, exec, window } from "herdr";
 import { agentName, icon, SPIN_MS } from "./state.js";
 import * as sidecar from "./sidecar.js";
 import { setting } from "./config.js";
+import { takeFill } from "./prstatus.js";
 
 export const STATUS_MS = 5000;
 
@@ -42,7 +43,8 @@ export const canPick = () => (window()?.platform ?? "macos") === "macos";
 
 // The macOS file dialog, through osascript. exec stops after 30 s.
 export async function chooseFiles() {
-  const script = ['set l to choose file with prompt "Attach files" with multiple selections allowed',
+  // osascript runs in the background: without "activate" the dialog can open behind the Herdr window (#61).
+  const script = ["activate", 'set l to choose file with prompt "Attach files" with multiple selections allowed',
     'set o to ""', "repeat with f in l", "set o to o & POSIX path of f & linefeed", "end repeat", "return o"];
   try {
     const r = await exec("osascript", script.flatMap((s) => ["-e", s]));
@@ -246,6 +248,9 @@ export class Composer {
       this.setText(d.text); this.files = d.files; this.empty = !d.text.trim();
       this.address = a; this.note = null; this.statusAt = 0;
     }
+    // A text another view handed over ("Hand to agent" on a pull request): after what is typed; not sent.
+    const fill = takeFill(a);
+    if (fill) { const cur = this.input.value(); this.setText(cur.trim() ? `${cur.replace(/\s+$/, "")}\n\n${fill}` : fill); this.empty = false; }
     return a ? this : null;
   }
 
@@ -358,7 +363,8 @@ export class Composer {
     cx.notify();
   }
 
-  async pick(cx) {
+  // Not `pick`: that name is the slash list's chosen row (a number), which hid this method (#60, #61).
+  async pickFiles(cx) {
     const r = await chooseFiles();
     if (r.error) this.note = { text: r.error, bad: true };
     this.addFiles(r.files, cx);
@@ -449,7 +455,7 @@ export class Composer {
         .child(h_flex().gap(8).items_center()
           .when(canPick(), (el) => el.child(div().id("attach").size(28).flex_none().flex().items_center().justify_center().rounded(14).text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => cx.spawn((cx) => this.pick(cx))).child(svg(icon("plus")).size(15))))
+            .on_click((_e, cx) => cx.spawn((cx) => this.pickFiles(cx))).child(svg(icon("plus")).size(15))))
           .child(div().flex_1())
           .when(Boolean(branch), (el) => el.child(h_flex().gap(4).items_center().text_size(12).text_color(t.muted)
             .child(svg(icon("branch")).size(12)).child(div().max_w(200).truncate().child(branch.text))))

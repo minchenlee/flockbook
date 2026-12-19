@@ -90,7 +90,9 @@ have: if a layout, mod or theme called flockbook is there and it did not put it 
 and writes nothing. The one exception is an older Flockbook nobody changed (a gallery copy, an older
 zip): each file whose checksum is one of an earlier version's is replaced, and the plan names the
 version. A key you already use keeps your command. Add `--dry-run` to see the plan
-first. The home is `--home <folder>`, else `$HERDR_APP_HOME`, else `~/.config/herdr-app`.
+first, or `--backup` to move files in the way to `flockbook/backup/<time>/` instead of stopping. The
+home is `--home <folder>`, else `$HERDR_APP_HOME`, else `~/.config/herdr-app`.
+`flockbook-modfeed uninstall` (in `flockbook/bin/`) takes it all out again; see the main README.
 
 In one line (macOS or Linux): it downloads the helpers and `SHA256SUMS` from the latest release,
 stops if a sum does not match, and runs `flockbook-modfeed install` (add `-s -- --dry-run` after `sh`):
