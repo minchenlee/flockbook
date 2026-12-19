@@ -4,6 +4,9 @@ import Foundation
 public enum ConnectionProblem: Sendable, Hashable {
     /// No herdr server and no `herdr` program: install herdr.
     case herdrMissing
+    /// No `herdr` program and herdr-core (the Herdr app) does not answer either, while the app follows both
+    /// (Automatic, Both): most often the Herdr app is just closed. Open it, or install herdr.
+    case herdrAppClosed
     /// herdr is installed but its server for this session is not running (no socket, or a socket nobody listens on).
     /// `command` starts it in a terminal.
     case notRunning(command: String)
@@ -117,6 +120,7 @@ extension ConnectionProblem {
     public var short: String {
         switch self {
         case .herdrMissing: "herdr is not installed"
+        case .herdrAppClosed: "The Herdr app is not open"
         case .notRunning: "herdr is not running"
         case .noPermission: "No access to herdr's socket"
         case .failed: "Cannot connect to herdr"
@@ -137,6 +141,7 @@ extension ConnectionProblem {
     public var title: String {
         switch self {
         case .herdrMissing: "herdr Is Not Installed"
+        case .herdrAppClosed: "Open the Herdr App"
         case .notRunning: "herdr Is Not Running"
         case .noPermission: "Cannot Open herdr's Socket"
         case .failed: "Cannot Connect to herdr"
@@ -159,6 +164,8 @@ extension ConnectionProblem {
         switch self {
         case .herdrMissing:
             "Flockbook shows the agents that run in herdr. Install herdr, start it in a terminal, then come back. Flockbook connects by itself."
+        case .herdrAppClosed:
+            "Flockbook shows the agents in the Herdr app and in herdr. Open the Herdr app, or install herdr and start it in a terminal. Flockbook connects by itself."
         case .notRunning:
             "Start herdr in a terminal with this command. Flockbook connects by itself when herdr starts."
         case .noPermission(let path):
@@ -209,7 +216,7 @@ extension ConnectionProblem {
     /// A page to open, if the next step is one.
     public var link: URL? {
         switch self {
-        case .herdrMissing, .remote(.herdrMissing, _, _): Self.herdrSite
+        case .herdrMissing, .herdrAppClosed, .remote(.herdrMissing, _, _): Self.herdrSite
         default: nil
         }
     }

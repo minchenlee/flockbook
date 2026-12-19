@@ -396,6 +396,12 @@ struct PaneLabel: View {
     var tab: Tab? = nil
     @State private var hoverZoom = false
 
+    /// The owner's login shell by name ("zsh", "fish"): `$SHELL`, else zsh (macOS's default).
+    static let shellName: String = {
+        let path = ProcessInfo.processInfo.environment["SHELL"] ?? ""
+        return path.isEmpty ? "zsh" : (path as NSString).lastPathComponent
+    }()
+
     /// Focus shows in the text (primary vs secondary), not as a coloured rule.
     var body: some View {
         HStack(spacing: 6) {
@@ -406,7 +412,7 @@ struct PaneLabel: View {
             } else {
                 Image(systemName: "apple.terminal").imageScale(.small).foregroundStyle(focused ? .primary : .secondary)
                 name(pane.label ?? "Shell")
-                Text("zsh · \(pane.cwd)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text("\(Self.shellName) · \((pane.cwd as NSString).abbreviatingWithTildeInPath)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             if let tab, tab.isSplit {
@@ -536,7 +542,12 @@ struct SearchView: View {
         let q = q.trimmingCharacters(in: .whitespaces).lowercased()
         return workspaces.flatMap { ws in
             ws.tabs.filter { q.isEmpty || $0.label.lowercased().contains(q) || ws.label.lowercased().contains(q)
-                || $0.panes.contains { $0.agent?.name.lowercased().contains(q) ?? false } }.map { Hit(ws: ws, tab: $0) }
+                || $0.panes.contains { p in
+                    // The agent's name and program ("codex"), and the folder it works in (its last part: the whole path
+                    // would match every tab under the home folder).
+                    (p.agent?.name.lowercased().contains(q) ?? false) || (p.agent?.kind.lowercased().contains(q) ?? false)
+                        || (p.cwd as NSString).lastPathComponent.lowercased().contains(q)
+                } }.map { Hit(ws: ws, tab: $0) }
         }
     }
 
@@ -587,7 +598,7 @@ struct SearchView: View {
         // Rows in the centred screen column (row insets); the list itself spans the detail width, so the side margins scroll
         // it too and the scroll indicator stays at the window edge.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area = $0 }
-        .searchable(text: $m.searchText, isPresented: $fieldShown, placement: .toolbar, prompt: "Workspaces, tabs, agents, commands")
+        .searchable(text: $m.searchText, isPresented: $fieldShown, placement: .toolbar, prompt: "Workspaces, tabs, agents, folders, commands")
         .onSubmit(of: .search) { open(selection, in: hits) }
         .onChange(of: model.searchText, initial: true) {
             selection = Self.hits(model.searchText, in: model.store.workspaces).first?.id ?? Palette.matching(model.searchText).first.map { Self.commandTag + $0.id }

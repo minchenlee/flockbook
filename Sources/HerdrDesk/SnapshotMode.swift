@@ -7,7 +7,7 @@ import AppKit
 /// Glass materials (.glassEffect, .bar, .thinMaterial) may not render off-screen.
 @MainActor
 enum SnapshotRunner {
-    struct Case { let name: String; let screen: Screen; let dark: Bool; let tab: Int; let terminal: Bool; var search = ""; var real = false; var zoom = false; var quiet = false; var group: String? = nil; var dense = false; var sidebarW: CGFloat = 250; var pane: String? = nil }
+    struct Case { let name: String; let screen: Screen; let dark: Bool; let tab: Int; let terminal: Bool; var search = ""; var real = false; var zoom = false; var quiet = false; var group: String? = nil; var dense = false; var sidebarW: CGFloat = 250; var pane: String? = nil; var question = false; var unread: Set<String> = [] }
 
     static func run(dir: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -26,8 +26,15 @@ enum SnapshotRunner {
             Case(name: "sidebar-250", screen: .tab, dark: false, tab: 0, terminal: false, dense: true, sidebarW: 250),
             Case(name: "sidebar-320", screen: .tab, dark: false, tab: 0, terminal: false, dense: true, sidebarW: 320),
             Case(name: "search", screen: .search, dark: false, tab: 0, terminal: false, search: "mob"),
+            Case(name: "inbox-question", screen: .inbox, dark: false, tab: 0, terminal: false, question: true),
+            Case(name: "unread", screen: .tab, dark: false, tab: 0, terminal: false, unread: ["d", "j1"]),
+            Case(name: "unread-overview", screen: .overview, dark: false, tab: 0, terminal: false, unread: ["d", "j1"]),
         ]
         for c in cases { render(c, dir: dir) }
+        for dark in [false, true] {
+            renderView(ConnectionProblemView(problem: .herdrAppClosed, retry: {}), name: "first-run-app-closed\(dark ? "-dark" : "")",
+                       dir: dir, dark: dark)
+        }
         print("snapshots written to \(dir)")
         NSApp.terminate(nil)
     }
@@ -1443,15 +1450,45 @@ enum SnapshotRunner {
         }
     }
 
+    /// One view alone in an offscreen window (no model): `dir/name.png`.
+    static func renderView<V: View>(_ view: V, name: String, dir: String, dark: Bool = false, size: NSSize = NSSize(width: 900, height: 560)) {
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(Color(nsColor: .windowBackgroundColor)))
+        host.frame = NSRect(origin: .zero, size: size)
+        let win = OffscreenWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        win.contentView = host
+        win.setFrameOrigin(NSPoint(x: -3000, y: -3000))
+        win.orderFrontRegardless()
+        for _ in 0..<8 { RunLoop.current.run(until: Date().addingTimeInterval(0.1)); host.layoutSubtreeIfNeeded(); host.displayIfNeeded() }
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
+        win.orderOut(nil)
+    }
+
+    /// The question the "inbox-question" picture shows in Needs you.
+    static let sampleQuestion = QuestionRequest(toolUseId: "snap-q", questions: [
+        .init(header: "Autosave", text: "Where should drafts be saved?", options: [
+            .init(label: "Local file", detail: "Written every 2 s to Application Support. Survives a crash.", recommended: true),
+            .init(label: "UserDefaults", detail: "Simplest, but slow for long drafts."),
+            .init(label: "Memory only", detail: "Gone when the app quits."),
+        ]),
+    ])
+
     private static func render(_ c: Case, dir: String, store: HerdrStore = .preview) {
+        QuestionProbe.injected = c.question ? sampleQuestion : nil
+        defer { QuestionProbe.injected = nil }
         AppDefaults.store.set(c.group ?? "status", forKey: "overviewGroup")
         let model = AppModel(store: c.quiet ? .previewQuiet : c.dense ? .previewDense : store)
-        model.promptVisible = Set(store.workspaces.flatMap(\.tabs).flatMap(\.panes).filter { $0.agent?.status == .blocked }.map(\.id))
+        // A question is no permission prompt: no approval card then.
+        if !c.question { model.promptVisible = Set(store.workspaces.flatMap(\.tabs).flatMap(\.panes).filter { $0.agent?.status == .blocked }.map(\.id)) }
         model.screen = c.screen
         model.selectTab(index: c.tab)
         if let id = c.pane, let ws = store.workspaces.first(where: { $0.tabs.contains { $0.panes.contains { $0.id == id } } }),
            let t = ws.tabs.first(where: { $0.panes.contains { $0.id == id } }) { model.select(tab: t, in: ws) }
         model.screen = c.screen
+        model.unread = c.unread
         model.searchText = c.search
         if c.zoom, let t = model.tab, let p = t.panes.first { model.toggleZoom(p, in: t) }
         let size = NSSize(width: 1440, height: 900)

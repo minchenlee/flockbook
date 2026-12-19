@@ -14,6 +14,20 @@ extension AgentStatus {
 }
 
 /// One shape + one color per state (DESIGN §6).
+extension View {
+    /// The "new since you looked" dot on a status glyph (`AppModel.unread`).
+    func unreadDot(_ on: Bool) -> some View {
+        overlay(alignment: .topTrailing) {
+            if on {
+                Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1))
+                    .offset(x: 2, y: -2)
+                    .accessibilityLabel("Finished while you were away")
+            }
+        }
+    }
+}
+
 struct StatusGlyph: View {
     let status: AgentStatus
     var size: CGFloat = 14

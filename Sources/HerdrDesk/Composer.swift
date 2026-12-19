@@ -187,6 +187,8 @@ struct HoverIconStyle: ButtonStyle {
 struct ComposerDraft: Equatable {
     var text = ""
     var images: [URL] = []
+    /// The agent session the text was typed for (`AppModel.setDraft`): a quit keeps it only for that conversation.
+    var session: String? = nil
     var isEmpty: Bool { text.isEmpty && images.isEmpty }
 }
 

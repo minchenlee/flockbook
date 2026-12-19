@@ -1,3 +1,4 @@
+import AppKit
 import HerdrKit
 import SwiftUI
 import Observation
@@ -25,9 +26,32 @@ final class AppModel {
     var remote: RemoteHub?
     /// The picture viewer that is open (`PictureViewer.swift`); another screen, workspace or tab closes it.
     var viewer: PictureViewer?
-    var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false; find.drop() }; if screen != oldValue { closeViewer() }; updateVisibleSessions() } }
+    var screen: Screen = .tab { didSet { if screen != .tab { showTerminal = false; find.drop() }; if screen != oldValue { closeViewer() }; updateVisibleSessions(); markShownRead() } }
     var workspaceID: String? { didSet { if workspaceID != oldValue { closeViewer() }; updateVisibleSessions() } }
-    var tabID: String? { didSet { if tabID != oldValue { closeViewer() }; updateVisibleSessions() } }
+    var tabID: String? { didSet { if tabID != oldValue { closeViewer() }; updateVisibleSessions(); markShownRead() } }
+
+    /// Tabs whose agent finished (working, then done or idle) while another tab or screen showed: a dot on the tab
+    /// until it shows. Memory only.
+    var unread: Set<String> = []
+    @ObservationIgnored private var lastStatus: [String: AgentStatus] = [:]
+    /// The tab whose chat shows now; nil on another screen.
+    var shownTabID: String? { screen == .tab ? tab?.id : nil }
+    /// Call on every workspace update: marks the tabs that just finished out of sight, drops the gone ones.
+    func noteFinished(_ workspaces: [Workspace]) {
+        var next: [String: AgentStatus] = [:]
+        var u = unread
+        for t in workspaces.flatMap(\.tabs) {
+            next[t.id] = t.status
+            if lastStatus[t.id] == .working, t.status == .done || t.status == .idle, t.id != shownTabID { u.insert(t.id) }
+        }
+        lastStatus = next
+        u = u.filter { next[$0] != nil && next[$0] != .working }
+        if let id = shownTabID { u.remove(id) }
+        if u != unread { unread = u }
+    }
+    private func markShownRead() {
+        if let id = shownTabID, unread.contains(id) { unread.remove(id) }
+    }
     var showTerminal = false
     /// The Settings page covers the screen under it (`underSettings` in its views): nothing there sends to a pane.
     var coveredBySettings: Bool { screen == .settings }
@@ -446,9 +470,82 @@ final class AppModel {
     }
 
     /// Drops per-tab state for tabs and panes that no longer exist.
-    /// Unsent composer text per pane id. Memory only. Not observed: the composer owns the live text.
+    /// Unsent composer text per pane id. Not observed: the composer owns the live text. The texts also go to
+    /// `draftsFile` (when set), so a quit keeps them; pictures stay memory only.
     @ObservationIgnored var drafts: [String: ComposerDraft] = [:]
-    func setDraft(_ d: ComposerDraft, for paneID: String) { drafts[paneID] = d.isEmpty ? nil : d }
+    func setDraft(_ d: ComposerDraft, for paneID: String) {
+        let old = drafts[paneID]
+        var d = d
+        // The conversation the text was started in, also if the pane's agent moved on to a new one since.
+        d.session = old?.session ?? store.workspaces.flatMap(\.tabs).flatMap(\.panes).first { $0.id == paneID }?.agent?.sessionId
+        drafts[paneID] = d.isEmpty ? nil : d
+        if old?.text != drafts[paneID]?.text { scheduleDraftsWrite() }
+    }
+
+    /// An unsent text kept across a quit: the agent session it was typed for, so it only comes back to that conversation.
+    struct SavedDraft: Codable, Equatable { var text: String; var session: String; var at: Date }
+    /// Where the unsent texts are kept (the app sets it; nil in checks and snapshots: memory only).
+    @ObservationIgnored var draftsFile: URL? { didSet { loadSavedDrafts(); flushDraftsOnQuit() } }
+    @ObservationIgnored private var quitObserver: NSObjectProtocol?
+    /// A quit within the write delay still keeps the texts as they are now.
+    private func flushDraftsOnQuit() {
+        guard draftsFile != nil, quitObserver == nil else { return }
+        quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.draftsWrite?.cancel()
+                self?.writeDrafts()
+            }
+        }
+    }
+    /// Texts read at launch, by pane id, not yet back in their composer: each goes back once its pane shows the same
+    /// agent session (`restoreSavedDrafts`, from `prune`).
+    @ObservationIgnored private var savedDrafts: [String: SavedDraft] = [:]
+    @ObservationIgnored private var draftsWrite: Task<Void, Never>?
+    /// A kept text older than this is dropped at launch.
+    static let draftsKeptFor: TimeInterval = 7 * 86400
+
+    private func loadSavedDrafts() {
+        guard let url = draftsFile, let data = try? Data(contentsOf: url),
+              let all = try? JSONDecoder().decode([String: SavedDraft].self, from: data) else { savedDrafts = [:]; return }
+        savedDrafts = all.filter { Date().timeIntervalSince($0.value.at) < Self.draftsKeptFor }
+    }
+
+    /// Kept texts whose pane shows the same agent session again go back into its composer (unless it has a draft).
+    private func restoreSavedDrafts(_ panes: [Pane]) {
+        guard !savedDrafts.isEmpty else { return }
+        for p in panes {
+            guard let s = savedDrafts[p.id], let sid = p.agent?.sessionId else { continue }
+            savedDrafts[p.id] = nil
+            if sid == s.session, drafts[p.id] == nil {
+                drafts[p.id] = ComposerDraft(text: s.text, session: s.session)
+                composerResets[p.id, default: 0] += 1
+            }
+        }
+    }
+
+    /// Writes the texts half a second after the last change (typing writes once, not per key).
+    private func scheduleDraftsWrite() {
+        guard draftsFile != nil else { return }
+        draftsWrite?.cancel()
+        draftsWrite = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self?.writeDrafts()
+        }
+    }
+
+    /// The composers' texts now, with the kept ones not back yet. A text without a known agent session is not kept.
+    func writeDrafts() {
+        guard let url = draftsFile else { return }
+        var out = savedDrafts
+        for (id, d) in drafts where !d.text.isEmpty {
+            guard let sid = d.session else { continue }
+            out[id] = SavedDraft(text: d.text, session: sid, at: Date())
+        }
+        if out.isEmpty { try? FileManager.default.removeItem(at: url); return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(out) { try? data.write(to: url, options: .atomic) }
+    }
     /// Bumped when Flockbook puts text in a pane's composer (a pulled queue): the composer starts again from `drafts`.
     var composerResets: [String: Int] = [:]
     /// The agents' own queues by pane id (`checkQueue`), and the pulls in flight.
@@ -599,6 +696,7 @@ final class AppModel {
         prunePulled()
         let tabs = store.workspaces.flatMap(\.tabs)
         guard !tabs.isEmpty else { return }
+        restoreSavedDrafts(tabs.flatMap(\.panes))
         let panes = Set(tabs.flatMap(\.panes).map(\.id))
         for (k, d) in drafts where !panes.contains(k) { d.images.forEach(PasteImages.remove) }
         drafts = drafts.filter { panes.contains($0.key) }

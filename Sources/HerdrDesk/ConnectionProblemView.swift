@@ -12,7 +12,7 @@ struct ConnectionProblemView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(problem.title, systemImage: problem == .herdrMissing ? "shippingbox" : "bolt.horizontal.circle")
+            Label(problem.title, systemImage: problem == .herdrMissing || problem == .herdrAppClosed ? "shippingbox" : "bolt.horizontal.circle")
         } description: {
             Text(problem.detail)
         } actions: {
