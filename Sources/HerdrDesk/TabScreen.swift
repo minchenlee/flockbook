@@ -110,6 +110,7 @@ struct PaneView: View {
                                  loadState: model.store.conversationState(for: agent.sessionId),
                                  team: agent.team,
                                  hostSetup: SessionResolver.hostSetup(kind: agent.kind, sessionId: agent.sessionId, remote: pane.composerRemote(model.store.session.remote)),
+                                 opening: model.openingTitle(pane.id),
                                  scrollToken: model.sendTokens[pane.id] ?? 0,
                                  jump: jump,
                                  // A jump window is another run of rows: its own "Show earlier" state.

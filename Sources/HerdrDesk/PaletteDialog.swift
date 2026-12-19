@@ -42,16 +42,20 @@ struct PaletteDialog: View {
         for ws in spaces {
             for tab in ws.tabs {
                 let agent = tab.primaryAgent?.name
-                let sub = [ws.label, agent == tab.label ? nil : agent].compactMap { $0 }.joined(separator: " · ")
-                out.append(Row(entry: Palette.Entry(id: "tab-\(tab.id)", kind: .tab, title: tab.label, sub: sub), status: tab.status,
+                let title = Self.tabTitle(tab)
+                // The workspace, the agent's program and its folder: a few letters of any of them find the tab.
+                let folder = tab.panes.first.map { History.shortFolder($0.cwd) }
+                let sub = [Monogram.displayName(ws.label), agent == title ? nil : agent, folder].compactMap { $0 }.joined(separator: " · ")
+                out.append(Row(entry: Palette.Entry(id: "tab-\(tab.id)", kind: .tab, title: title, sub: sub), status: tab.status,
                                go: { model.select(tab: tab, in: ws) }))
             }
         }
         for ws in spaces {
-            out.append(Row(entry: Palette.Entry(id: "space-\(ws.id)", kind: .space, title: ws.label, sub: "Workspace"), status: nil,
+            out.append(Row(entry: Palette.Entry(id: "space-\(ws.id)", kind: .space, title: Monogram.displayName(ws.label), sub: "Workspace"), status: nil,
                            go: { model.select(workspace: ws.id) }))
         }
-        for c in Palette.commands {
+        // History is left out while it is off (Settings > General > History): choosing it would do nothing.
+        for c in Palette.commands where historyOn || c.id != "history" {
             out.append(Row(entry: Palette.Entry(id: "cmd-\(c.id)", kind: .command, title: c.title, sub: c.keys), status: nil,
                            go: { model.runCommand(c.id) }))
         }
@@ -80,6 +84,15 @@ struct PaletteDialog: View {
     }
 
     private func close() { model.paletteOpen = false }
+
+    /// A tab's name in the list. herdr names an unnamed tab by its number ("1"), which says nothing in a search:
+    /// then the agent's title, else the folder it runs in, says what it is.
+    static func tabTitle(_ tab: Tab) -> String {
+        guard tab.label.isEmpty || tab.label.allSatisfy(\.isNumber) else { return tab.label }
+        if let t = tab.primaryAgent?.title.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+        if let cwd = tab.panes.first?.cwd, !cwd.isEmpty { return (cwd as NSString).lastPathComponent + " (tab \(tab.label))" }
+        return "Tab \(tab.label)"
+    }
     private func choose(_ row: Row?) {
         guard let row else { return }
         close()
@@ -153,7 +166,7 @@ struct PaletteDialog: View {
         .onAppear { focused = true }
         .task {
             guard historyOn else { return }
-            sessions = Array(await HistoryView.read(folder: nil).prefix(40))
+            sessions = await HistoryView.read(folder: nil)
         }
         .onExitCommand { close() }
     }
