@@ -347,6 +347,7 @@ struct ResourcesOverlay: View {
 
 struct ResourcesPanel: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(PRStatus.onKey, store: AppDefaults.store) private var prOn = true
     let pane: Pane?
     var drawer = false
     var now = Date()
@@ -393,6 +394,15 @@ struct ResourcesPanel: View {
             }
         }
         .modifier(PanelSurface(drawer: drawer))
+        // The pull requests' status (Settings > General > PR status): asked only while this panel shows them, and only
+        // for an agent on this Mac (its `gh` is the person's own here).
+        .task(id: "\(prOn) \(key ?? "")") {
+            guard prOn, let pane, ResourcesModel.machine(pane, remote: model.store.session.remote) == nil else { return }
+            while !Task.isCancelled {
+                if let key { await model.prStatus.poll(r.items(key).filter { $0.kind == "pr" }.map(\.target)) }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         .onChange(of: items.map(\.id)) { _, _ in if let key { r.markSeen(key) } }
         .onAppear { if let key { r.markSeen(key) } }
     }
@@ -409,6 +419,9 @@ struct ResourcesPanel: View {
                         ResourceRow(item: it, icon: ResourceRow.icon(it), fresh: Resources.isNew(it, seen: r.seenAtOpen),
                                     gone: it.kind == "doc" && it.exists != true && machine == nil, ago: Resources.ago(it.lastTs, now: ms),
                                     note: r.note?.id == it.id ? r.note.map { ($0.text, $0.ok) } : nil,
+                                    pr: prOn && it.kind == "pr" ? model.prStatus.entry(it.target) : nil,
+                                    prChecking: prOn && it.kind == "pr" && machine == nil && model.prStatus.entry(it.target) == nil,
+                                    onHand: { text in model.putInComposer(text, pane: pane.id) },
                                     onOpen: { r.click(it, machine: machine) },
                                     onJump: { model.showResourceInChat(it, pane: pane) },
                                     onCopy: { r.copy(it) },
@@ -524,6 +537,12 @@ struct ResourceRow: View {
     let gone: Bool
     let ago: String
     let note: (String, Bool)?
+    /// A pull request's status (PRStatusModel), when there is one.
+    var pr: PRStatusModel.Entry? = nil
+    /// A pull request whose status is being asked for the first time: the row says so (one is asked every few seconds).
+    var prChecking = false
+    /// "Hand to agent": the text goes in the reply box; nothing is sent.
+    var onHand: (String) -> Void = { _ in }
     let onOpen: () -> Void
     let onJump: () -> Void
     let onCopy: () -> Void
@@ -531,6 +550,8 @@ struct ResourceRow: View {
     /// Checks: the actions show without the pointer.
     var showActions = false
     @State private var hover = false
+    @State private var prOpen = false
+    @State private var handed = false
 
     /// The row's icon, as the mod's iconOf: a doc its group's, else its kind's.
     static func icon(_ it: Resources.Item) -> String {
@@ -555,7 +576,8 @@ struct ResourceRow: View {
                 .opacity(gone ? 0.5 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(item.title.isEmpty ? item.target : item.title)
+                    // A pull request goes by its own title once GitHub has said it ("owner/repo#12" says little).
+                    Text(pr?.status.flatMap { $0.title.isEmpty ? nil : $0.title } ?? (item.title.isEmpty ? item.target : item.title))
                         .font(.body)
                         .foregroundStyle(gone ? .tertiary : .primary)
                         .strikethrough(gone)
@@ -565,10 +587,15 @@ struct ResourceRow: View {
                         Text(ago).font(.subheadline).foregroundStyle(.tertiary).monospacedDigit()
                     }
                 }
-                Text(gone ? "\(sub) · File not found" : sub)
-                    .font(mono ? .subheadline.monospaced() : .subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
+                if let s = pr?.status, !s.parts.isEmpty {
+                    PRStatusLine(status: s, open: prOpen) { withAnimation(.easeOut(duration: 0.15)) { prOpen.toggle() } }
+                    if prOpen { PRStatusDetails(status: s, handed: handed) { onHand(s.handText); handed = true } }
+                } else {
+                    Text(gone ? "\(sub) · File not found" : ((pr?.why).map { "\(sub) · \($0)" } ?? (prChecking ? "\(sub) · Checking status…" : sub)))
+                        .font(mono ? .subheadline.monospaced() : .subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
                 if let note {
                     Text(note.0).font(.subheadline).foregroundStyle(note.1 ? Color.secondary : Color.orange)
                 }

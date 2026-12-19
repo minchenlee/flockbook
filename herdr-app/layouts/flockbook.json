@@ -90,6 +90,16 @@
               }
             },
             {
+              "id": "history",
+              "type": "block",
+              "content": {
+                "mod": "flockbook",
+                "props": {
+                  "view": "history"
+                }
+              }
+            },
+            {
               "id": "tab",
               "type": "column",
               "children": [

@@ -110,6 +110,7 @@ struct PaneView: View {
                                  loadState: model.store.conversationState(for: agent.sessionId),
                                  team: agent.team,
                                  hostSetup: SessionResolver.hostSetup(kind: agent.kind, sessionId: agent.sessionId, remote: pane.composerRemote(model.store.session.remote)),
+                                 opening: model.openingTitle(pane.id),
                                  scrollToken: model.sendTokens[pane.id] ?? 0,
                                  jump: jump,
                                  // A jump window is another run of rows: its own "Show earlier" state.
@@ -520,7 +521,7 @@ struct ShellCard: View {
     }
 }
 
-/// Search: the system search field in the toolbar (⌘K opens this screen and focuses it), results in a selectable list.
+/// Search: the system search field in the toolbar (the sidebar's Search row opens this screen and focuses it; ⌘K opens the palette dialog, `PaletteDialog.swift`), results in a selectable list.
 /// Return opens the selected row (the first hit is selected while typing); arrows move the selection in the list;
 /// double click opens.
 struct SearchView: View {
@@ -542,7 +543,12 @@ struct SearchView: View {
     var body: some View {
         @Bindable var m = model
         let hits = Self.hits(model.searchText, in: model.store.workspaces)
-        List(hits, selection: $selection) { h in
+        // The Flockbook commands that match, under the tabs (the mod's ⌘K palette lists the same).
+        let commands = Palette.matching(model.searchText)
+        List(selection: $selection) {
+         // Each kind under its header, as the mod's palette; a kind with no match has none.
+         if !hits.isEmpty { Section("Tabs") {
+          ForEach(hits) { h in
             HStack(spacing: 8) {
                 StatusGlyph(status: h.tab.status)
                 // Explicit styles: the list's default dims the text in a window that is not key (as the sidebar).
@@ -555,24 +561,46 @@ struct SearchView: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if h.id == hits.first?.id { ScreenColumn.probe?("search", $0, area) } }
             .listRowInsets(EdgeInsets(top: 0, leading: ScreenColumn.margin(area.width) + 8, bottom: 0, trailing: ScreenColumn.margin(area.width) + 8))
             .tag(h.id)
+          }
+         } }
+         if !commands.isEmpty { Section("Commands") {
+          ForEach(commands) { c in
+            HStack(spacing: 8) {
+                Image(systemName: "command").foregroundStyle(.secondary).frame(width: 16)
+                Text(c.title).foregroundStyle(.primary)
+                Spacer()
+                Text(c.keys).foregroundStyle(.secondary)
+            }
+            .background { CoveredList() }
+            .listRowInsets(EdgeInsets(top: 0, leading: ScreenColumn.margin(area.width) + 8, bottom: 0, trailing: ScreenColumn.margin(area.width) + 8))
+            .tag(Self.commandTag + c.id)
+          }
+         } }
         }
         .listStyle(.sidebar)                // the sidebar's rounded, inset selection
         .scrollContentBackground(.hidden)   // on the window surface: no lighter list panel next to the sidebar
         .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { ids in open(ids.first, in: hits) }
         .onKeyPress(.return) { open(selection, in: hits); return .handled }
         .overlay {
-            if hits.isEmpty { ContentUnavailableView.search(text: model.searchText) }
+            if hits.isEmpty && commands.isEmpty { ContentUnavailableView.search(text: model.searchText) }
         }
         // Rows in the centred screen column (row insets); the list itself spans the detail width, so the side margins scroll
         // it too and the scroll indicator stays at the window edge.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area = $0 }
-        .searchable(text: $m.searchText, isPresented: $fieldShown, placement: .toolbar, prompt: "Workspaces, tabs, agents")
+        .searchable(text: $m.searchText, isPresented: $fieldShown, placement: .toolbar, prompt: "Workspaces, tabs, agents, commands")
         .onSubmit(of: .search) { open(selection, in: hits) }
-        .onChange(of: model.searchText, initial: true) { selection = Self.hits(model.searchText, in: model.store.workspaces).first?.id }
+        .onChange(of: model.searchText, initial: true) {
+            selection = Self.hits(model.searchText, in: model.store.workspaces).first?.id ?? Palette.matching(model.searchText).first.map { Self.commandTag + $0.id }
+        }
         .task { fieldShown = true }   // a change, once the toolbar field exists: focuses it
     }
 
+    /// A command row's tag in the list: this, then the command's id (a tab's tag is its id).
+    static let commandTag = "command:"
+
     private func open(_ id: String?, in hits: [Hit]) {
+        if let id, id.hasPrefix(Self.commandTag) { model.runCommand(String(id.dropFirst(Self.commandTag.count))); return }
+        if hits.isEmpty, let c = Palette.matching(model.searchText).first { model.runCommand(c.id); return }
         guard let h = hits.first(where: { $0.id == id }) ?? hits.first else { return }
         model.select(tab: h.tab, in: h.ws)
     }

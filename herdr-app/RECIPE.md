@@ -25,7 +25,7 @@ Left to right:
    Top to bottom:
    - A 56 px header with a round 28 px sidebar button, at the same spot as the bar's sidebar button.
    - Rows, 30 px tall, 13 px text, a 22 px icon column: **New tab**, **Needs you** (an orange pill
-     with the count when agents wait), **Overview**. The row for the shown screen is `selected`.
+     with the count when agents wait), **Overview**, **History** (only with the setting History on). The row for the shown screen is `selected`.
    - A "Workspaces" heading (11.5 px, semibold, muted) with a small + on the right.
    - One 34 px row per space: a 22 px monogram square (two letters, 10.5 px), the name, and the
      status marks of its tabs on the right (all up to 5, else the first 3 and "+N").
@@ -222,6 +222,45 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
     2h."), once for each level until that window starts again; none for an old reading. After a
     restart of Herdr app a level already told can be told once more. Keys: `quota`, `quota_notice`
     (`"on"` / `"off"`).
+  - **Command palette** On (the default): ⌘K (`flockbook.palette`) opens a 600 × 430 px dialog: a
+    38 px field ("Jump to a tab, a workspace, a pull request or a command"), then 34 px rows, nine
+    at a time around the chosen one: every tab of every workspace that is not put away (its status
+    mark, its label, "workspace · agent"), the workspaces, what the shown agent pointed to (the
+    Resources list without the commands it ran, newest first, at most 60: read from the helper when
+    the dialog opens), and the Flockbook commands with their keys (Needs you, Overview, Resources,
+    Agent's terminal, the sidebar, Find in chat, Flockbook settings, text size, Usage left, New
+    tab, New workspace, Herdr settings). Typing narrows the list: every typed letter must be in the
+    row's text in order; a match at the start of a word and letters side by side rank higher, the
+    title before the small line. Up and Down move (they wrap), Enter or a click goes and closes,
+    Esc or ⌘K again closes. Off (`"palette": "off"`): ⌘K does nothing in Flockbook; the key itself
+    stays bound in keys.json until its line is taken out.
+  - **History** On (the default): a sidebar row and ⌘⇧H (`flockbook.history`) show the History
+    screen, the fourth one in the `screen` stack. Left, 340 px: "History" with the count, a search
+    field (every typed word must be in the title, the folder, the id or the agent's name), "All
+    folders" / "This folder" (the shown workspace's folder), then 52 px rows by day ("Today",
+    "Yesterday", "Mon 12 Jan"): the title (the start of the first message) with the time, and
+    "agent · folder". Right: the picked conversation (the first one until a row is clicked): its
+    title, "agent · folder · day time", the buttons **Resume in a new tab** (`tab.new` with the
+    conversation's `folder` and the agent's own resume command as `argv`, then the chat screen),
+    **Fork** (Claude Code only: a new conversation from this one) and **Copy ID**, then its last 60
+    messages, read only ("You" on a raised bubble, the agent's plain). The list is read from the
+    helper (`history`) only while the screen shows, again each 30 s; the messages (`history-show`)
+    once for each pick. The command palette lists the newest 40 as "History · folder"; a pick shows
+    that one here. Off (`"history": "off"`): no sidebar row, ⌘⇧H does nothing, the helper is not
+    asked (and refuses, `history-off`).
+  - **PR status** On (the default): in the Resources window, a pull request's small line is what
+    GitHub says: a 7 px mark (red: something is wrong; working colour: something runs or waits;
+    done colour: all well) and the words, joined by " · " ("Draft" / "Merged" / "Closed", "2 checks
+    failing" / "1 check running" / "Checks pass", "Approved" / "Changes requested" / "Review needed", "3
+    unresolved", "Conflicts"), after the number ("#12"), with a chevron. A click on that line shows the details in place: the
+    a sentence for each state that needs one (a draft, conflicts, who asked for changes, checks still
+    running), the failing checks, the unresolved review comments (file:line, who, the first line), and, when
+    something waits, **Hand to agent**: it puts a text that says what is wrong in the reply box of
+    the shown agent, after what is typed there, and sends nothing. The helper (`pr-status`) is
+    asked only while the window shows a pull request: the newest 8, one at a time, each at most
+    once a minute, on the agent's machine. A failure keeps the last answer; with none, the row's
+    small line ends with the reason ("gh is not installed"). Off (`"pr_status": "off"`): the rows
+    are as before and `gh` is never run.
   - **Phone page** On: the helper (`phone on`) writes the phone page's user service (a launchd agent
     on macOS, a systemd user unit on Linux, from `serve --print`, marked as Flockbook's) and loads
     it, so it keeps running after Herdr app quits and starts at login. Off stops it and removes that
@@ -239,7 +278,7 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   "Terminal", a round close button). ⌃` again closes it.
 - **Keys** (while this layout shows): ⌘T new tab, ⌘W close tab, ⌘⇧N new space, ⌘1-⌘9 a tab,
   ⌘⇧[ / ⌘⇧] or ⌃Tab / ⌃⇧Tab the tab before or after, ⌘⌥↑ / ⌘⌥↓ the space before or after,
-  ⌘⌃⇧← / ⌘⌃⇧→ move the tab, ⌘⇧I Needs you, ⌘⇧\ Overview, ⌘B sidebar, ⌃` terminal,
+  ⌘⌃⇧← / ⌘⌃⇧→ move the tab, ⌘K the command palette, ⌘⇧I Needs you, ⌘⇧\ Overview, ⌘⇧H History, ⌘B sidebar, ⌃` terminal,
   ⌘= / ⌘- / ⌘0 zoom, ⌘, settings, ⌘⇧, Flockbook settings, ⌘/ help. In the Flockbook settings,
   Tab moves through the sections, then the choices, and Enter or Space picks one.
 
@@ -250,12 +289,12 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   - `sidebar`: a `column`, 250 px (min 220, max 320), `hidden`, `chrome`, a 1 px divider, holding
     one block `side`.
   - `work`: a `column` holding the block `top` (56 px, `window_drag`, the only one) above the
-    `stack` `screen` (active `chat`) with the blocks `chat`, `needs`, `overview` and the `column`
+    `stack` `screen` (active `chat`) with the blocks `chat`, `needs`, `overview`, `history` and the `column`
     `tab` holding `tab-panes` (`content: {tab: "active", pane: {gap 6, radius 8, border 1 border, focus 1 muted}}`,
     padding 8).
   - The ids `sidebar`, `screen`, `chat` and `tab` are what the mod switches.
 - **Mod** `mods/flockbook/` (`mod.json`: `place: "none"`): one mod, one view per block, picked
-  by `props.view`: `side`, `chat`, `needs`, `overview`, `top`; overlays use `settings` (the Flockbook
+  by `props.view`: `side`, `chat`, `needs`, `overview`, `history`, `top`; overlays use `settings` (the Flockbook
   settings dialog), `termbar` (the terminal window's bar), `menu` (right-click menus), `resources` (the Resources window) and `side` with `peek: true` (the floating sidebar).
   All views are in one folder because a mod cannot import another mod's files.
 - **Shared state** (`shared` / `setShared`): `flockbook.agent` (the agent shown),

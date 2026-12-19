@@ -22,6 +22,8 @@ struct ConversationView: View {
     var team: TeamNote? = nil
     /// The command that makes a host agent's conversation readable (`SessionResolver.hostSetup`); nil when none is needed.
     var hostSetup: String? = nil
+    /// History's Resume or Fork opened this pane a moment ago: the title of the conversation the agent is loading.
+    var opening: String? = nil
     /// Changes when the user sends a message: back to the bottom whatever the position, following from there
     /// (the log shows the sent message a moment later).
     var scrollToken = 0
@@ -86,7 +88,10 @@ struct ConversationView: View {
     /// reads "No messages yet" with what to do. "No conversation log" + Show Terminal only when the agent has worked
     /// (working, blocked, done) and its log still cannot be found. An agent team with no lead log known waits for it.
     static func emptyCopy(_ state: ConversationLoadState, status: AgentStatus?, agentName: String, team: TeamNote? = nil,
-                          hostSetup: String? = nil) -> EmptyCopy {
+                          hostSetup: String? = nil, opening: String? = nil) -> EmptyCopy {
+        if let opening, team == nil {
+            return EmptyCopy(title: "Opening the conversation", detail: "\(agentName) is loading “\(opening)”. Its messages appear here.")
+        }
         let first = "Send your first message to see the session conversation."
         if team == .waitingForLead { return EmptyCopy(title: TeamNote.waitingTitle, detail: TeamNote.waitingDetail, terminal: true) }
         if let hostSetup, state == .missing {
@@ -119,7 +124,7 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task { try? await Task.sleep(for: .milliseconds(500)); spinnerDue = true }
         case .ready, .missing:
-            let copy = Self.emptyCopy(state, status: agentStatus, agentName: agentName, team: team, hostSetup: hostSetup)
+            let copy = Self.emptyCopy(state, status: agentStatus, agentName: agentName, team: team, hostSetup: hostSetup, opening: opening)
             if copy.terminal {
                 ContentUnavailableView {
                     Label(copy.title, systemImage: "doc.text.magnifyingglass")

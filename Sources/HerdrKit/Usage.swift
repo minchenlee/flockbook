@@ -153,8 +153,9 @@ public enum Usage {
     static func window(_ v: Any?, minutes: Int, usedKey: String, now: Int) -> UsageWindow? {
         guard let o = v as? [String: Any], let used = number(o[usedKey]), minutes > 0 else { return nil }
         let resets = number(o["resets_at"]).flatMap(whole).flatMap { $0 > 0 ? $0 : nil }
-        // A window whose reset time has passed says nothing about the new window.
-        if let resets, resets <= now { return nil }
+        // A window whose reset time has passed has started over: nothing of it is used yet, and when it ends next is
+        // not known until the provider says (left out, the ring would vanish exactly when the whole limit is back).
+        if let resets, resets <= now { return UsageWindow(minutes: minutes, used: 0, resetsAt: nil) }
         return UsageWindow(minutes: minutes, used: min(max(used, 0), 100), resetsAt: resets)
     }
 

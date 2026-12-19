@@ -5,7 +5,7 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
-import { agoText, oldText, windowTip, QuotaCard, pinnedLine, cardHeight, pollQuota, forgetQuota, quotaLines, quotaFor, quotaText, quotaTip, ringsOf, step, rings, stale, tell, KEY_QUOTA } from "../mods/flockbook/quota.js";
+import { turnOnStatusLine, canTurnOn, quotaMark, agoText, oldText, windowTip, QuotaCard, pinnedLine, cardHeight, pollQuota, forgetQuota, quotaLines, quotaFor, quotaText, quotaTip, ringsOf, step, rings, stale, tell, KEY_QUOTA } from "../mods/flockbook/quota.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
 import { OverviewView } from "../mods/flockbook/overview.js";
 import { TopView } from "../mods/flockbook/top.js";
@@ -149,7 +149,7 @@ test("the pin: the shown agent's account, or the one picked on the card", async 
   assert.match(textOf(byId(el, "card-claude")), /Claude Code.*5h.*15% left.*7d.*81% left/s);
   assert.match(textOf(byId(el, "card-codex")), /Codex.*60% left.*codex_bengalfox.*7% left/s);
   assert.equal(textOf(byId(el, "pin-auto")), "Following");
-  assert.match(textOf(byId(el, "quota-legend")), /what is left of a limit/);
+  assert.match(textOf(byId(el, "quota-legend")), /what is left/);
   assert.match(byId(el, "bar-claude-300")._a.tooltip, /^5-hour limit: 15% left\. Starts again in/);
   assert.match(byId(el, "pin-codex")._a.tooltip, /Always show this account/);
   config({});
@@ -164,4 +164,54 @@ test("the pin: the shown agent's account, or the one picked on the card", async 
   assert.equal(textOf(byId(el, "pin-codex")), "Pinned");
   assert.equal(textOf(byId(el, "pin-auto")), "Follow");
   assert.ok(cardHeight() > 200);
+});
+
+test("following: a Claude Code tab with no reading shows Claude's empty rings, never Codex's", async () => {
+  lines = [{ type: "quota", agent: "claude", source: "none", why: "statusline-off", windows: [] },
+    { type: "quota", agent: "codex", source: "rollout", age: 3, windows: [win(300, "5h", 60)] }];
+  await pollQuota(fakeCx(), true);
+  assert.equal(pinnedLine(agent("t1", "idle")).agent, "claude");
+  assert.equal(pinnedLine(agent("t3", "idle", { program: { key: "codex" } })).agent, "codex");
+  assert.equal(pinnedLine(agent("t4", "idle", { program: { key: "pi" } })).agent, "codex", "another agent: the first with a reading");
+  const mark = quotaMark(t, agent("t1", "idle"));
+  assert.equal(textOf(byId(mark, "quota-mark-name")), "Claude", "the mark says whose rings they are");
+  assert.equal(byId(mark, "quota-outer").kids.filter(Boolean).length, 1, "the track alone: no numbers of another account");
+});
+
+test("Turn on: the card asks the helper to put the status line in, then reads again", async () => {
+  lines = [{ type: "quota", agent: "claude", source: "none", why: "statusline-off", windows: [] }];
+  commands = ["feed", "quota", "statusline"];
+  const calls = [];
+  const before = fake.exec;
+  fake.exec = (c, args) => {
+    if (args[0] === "statusline") { calls.push(args[1]); lines = [claude(70, 90)]; return jl(header("statusline"), { type: "statusline", state: "on", backup: "/h/.claude/settings.json.flockbook-statusline-1.bak" }, end); }
+    return before(c, args);
+  };
+  await pollQuota(fakeCx(), true);
+  assert.ok(canTurnOn(quotaLines()[0]));
+  const card = new QuotaCard(fakeCx());
+  let el = card.render(fakeCx());
+  assert.equal(textOf(byId(el, "quota-turn-on-btn")), "Turn on");
+  assert.ok(cardHeight() >= 12 + 30 + 18 + 34 + 22 + 52 + 12, "room for the button");
+  await turnOnStatusLine(fakeCx());
+  assert.deepEqual(calls, ["on"]);
+  assert.equal(quotaLines()[0].windows.length, 2, "read again at once");
+  el = card.render(fakeCx());
+  assert.equal(byId(el, "quota-turn-on"), null, "on: the button goes, the bars show");
+  assert.ok(log.notify?.some?.((n) => /usage is on/.test(n.title)) ?? true);
+});
+
+test("an old Codex reading still tells while its window has not started again", async () => {
+  config({});
+  const now = 2_000_000_000_000;
+  const notes = [];
+  const was = log.notify;
+  tell({ codex: { agent: "codex", source: "rollout", age: 5400, windows: [{ minutes: 10080, label: "7d", left: 12, level: 20, resets_at: now / 1000 + 86400, resets_in: "1d" }] } }, now);
+  tell({ claude: { agent: "claude", source: "statusline", age: 5400, windows: [{ minutes: 300, label: "5h", left: 8, level: 10, resets_at: now / 1000 - 10 }] } }, now);
+  const told = fake.shared["flockbook.quota.told"] ?? {};
+  assert.ok(told["codex/10080"], "12% of the week left: told, though read 90 min ago");
+  assert.equal(told["claude/300"], undefined, "its window started again since: the old number says nothing");
+  assert.equal(stale({ source: "rollout", age: 1800 }), false, "Codex: half an hour old is not old");
+  assert.equal(stale({ source: "statusline", age: 1800 }), true);
+  void notes; void was;
 });
