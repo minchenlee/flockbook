@@ -65,6 +65,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// A notice that belongs to no tab (the usage left): no buttons, and a click on it opens nothing.
+    func tell(id: String, title: String, body: String) {
+        guard available else { return }
+        Task { @MainActor in
+            let c = UNMutableNotificationContent()
+            c.title = title
+            c.body = body
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+        }
+    }
+
     /// An approval says what it approves (the owner may answer from the notification); else as before.
     static func text(_ ws: Workspace?, _ t: Tab, _ bound: (pane: String, prompt: String, request: PermissionRequest?)?) -> ApprovalNotice.Text {
         ApprovalNotice.text(agent: t.primaryAgent?.name ?? "", workspace: ws?.label ?? "", tab: t.label,

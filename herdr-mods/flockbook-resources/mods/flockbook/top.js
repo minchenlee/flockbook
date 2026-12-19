@@ -5,11 +5,12 @@ import { h_flex } from "gpui-base";
 import { theme, layout, window, settings, openOverlay, run, setAgentOrder, nextCommand, shared, setShared } from "herdr";
 import { openMenu, tabItems } from "./menu.js";
 import { spaceAgents, spaceTabs, activeTab, currentTerminal, tabLabel, screenFor, showTab, closeTab, openTerminal, showNeeds, icon, tabAgents, shownScreen,
-  SPIN_MS, FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, watchEdge, KEY_FIND, viewOnScreen, windowUp } from "./state.js";
+  SPIN_MS, FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, togglePalette, showHistory, watchEdge, KEY_FIND, viewOnScreen, windowUp } from "./state.js";
 import { loadConfig, pollUpdate, updateDot, stepTextSize } from "./config.js";
 import { dragger, dropPlace } from "./drag.js";
 import { toggleResources, pollResources, panelOpen, badgeFor, KEY_ON, KEY_WIN_W, KEY_SIDE_W } from "./resources.js";
 import { hasCommand } from "./sidecar.js";
+import { pollQuota, quotaMark, QUOTA_MS } from "./quota.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -51,6 +52,8 @@ export function command(c) {
   if (c === "sidebar") return toggleSidebar();
   if (c === "overview") return showOverview();
   if (c === "settings") return showSettings();
+  if (c === "palette") return togglePalette();
+  if (c === "history") return showHistory();
   if (c === "resources") {
     if (shared(KEY_ON) === true) return toggleResources();
     // No bar has asked the helper (a layout without one), or it could not say: ask it now.
@@ -92,6 +95,10 @@ export function startTop(cx, owner, view) {
   const badge = (cx) => { if (viewOnScreen("top") !== false && windowUp()) cx?.spawn?.((cx) => pollResources(cx)); };
   badge(cx);
   cx?.timer?.every(SYNC_MS * 10, badge);
+  // The quota left (quota.js), by the bar alone too and while it is on screen: asked at most once a minute.
+  const quota = (cx) => { if (viewOnScreen("top") !== false && windowUp()) cx?.spawn?.((cx) => pollQuota(cx)); };
+  quota(cx);
+  cx?.timer?.every(QUOTA_MS / 4, quota);
 }
 
 // Keeps the screen right for the shown tab: the chat for an agent, the tab's terminals for a
@@ -172,10 +179,13 @@ export function topBar(t, over = false) {
       .when(Boolean(dragging), (el) => el.cursor_grabbing())
       .children(tabs.map(pill))
       : div().px(12).text_size(12.5).text_color(t.muted).child("No tabs in this space"));
+  const mark = quotaMark(t, cur);
   const tools = capsule("tools").px(5).gap(4)
     .child(button("new", svg(icon("plus")).size(15), () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }), 30, "New tab (⌘T)"))
     .when(Boolean(cur), (el) => el.child(button("terminal", svg(icon("terminal")).size(16), () => openTerminal(cur), 30, "Agent's terminal (⌃`)")))
-    .when(shared(KEY_ON) === true && Boolean(cur), (el) => el.child(resourcesButton(t, cur, button)));
+    .when(shared(KEY_ON) === true && Boolean(cur), (el) => el.child(resourcesButton(t, cur, button)))
+    // What is left of the shown agent's quota (quota.js): two rings, only with a reading and the setting on.
+    .when(Boolean(mark), (el) => el.child(mark));
 
   // The right padding matches the left, so the capsules stay centred. The sidebar button gets a
   // round backing when drawn over content, like the capsules.

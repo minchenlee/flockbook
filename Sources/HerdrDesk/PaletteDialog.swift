@@ -1,0 +1,186 @@
+import SwiftUI
+import HerdrKit
+
+extension AppModel {
+    /// Runs a Flockbook command of the palette (`Palette.commands`) by its id.
+    func runCommand(_ command: String) {
+        switch command {
+        case "needs": screen = .inbox
+        case "overview": screen = .overview
+        case "history": if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { screen = .history }
+        case "resources": toggleResources()   // it goes to the tab screen itself, and keeps an open panel open
+        case "terminal": screen = .tab; showTerminal = true
+        case "sidebar": toggleSidebar()
+        case "find": screen = .tab; openFind()
+        case "settings": showSettings()
+        case "new-tab": screen = .tab; newTab()
+        case "shortcuts": ShortcutsPanel.toggle()
+        default: break
+        }
+    }
+}
+
+/// The command palette (⌘K): a dialog over the whole window, as the mod's. Type a few letters and jump to a tab of
+/// any workspace, a workspace, something the shown agent pointed to (the Resources list), a conversation of the History, or run a
+/// Flockbook command. Up and Down move, Return goes, Esc or a click outside closes. The rows and their order are
+/// `Palette.grouped`, the same rules as the mod.
+struct PaletteDialog: View {
+    @Environment(AppModel.self) private var model
+    @State private var typed = ""
+    @State private var at = 0
+    @FocusState private var focused: Bool
+    @AppStorage(History.onKey, store: AppDefaults.store) private var historyOn = true
+    @State private var sessions: [HistorySession] = []
+
+    /// A row with what choosing it does.
+    struct Row { let entry: Palette.Entry; let status: AgentStatus?; let go: () -> Void }
+
+    /// Everything the dialog lists before any typing, in the kinds' order.
+    private func all() -> [Row] {
+        var out: [Row] = []
+        let spaces = model.store.workspaces
+        for ws in spaces {
+            for tab in ws.tabs {
+                let agent = tab.primaryAgent?.name
+                let title = Self.tabTitle(tab)
+                // The workspace, the agent's program and its folder: a few letters of any of them find the tab.
+                let folder = tab.panes.first.map { History.shortFolder($0.cwd) }
+                let sub = [Monogram.displayName(ws.label), agent == title ? nil : agent, folder].compactMap { $0 }.joined(separator: " · ")
+                out.append(Row(entry: Palette.Entry(id: "tab-\(tab.id)", kind: .tab, title: title, sub: sub), status: tab.status,
+                               go: { model.select(tab: tab, in: ws) }))
+            }
+        }
+        for ws in spaces {
+            out.append(Row(entry: Palette.Entry(id: "space-\(ws.id)", kind: .space, title: Monogram.displayName(ws.label), sub: "Workspace"), status: nil,
+                           go: { model.select(workspace: ws.id) }))
+        }
+        // History is left out while it is off (Settings > General > History): choosing it would do nothing.
+        for c in Palette.commands where historyOn || c.id != "history" {
+            out.append(Row(entry: Palette.Entry(id: "cmd-\(c.id)", kind: .command, title: c.title, sub: c.keys), status: nil,
+                           go: { model.runCommand(c.id) }))
+        }
+        if let key = model.resourcesKey, let pane = model.resourcesPane {
+            let machine = ResourcesModel.machine(pane, remote: model.store.session.remote)
+            for it in model.resources.items(key).filter({ $0.kind != "cmd" && !$0.target.isEmpty }).prefix(60) {
+                out.append(Row(entry: Palette.Entry(id: "res-\(it.id)", kind: .resource, title: it.title.isEmpty ? it.target : it.title,
+                                                    sub: it.title.isEmpty ? "" : it.target), status: nil,
+                               go: { model.resources.click(it, machine: machine) }))
+            }
+        }
+        // History's conversations (read when the dialog opens; none with History off).
+        for h in sessions {
+            out.append(Row(entry: Palette.Entry(id: "session-\(h.id)", kind: .session, title: h.shownTitle, sub: "History · \(History.shortFolder(h.cwd))"),
+                           status: nil, go: { model.historyPick = h.id; model.screen = .history }))
+        }
+        return out
+    }
+
+    /// The rows for what is typed, under their headers' order.
+    private func rows() -> [Row] {
+        let list = all()
+        var byID: [String: Row] = [:]
+        for r in list where byID[r.entry.id] == nil { byID[r.entry.id] = r }
+        return Palette.grouped(list.map(\.entry), typed: typed).compactMap { byID[$0.id] }
+    }
+
+    private func close() { model.paletteOpen = false }
+
+    /// A tab's name in the list. herdr names an unnamed tab by its number ("1"), which says nothing in a search:
+    /// then the agent's title, else the folder it runs in, says what it is.
+    static func tabTitle(_ tab: Tab) -> String {
+        guard tab.label.isEmpty || tab.label.allSatisfy(\.isNumber) else { return tab.label }
+        if let t = tab.primaryAgent?.title.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+        if let cwd = tab.panes.first?.cwd, !cwd.isEmpty { return (cwd as NSString).lastPathComponent + " (tab \(tab.label))" }
+        return "Tab \(tab.label)"
+    }
+    private func choose(_ row: Row?) {
+        guard let row else { return }
+        close()
+        row.go()
+    }
+
+    private static func icon(_ kind: Palette.Kind) -> String {
+        switch kind {
+        case .tab: "rectangle"
+        case .space: "square.grid.2x2"
+        case .command: "command"
+        case .resource: "link"
+        case .session: "clock.arrow.circlepath"
+        }
+    }
+
+    var body: some View {
+        let rows = rows()
+        let chosen = min(at, max(rows.count - 1, 0))
+        ZStack(alignment: .top) {
+            // A click outside the dialog closes it.
+            Color.black.opacity(0.18).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { close() }
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Jump to a tab, a workspace, a pull request or a command", text: $typed)
+                        .textFieldStyle(.plain).font(.title3)
+                        .focused($focused)
+                        .onSubmit { choose(rows.indices.contains(chosen) ? rows[chosen] : nil) }
+                        .onKeyPress(.downArrow) { if !rows.isEmpty { at = (chosen + 1) % rows.count }; return .handled }
+                        .onKeyPress(.upArrow) { if !rows.isEmpty { at = (chosen + rows.count - 1) % rows.count }; return .handled }
+                        .onKeyPress(.escape) { close(); return .handled }
+                        .accessibilityLabel("Command palette")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                Divider()
+                if rows.isEmpty {
+                    Text("Nothing matches “\(typed)”").foregroundStyle(.secondary).padding(.vertical, 28)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(rows.enumerated()), id: \.element.entry.id) { i, row in
+                                    if i == 0 || rows[i - 1].entry.kind != row.entry.kind {
+                                        Text(row.entry.kind.rawValue).font(.caption).fontWeight(.semibold).foregroundStyle(.secondary)
+                                            .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
+                                    }
+                                    line(row, chosen: i == chosen)
+                                        .id(row.entry.id)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture { choose(row) }
+                                }
+                            }
+                            .padding(.bottom, 6)
+                        }
+                        .frame(maxHeight: 360)
+                        .onChange(of: at) { _, _ in
+                            let rows = self.rows()
+                            if rows.indices.contains(at) { proxy.scrollTo(rows[at].entry.id) }
+                        }
+                    }
+                }
+            }
+            .frame(width: 620)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
+            .shadow(color: .black.opacity(0.25), radius: 24, y: 8)
+            .padding(.top, 90)
+        }
+        .onChange(of: typed) { _, _ in at = 0 }
+        .onAppear { focused = true }
+        .task {
+            guard historyOn else { return }
+            sessions = await HistoryView.read(folder: nil)
+        }
+        .onExitCommand { close() }
+    }
+
+    @ViewBuilder private func line(_ row: Row, chosen: Bool) -> some View {
+        HStack(spacing: 8) {
+            if let s = row.status { StatusGlyph(status: s).frame(width: 16) }
+            else { Image(systemName: Self.icon(row.entry.kind)).foregroundStyle(.secondary).frame(width: 16) }
+            Text(row.entry.title).foregroundStyle(.primary).lineLimit(1)
+            Spacer(minLength: 12)
+            Text(row.entry.sub).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 10).frame(height: 30)
+        .background(chosen ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 6)
+    }
+}

@@ -10,6 +10,7 @@ import { theme, props, closeOverlay, shared, setShared } from "herdr";
 import * as sidecar from "./sidecar.js";
 import { setting, setSetting, loadConfig, configBad, configPath, updateShown, dismissUpdate } from "./config.js";
 import { icon, settingsClosed } from "./state.js";
+import { pollQuota, quotaAbout } from "./quota.js";
 import { pollPhone, phoneTick, PHONE_TICK_MS, phoneOn, phoneBlocked, phoneChoose, phoneUser, phoneBody, setPhoneOption } from "./phone.js";
 
 const PHONE = { title: "Phone page", about: "Read your agents on your phone, through Tailscale." };
@@ -34,6 +35,16 @@ export const SETTINGS = [
       codex: "Codex writes for every agent. The turns of other agents go to Codex's provider too.",
       pi: "pi writes for every agent. The turns of other agents go to pi's provider too.",
     } },
+  { key: "palette", title: "Command palette", choices: [["on", "On", "on"], ["off", "Off", "off"]],
+    about: "⌘K opens a list to jump to a tab, a workspace or what the agent pointed to, or to run a Flockbook command. Off: ⌘K does nothing in Flockbook (for a ⌘K of your own, also take the cmd-k line out of keys.json)." },
+  { key: "history", title: "History", choices: [["on", "On", "on"], ["off", "Off", "off"]],
+    about: "A screen (the sidebar's History row, ⌘⇧H) that lists the conversations Claude Code and Codex kept on this computer, to read or resume one. Their logs are only read, on this computer. Off: no row, and nothing is read." },
+  { key: "pr_status", title: "PR status", choices: [["on", "On", "on"], ["off", "Off", "off"]],
+    about: "In the Resources window, each pull request shows its checks, its review state and its unresolved review comments; \"Hand to agent\" puts what is wrong in the reply box and sends nothing. The helper asks your own gh (GitHub's command line tool) on the agent's machine, only while the window shows a pull request. Off: gh is never run." },
+  { key: "quota", title: "Usage", choices: [["on", "On", "on"], ["off", "Off", "off"]],
+    about: "What is left of your Claude Code and Codex limits, as two rings in the top bar and a row on the Overview. Only the numbers the provider reports, read from files on this computer; nothing is estimated or sent. Off: nothing is read." },
+  { key: "quota_notice", title: "Low usage notice", choices: [["on", "On", "on"], ["off", "Off", "off"]],
+    about: "A notice when 20%, 10% and 5% of a limit is left." },
 ];
 // Summaries on: what is sent, under the row.
 const SUMMARY_SENT = "When an agent stops, the end of its last turn and your message that started it go to the model. A model can be wrong; the line from the log stays on the card.";
@@ -68,7 +79,7 @@ export function modelMatches(models, typed, saved) {
 
 // The sidebar's sections; `parts`: [heading, setting keys] in order.
 export const SECTIONS = [
-  { id: "general", label: "General", icon: "sliders", parts: [["CHAT", ["text_size", "status_row"]], ["WHAT AGENTS DID", ["summaries", "summary_by", "summary_model"]], ["OTHER MACHINES", ["remote_helper"]]] },
+  { id: "general", label: "General", icon: "sliders", parts: [["CHAT", ["text_size", "status_row"]], ["KEYS", ["palette"]], ["HISTORY", ["history"]], ["PULL REQUESTS", ["pr_status"]], ["WHAT AGENTS DID", ["summaries", "summary_by", "summary_model"]], ["USAGE", ["quota", "quota_notice"]], ["OTHER MACHINES", ["remote_helper"]]] },
   { id: "phone", label: "Phone page", icon: "phone" },
   { id: "updates", label: "Updates", icon: "refresh", parts: [["UPDATES", ["check_updates"]]] },
 ];
@@ -133,6 +144,7 @@ export class SettingsView {
       await setSetting(key, value);
       if (other && setting("summary_model")) { await setSetting("summary_model", ""); this.model.set_value(""); }
       cx.notify();
+      if (key === "quota") await pollQuota(cx, true);
       if (key === "summary_by" || key === "summaries") { await this.loadModels(cx); await this.loadUsage(cx); }
     });
   }
@@ -258,11 +270,12 @@ export class SettingsView {
       return stacked(MODEL.key, MODEL.title, MODEL.about, field, under);
     };
     // The rows under Summaries show only while it is on; each agent's own program runs its default model.
-    const shows = (k) => (k !== "summary_by" && k !== MODEL.key) || (setting("summaries") === "on" && (k !== MODEL.key || setting("summary_by") !== "own"));
+    const shows = (k) => (k === "quota_notice" ? setting("quota") === "on" : (k !== "summary_by" && k !== MODEL.key) || (setting("summaries") === "on" && (k !== MODEL.key || setting("summary_by") !== "own")));
     const rowFor = (k) => {
       if (k === MODEL.key) return modelRow();
       const s = SETTINGS.find((x) => x.key === k);
       if (s.notes) return byRow(s);
+      if (k === "quota" && setting(k) === "on" && quotaAbout()) return row({ ...s, about: `${s.about}\n${quotaAbout()}` });
       return k === "summaries" && setting(k) === "on" ? row({ ...s, about: [SUMMARY_SENT, usageText(shared(KEY_USAGE))].filter(Boolean).join("\n") }) : row(s);
     };
     const sec = SECTIONS.find((x) => x.id === this.section) ?? SECTIONS[0];

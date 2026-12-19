@@ -1,7 +1,7 @@
 // What every view agrees on: the agent shown in the chat, and the screen in the stack.
 // Kept in shared() so the copies of this mod (one per layout block) see the same value.
 import { agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile, layout, window } from "herdr";
-import { loadConfig, updateSeen } from "./config.js";
+import { loadConfig, updateSeen, setting } from "./config.js";
 
 export const KEY_AGENT = "flockbook.agent";
 // The screen in the stack, as this mod last selected it.
@@ -192,6 +192,11 @@ export function showAgent(address) {
 
 export function showNeeds() { showScreen("needs"); }
 export function showOverview() { showScreen("overview"); }
+// The History screen (history.js); nothing while the setting History is off. ⌘⇧H again goes back to the chat.
+export function showHistory() {
+  if (setting("history") !== "on") return;
+  showScreen(shownScreen() === "history" ? "chat" : "history");
+}
 // The Flockbook settings: a dialog over the window, as Herdr's own Settings (dimmed behind it; Esc or a
 // click beside it closes it). The file is read again, in case someone edited it. Opening it again
 // replaces the open one, so there is never a second (closing an id that is gone does nothing).
@@ -202,6 +207,15 @@ export function showSettings() {
   const open = shared(KEY_SETTINGS);
   if (open) closeOverlay(open);
   setShared(KEY_SETTINGS, openOverlay({ mod: "flockbook", props: { view: "settings" }, kind: "dialog", width: SETTINGS_W, height: SETTINGS_H }));
+}
+// The command palette (palette.js): a dialog; ⌘K again closes it. Off in the settings: nothing opens.
+export const KEY_PALETTE = "flockbook.palette";   // the open palette's overlay id
+export const PALETTE_W = 600, PALETTE_H = 430;
+export function togglePalette() {
+  const open = shared(KEY_PALETTE);
+  if (open) { setShared(KEY_PALETTE, null); closeOverlay(open); return; }
+  if (setting("palette") !== "on") return;
+  setShared(KEY_PALETTE, openOverlay({ mod: "flockbook", props: { view: "palette" }, kind: "dialog", width: PALETTE_W, height: PALETTE_H }));
 }
 // The dialog went (Esc, a click beside it, its close button).
 export function settingsClosed(id) {
