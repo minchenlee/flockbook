@@ -96,6 +96,13 @@ extension AppModel {
         return support.appendingPathComponent("Flockbook/\(name).json")
     }
 
+    /// Where the app keeps the composers' unsent texts: one file per herdr session (pane ids are per session).
+    static func draftsFile(session: String?) -> URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let name = session.map { "drafts-" + $0.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? String($0) : "_" }.joined() } ?? "drafts"
+        return support.appendingPathComponent("Flockbook/\(name).json")
+    }
+
     /// Adds `text` after what the composer holds and starts the composer again from that draft.
     func putInComposer(_ text: String, pane id: String) {
         var d = drafts[id] ?? ComposerDraft()

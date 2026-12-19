@@ -1,4 +1,5 @@
 import HerdrKit
+import AppKit
 import Foundation
 import UserNotifications
 
@@ -12,6 +13,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
     private var known: Set<String>?
     var onOpen: ((_ workspaceID: String, _ tabID: String) -> Void)?
+    /// True while the window shows this tab's chat: its notification is not shown (the card is in front of the owner).
+    var isOnScreen: ((_ tabID: String) -> Bool)?
     /// The pane and prompt the buttons answer, or nil for a notification without buttons. Read-only.
     var approvalPrompt: ((_ tab: Tab) async -> (pane: String, prompt: String, request: PermissionRequest?)?)?
     /// Allow / Deny chosen. Returns true when the input was sent; false opens the tab.
@@ -36,7 +39,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let (now, fresh) = BlockedTabs.fresh(known: known, in: workspaces)
         let isFirst = known == nil
         known = now
-        guard !isFirst, available else { return }
+        guard available else { return }
+        // The Dock icon counts the tabs that wait for the owner.
+        let waiting = workspaces.flatMap(\.tabs).filter { $0.status == .blocked }.count
+        let badge = waiting > 0 ? String(waiting) : nil
+        if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
+        guard !isFirst else { return }
         for (ws, t) in fresh {
             Task { @MainActor in
                 let bound = await approvalPrompt?(t)
@@ -90,6 +98,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        let tab = notification.request.content.userInfo["tab"] as? String
+        return await Self.presentation(tab: tab)
+    }
+
+    /// Flockbook in front and showing the tab: no banner, no sound (the tab's own card asks). Else banner and sound.
+    private static func presentation(tab: String?) -> UNNotificationPresentationOptions {
+        if let tab, NSApp.isActive, shared.isOnScreen?(tab) == true { return [] }
+        return [.banner, .sound]
     }
 }

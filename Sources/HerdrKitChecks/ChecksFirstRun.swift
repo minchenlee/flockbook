@@ -65,11 +65,12 @@ func checksFirstRun() async throws {
     } else { check(false, "firstrun: a plain file -> failed with the reason") }
 
     // Every problem says what to do next: a command, a link, or a step in its text.
-    let all: [ConnectionProblem] = [.herdrMissing, .notRunning(command: "herdr"), .noPermission(path: shut), .failed(path: file, reason: "Socket operation on non-socket")]
+    let all: [ConnectionProblem] = [.herdrMissing, .herdrAppClosed, .notRunning(command: "herdr"), .noPermission(path: shut), .failed(path: file, reason: "Socket operation on non-socket")]
     for p in all {
         check(!p.title.isEmpty && !p.short.isEmpty && (p.command != nil || p.link != nil || p.detail.contains("start it again")),
               "firstrun: \(p.short) -> a next step")
     }
     check(ConnectionProblem.notRunning(command: "herdr --session work").command == "herdr --session work", "firstrun: the command to copy")
     check(ConnectionProblem.herdrMissing.link == ConnectionProblem.herdrSite, "firstrun: install link")
+    check(ConnectionProblem.herdrAppClosed.detail.contains("Open the Herdr app"), "firstrun: Herdr app closed -> open it first")
 }
