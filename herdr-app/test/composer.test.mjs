@@ -143,6 +143,26 @@ test("the + file dialog (osascript) shows on macOS only; drop still attaches on 
   } finally { fake.window.platform = was; }
 });
 
+// The + button: a press opens the file dialog (osascript, brought to the front) and attaches what was picked.
+// It once called a number (the slash list's `pick` hid the method) and did nothing (#60, #61).
+test("+ opens the file dialog in front and attaches the picked files", async () => {
+  const asked = [];
+  fake.exec = (cmd, args) => {
+    if (cmd === "osascript") { asked.push(args); return { code: 0, stdout: "/tmp/a.png\n/tmp/my notes.md\n", stderr: "" }; }
+    return args[0] === "feed"
+      ? jl(header("feed"), { type: "log", agent: "claude", path: "/l.jsonl", start: 0, size: 1, cursor: "c" }, { type: "splice", at: 0, count: 1 }, { type: "row", id: "u1", k: "user", text: "hi" }, end)
+      : jl(header(args[0]), end);
+  };
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle();
+  byId(v.render(cx), "attach")._h.on_click(null, cx);
+  await cx.settle();
+  assert.equal(asked.length, 1, "the dialog opened once");
+  assert.equal(asked[0][1], "activate", "the dialog is brought to the front first");
+  const el = v.render(cx);
+  assert.match(textOf(byId(el, "file-0")), /a\.png/);
+  assert.match(textOf(byId(el, "file-1")), /my notes\.md/);
+});
+
 // ⌘V in the box: the box's own paste runs before any key handler, so the mod binds the chord under its own
 // key context and asks the sidecar first: files, else plain text (the box types it), else an image.
 const PASTE_DIR = "/home/test/.config/herdr-app/flockbook/paste";

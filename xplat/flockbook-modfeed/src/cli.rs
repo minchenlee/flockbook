@@ -23,6 +23,8 @@
 //!   flockbook-modfeed send   --terminal <addr> --text <s> [--file <path>]... [--expect-kind <k>] [--expect-path <log>]
 //!   flockbook-modfeed helper install --machine <m> --sha256 <hex>   (the helper on another machine; after the user's yes)
 //!   flockbook-modfeed helper remove --machine <m>
+//!   flockbook-modfeed statusline [state|on|off]   (Flockbook's status line wrapper in Claude Code's settings, for its
+//!                            usage; on/off only on the person's click; one `statusline` line)
 //!   flockbook-modfeed update-check --home <herdr-app home> [--dismiss <version>]   (a newer release? once a day)
 //!
 //! Every command takes `--home <herdr-app home>` (the mod passes it): its flockbook/config.json has the
@@ -31,7 +33,7 @@
 //! A terminal `m/tN` on another machine: the command runs there, in the helper there (`remote`). Rust only.
 
 use crate::protocol::{JsonLines, PROTOCOL_VERSION, SIDECAR_VERSION};
-use crate::{cards, config, feed, glance, locate, paste, phone, queue, remote, status, summary, update};
+use crate::{cards, config, feed, glance, history, locate, paste, phone, prstatus, queue, quota, remote, status, statusline, summary, update};
 use herdr_core::hc::{HcClient, HcSession};
 use herdr_core::PaneScreen;
 use herdr_core::resolver::SessionResolver;
@@ -81,6 +83,22 @@ fn opt_in(args: &[String], name: &str, text: Option<usize>) -> Option<String> {
     args.get(i + 1).cloned()
 }
 
+/// `flockbook-modfeed --help`: plain text for a person.
+pub const HELP: &str = "\
+flockbook-modfeed: the helper of Flockbook for the Herdr app.
+
+For you:
+  install      Install or update the Flockbook layout, mod, themes, keys and helper (install --help)
+  uninstall    Remove Flockbook from the herdr-app home (uninstall --help)
+  --version    Print the Flockbook version
+  --help       This text
+
+For the mod (JSON Lines on stdout, docs/protocol.md in the mod folder):
+  version, feed, status, card, approve, answer, send, paste-image, helper, update-check, queue,
+  phone, commands, glance, summary, summary-models, summary-usage, resources, open-check, search,
+  picture, serve
+";
+
 pub fn run(argv: &[String]) -> String {
     let cmd = argv.first().cloned().unwrap_or_default();
     let args: Vec<String> = argv.iter().skip(1).cloned().collect();
@@ -93,7 +111,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -198,6 +216,74 @@ pub fn run(argv: &[String]) -> String {
             };
             match done {
                 Ok(()) => r.finish(true),
+                Err((code, message)) => r.fail(code, &message),
+            }
+        }
+        "history" | "history-show" => {
+            // The conversations Claude Code and Codex kept on this computer. Files are only read.
+            if !config::load(config::dir(home().as_deref()).as_deref()).history {
+                return r.fail("history-off", history::HISTORY_OFF);
+            }
+            let env = herdr_core::hc::session::process_env();
+            if cmd == "history" {
+                let limit = opt("--limit").and_then(|l| l.parse().ok()).unwrap_or(history::DEFAULT_LIMIT);
+                history::run(&env, opt("--folder").as_deref(), limit, opt("--query").as_deref().filter(|q| !q.trim().is_empty()), &mut r.out);
+                return r.finish(true);
+            }
+            let Some(path) = opt("--path") else { return r.fail("usage", "history-show needs --path <log>") };
+            match history::show(&env, Path::new(&path), &mut r.out) {
+                Ok(()) => r.finish(true),
+                Err(why) => r.fail("read", why),
+            }
+        }
+        "pr-status" => {
+            // One pull request's checks and reviews, read by the person's own `gh`. Nothing is written or stored.
+            if !config::load(config::dir(home().as_deref()).as_deref()).pr_status {
+                return r.fail("pr-status-off", prstatus::PR_STATUS_OFF);
+            }
+            let Some(url) = opt("--url") else { return r.fail("usage", "pr-status needs --url <pull request>") };
+            if prstatus::parse_url(&url).is_none() {
+                return r.fail("bad-url", "Not a GitHub pull request address.");
+            }
+            // The agent on another machine: the helper there asks its own `gh` (the login that agent works with).
+            if let Some(terminal) = opt("--terminal") {
+                if let Ok(Some((machine, there))) = remote::split(&terminal) {
+                    if config::load(config::dir(home().as_deref()).as_deref()).remote_never {
+                        return r.fail("remote-off", config::REMOTE_OFF);
+                    }
+                    let session = HcSession::resolve_env();
+                    if !session.is_available() {
+                        return r.fail("no-core", "herdr-core is not running");
+                    }
+                    let client = HcClient::new(session, 8, 22);
+                    return remote::forward(&client, &cmd, &args, &machine, &there, opt("--cache").map(PathBuf::from).as_deref());
+                }
+            }
+            match prstatus::run(&url) {
+                Ok(line) => {
+                    r.out.emit_value(line);
+                    r.finish(true)
+                }
+                Err((code, message)) => r.fail(code, &message),
+            }
+        }
+        "quota" => {
+            // How much of each subscription is left, from files the agents wrote. Nothing is sent or asked anywhere.
+            if !config::load(config::dir(home().as_deref()).as_deref()).quota {
+                return r.fail("quota-off", quota::QUOTA_OFF);
+            }
+            quota::run(&herdr_core::hc::session::process_env(), &mut r.out, SystemTime::now());
+            r.finish(true)
+        }
+        "statusline" => {
+            // Flockbook's status line wrapper in Claude Code's settings (the mod's "Turn on", for Claude Code's usage).
+            // `state` only reads; `on` and `off` change the settings file, on the person's click.
+            let what = args.first().filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
+            match statusline::run(&herdr_core::hc::session::process_env(), &what, SystemTime::now()) {
+                Ok(line) => {
+                    r.out.emit_value(line);
+                    r.finish(true)
+                }
                 Err((code, message)) => r.fail(code, &message),
             }
         }
@@ -469,7 +555,7 @@ pub fn run(argv: &[String]) -> String {
             }
         }
         // `queue` is serve's own, not offered to the mod.
-        _ => r.fail("usage", "commands: version, feed, status, card, approve, answer, send, resources, open-check, search"),
+        _ => r.fail("usage", "unknown command; flockbook-modfeed --help lists them"),
     }
 }
 

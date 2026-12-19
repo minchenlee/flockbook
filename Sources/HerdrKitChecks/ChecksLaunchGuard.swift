@@ -84,7 +84,8 @@ func checksLaunchGuard() async throws {
     let prefixes: Set<String> = ["--test", "--snapshot"]   // hasPrefix tests, not flags
     // Arguments the app passes to other tools (herdr, tailscale, git, log), not its own.
     let otherTools: Set<String> = ["--abbrev-ref", "--bg", "--check", "--cols", "--json", "--last", "--predicate", "--rows", "--style", "--takeover", "--show-toplevel",
-                                    "--list-models", "--offline"]   // pi, for the Summaries model list
+                                    "--list-models", "--offline",   // pi, for the Summaries model list
+                                    "--resume", "--fork-session"]   // claude, for History's Resume and Fork
     // The arguments of the programs that write summaries (claude, codex, pi), taken from Summary.argv itself.
     let summaryArgs = Set(Summary.programs.flatMap { Summary.argv($0, model: "m")?.argv ?? [] }.filter { $0.hasPrefix("--") })
     let unknown = used.subtracting(prefixes).subtracting(otherTools).subtracting(summaryArgs).subtracting(LaunchGuard.known).sorted()

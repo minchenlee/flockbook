@@ -64,11 +64,24 @@ A small helper, `flockbook-modfeed`, reads the agents' session logs for the chat
 
 **From the [Herdr layout gallery](https://herdr.dev/gallery/)**: the gallery copies the layout and the mod, but not the helper, so the chat says the helper is missing. Run the one-line install too; it upgrades a gallery copy that nobody changed.
 
-The install never overwrites what you have: if a layout, mod or theme called flockbook is there and it did not put it there, it stops and writes nothing. An older Flockbook that nobody changed (a gallery copy, an older zip) is upgraded in place. [herdr-app/README.md](herdr-app/README.md) has the details, and [herdr-app/RECIPE.md](herdr-app/RECIPE.md) describes every part of the mod.
+The install never overwrites what you have: if a layout, mod or theme called flockbook is there and it did not put it there, it stops and writes nothing. Run it again with `--backup` to move those files to `flockbook/backup/` first (in the one-line install, put `-s -- --backup` after `sh`). An older Flockbook that nobody changed (a gallery copy, an older zip) is upgraded in place. [herdr-app/README.md](herdr-app/README.md) has the details, and [herdr-app/RECIPE.md](herdr-app/RECIPE.md) describes every part of the mod.
 
 #### Uninstall
 
-There is no uninstall command. Remove the files by hand. The paths below are in the herdr-app home: `~/.config/herdr-app` by default, else `$HERDR_APP_HOME` or the `--home` you gave the install. Do steps 1 and 2 while the Flockbook layout still shows.
+1. If Flockbook put its helper on another machine, first right-click a tab on that machine and choose **Remove helper from …** (the item shows only when Helper on other machines is Ask). Then delete `~/.cache/flockbook` on that machine by hand.
+2. Run the uninstall. Add `--dry-run` first to see what it removes:
+
+   ```sh
+   ~/.config/herdr-app/flockbook/bin/flockbook-modfeed uninstall
+   ```
+
+   If you installed into another herdr-app home (`--home` or `$HERDR_APP_HOME`), run that home's helper and add `--home <that folder>`; the last line of the install says the exact command. It turns off the Phone page if Flockbook settings turned it on, removes the layout, mod and theme files the install wrote, the Flockbook keys in `keys.json` that you did not change, and the `flockbook/` folder (the helper, your Flockbook settings, pasted images and state). A file you changed since the install stays, and it says which. Files that `install --backup` moved aside stay too, in `flockbook-backup/`.
+3. If the Herdr app still shows Flockbook, press `ctrl-shift-l` to switch back to your own layout.
+
+<details>
+<summary>By hand (Flockbook 0.16.0 and older have no uninstall command)</summary>
+
+The paths below are in the herdr-app home: `~/.config/herdr-app` by default, else `$HERDR_APP_HOME` or the `--home` you gave the install. Do steps 1 and 2 while the Flockbook layout still shows.
 
 1. If you turned on the Phone page, turn it off in Flockbook settings (⌘⇧,). This stops the service and removes its file: `~/Library/LaunchAgents/dev.flockbook.serve.plist` on macOS, `~/.config/systemd/user/flockbook-serve.service` on Linux.
 2. If Flockbook put its helper on another machine, right-click a tab on that machine and choose **Remove helper from …**. (The item shows only when Helper on other machines is Ask.) This deletes `~/.local/share/flockbook/helper` there. Then delete `~/.cache/flockbook` on that machine by hand.
@@ -83,6 +96,8 @@ There is no uninstall command. Remove the files by hand. The paths below are in 
 6. If you used the Phone page, also delete `~/.flockbook/serve/` and, on macOS, `~/Library/Logs/flockbook-modfeed-serve.log`.
 
 `flockbook/install.json` lists each layout, mod and theme file that the install wrote, with its SHA-256. Read it to see what Flockbook put in the home before you delete. A file whose hash is different is one you changed. The list does not include `keys.json` or the helpers.
+
+</details>
 
 **Status: preview.** Built and tried on macOS; the helper also runs on Linux (x86_64 and arm64), where the + file dialog is off (drop files or paste an image instead). Agents it reads: Claude Code, Codex, Grok Build, Cursor, pi, oh-my-pi (omp) and Antigravity CLI (agy). omp needs version 18.9 or later: older omp does not report its status (OSC 7501), so Herdr does not list it as an agent and its tab shows the terminal (run `omp update`).
 
