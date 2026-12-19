@@ -244,6 +244,11 @@ fn around(text: &str, at: usize) -> String {
 /// words are all in the first four; Some(Some(line)): the messages were needed, and `line` is where the first of
 /// those words is. None: some word is in neither.
 pub fn search(s: &Session, words: &[String]) -> Option<Option<String>> {
+    search_in(s, words, QUERY_BYTES)
+}
+
+/// `search`, reading at most the last `max` bytes of the log.
+fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> {
     let name = if s.agent == "claude" { "claude code" } else { s.agent };
     let hay = format!("{} {} {} {name}", s.title.as_deref().unwrap_or(""), s.cwd.as_deref().unwrap_or(""), s.id).to_lowercase();
     let mut left: Vec<&String> = words.iter().filter(|w| !hay.contains(w.as_str())).collect();
@@ -252,13 +257,20 @@ pub fn search(s: &Session, words: &[String]) -> Option<Option<String>> {
     }
     let mut f = std::fs::File::open(&s.path).ok()?;
     let len = f.metadata().ok()?.len();
-    if len > QUERY_BYTES {
-        f.seek(SeekFrom::Start(len - QUERY_BYTES)).ok()?;
+    let cut = len > max;
+    if cut {
+        f.seek(SeekFrom::Start(len - max)).ok()?;
+    }
+    let mut r = BufReader::new(f);
+    // Started inside a line (maybe inside a character): that part is skipped as bytes, before any text is read.
+    if cut {
+        r.read_until(b'\n', &mut Vec::new()).ok()?;
     }
     // Words with a quote or a backslash are written escaped in the log: no quick look at the raw line for them.
     let raw_ok = left.iter().all(|w| !w.contains(['"', '\\']));
     let mut first: Option<String> = None;
-    for l in BufReader::new(f).lines().map_while(Result::ok) {
+    // A line that is not UTF-8 is skipped; the rest are still searched.
+    for l in r.lines().filter_map(Result::ok) {
         if raw_ok {
             let low = l.to_lowercase();
             if !left.iter().any(|w| low.contains(w.as_str())) {
@@ -435,6 +447,20 @@ mod tests {
         assert_eq!(title("if a < b then"), Some("if a < b then".into()));
         let long = "x".repeat(300);
         assert_eq!(title(&long).map(|t| t.chars().count()), Some(TITLE_CHARS + 1));
+    }
+
+    #[test]
+    fn a_search_that_starts_inside_a_character_still_reads_the_rest() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("s.jsonl");
+        let first = serde_json::json!({"type": "user", "message": {"content": "日本語のテキスト"}}).to_string();
+        let second = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "the ORM is slow"}]}}).to_string();
+        std::fs::write(&path, format!("{first}\n{second}\n")).unwrap();
+        let s = Session { agent: "claude", id: "x".into(), cwd: None, title: None, at: 0, path: path.clone() };
+        // Start two bytes into the first line's last character: that line is skipped, the next one found.
+        let max = (second.len() + 1 + "テキスト\"}}".len() - 1) as u64;
+        assert_eq!(search_in(&s, &words_of("orm"), max), Some(Some("the ORM is slow".into())));
+        assert_eq!(search_in(&s, &words_of("テキスト"), max), None, "the cut line is not read");
     }
 
     #[test]

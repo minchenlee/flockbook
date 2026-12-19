@@ -5,6 +5,7 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
+import * as H from "../mods/flockbook/history.js";
 import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS } from "../mods/flockbook/history.js";
 import { SideView } from "../mods/flockbook/side.js";
 import { command } from "../mods/flockbook/top.js";
@@ -172,4 +173,23 @@ test("⌘⇧H again goes back to the chat", () => {
   assert.equal(fake.shared["flockbook.screen"] ?? log.run.at(-1)[1].child, "history");
   command("history");
   assert.equal(log.run.at(-1)[1].child, "chat");
+});
+
+test("a search in This folder is done again for another workspace's folder", async () => {
+  const asked = [];
+  const exec = fake.exec;
+  fake.exec = (c, args) => {
+    if (args[0] === "history" && args.includes("--query")) { asked.push(args[args.indexOf("--folder") + 1]); return jl(header("history"), { ...S[1], match: "x" }, end); }
+    return exec(c, args);
+  };
+  const v = new H.HistoryView(fakeCx());
+  v.scope = "folder";
+  v.input.set_value("orm");
+  await v.search(fakeCx(), "orm");
+  assert.equal(v.foundFor("orm"), true);
+  fake.spaces = [space("sp2", { folder: "/w/api", tabs: [] })];
+  assert.equal(v.foundFor("orm"), false, "another folder: not this search");
+  assert.equal(v.shown().length, 0, "the old folder's results are not shown");
+  await v.search(fakeCx(), "orm");
+  assert.deepEqual(asked, ["/w/docs", "/w/api"]);
 });

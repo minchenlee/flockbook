@@ -129,18 +129,24 @@ export class HistoryView {
   // The typed words searched in the messages too, by the helper, once typing stops (SEARCH_MS).
   searchDue(cx, now = Date.now()) {
     const q = this.input.value().trim();
-    if (!q || this.searching || now - this.typedAt < SEARCH_MS || (this.found?.query === q && this.found.scope === this.scope)) return;
+    if (!q || this.searching || now - this.typedAt < SEARCH_MS || this.foundFor(q)) return;
     cx?.spawn?.((cx) => this.search(cx, q));
   }
   async search(cx, q) {
     this.searching = true;
     try {
-      const scope = this.scope;
-      const r = await sidecar.history(scope === "folder" ? thisFolder() : null, 200, q);
+      const scope = this.scope, folder = scope === "folder" ? thisFolder() : null;
+      const r = await sidecar.history(folder, 200, q);
       const sessions = r.error ? null : r.lines.filter((l) => l.type === "session" && l.path);
       // An older helper has no --query: its list has no `match`, and the titles alone are searched here.
-      this.found = { query: q, scope, sessions: sessions && sessions.every((l) => "match" in l) ? sessions : null };
+      this.found = { query: q, scope, folder, sessions: sessions && sessions.every((l) => "match" in l) ? sessions : null };
     } finally { this.searching = false; cx?.notify?.(); }
+  }
+
+  // The search found is for this text, this scope and (with "This folder") the shown workspace's folder now.
+  foundFor(q) {
+    const f = this.found;
+    return Boolean(f) && f.query === q && f.scope === this.scope && (this.scope !== "folder" || f.folder === thisFolder());
   }
 
   shown() {
@@ -148,7 +154,7 @@ export class HistoryView {
     const pick = shared(KEY_PICK);
     if (pick) { setShared(KEY_PICK, null); this.picked = pick; this.input.set_value(""); this.scope = "all"; this.loaded = 0; }
     const q = this.input.value().trim();
-    if (q && this.found?.query === q && this.found.scope === this.scope && this.found.sessions) return this.found.sessions;
+    if (q && this.foundFor(q) && this.found.sessions) return this.found.sessions;
     return filtered(this.sessions, q);
   }
   // Back to the chat (Esc, or the button): a search typed is cleared first.
