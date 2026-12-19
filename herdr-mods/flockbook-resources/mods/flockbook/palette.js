@@ -12,25 +12,40 @@ import { openItem, term } from "./resources.js";
 import { openQuotaCard, quotaLines } from "./quota.js";
 import { setting } from "./config.js";
 import { pickSession, titleOf, shortFolder } from "./history.js";
+import { prFor, prLine } from "./prstatus.js";
 
 export const ROW_H = 34, SHOWN = 9, HEAD_H = 24;
 // The Flockbook commands: what the keys in keys.json do, by name.
 export const COMMANDS = [
-  { c: "needs", label: "Needs you", keys: "⌘⇧I" },
-  { c: "overview", label: "Overview", keys: "⌘⇧\\" },
-  { c: "history", label: "History", keys: "⌘⇧H" },
-  { c: "resources", label: "Resources", keys: "⌘⇧R" },
-  { c: "terminal", label: "Agent's terminal", keys: "⌃`" },
-  { c: "sidebar", label: "Show or hide the sidebar", keys: "⌘B" },
-  { c: "find", label: "Find in chat", keys: "⌘F" },
-  { c: "settings", label: "Flockbook settings", keys: "⌘⇧," },
-  { c: "text-larger", label: "Chat text: larger", keys: "⌥⌘=" },
-  { c: "text-smaller", label: "Chat text: smaller", keys: "⌥⌘-" },
-  { c: "usage", label: "Usage left", keys: "" },
-  { run: "tab.new", label: "New tab", keys: "⌘T" },
-  { run: "space.new", label: "New workspace", keys: "⌘⇧N" },
-  { run: "app.settings", label: "Herdr settings", keys: "⌘," },
+  { c: "needs", label: "Needs you", keys: "⌘⇧I", icon: "bell" },
+  { c: "overview", label: "Overview", keys: "⌘⇧\\", icon: "grid" },
+  { c: "history", label: "History", keys: "⌘⇧H", icon: "message" },
+  { c: "resources", label: "Resources", keys: "⌘⇧R", icon: "link" },
+  { c: "terminal", label: "Agent's terminal", keys: "⌃`", icon: "terminal" },
+  { c: "sidebar", label: "Show or hide the sidebar", keys: "⌘B", icon: "sidebar" },
+  { c: "find", label: "Find in chat", keys: "⌘F", icon: "search" },
+  { c: "settings", label: "Flockbook settings", keys: "⌘⇧,", icon: "sliders" },
+  { c: "text-larger", label: "Chat text: larger", keys: "⌥⌘=", icon: "plus" },
+  { c: "text-smaller", label: "Chat text: smaller", keys: "⌥⌘-", icon: "arrow-down" },
+  { c: "usage", label: "Usage left", keys: "", icon: "ring-o-75" },
+  { run: "tab.new", label: "New tab", keys: "⌘T", icon: "plus" },
+  { run: "space.new", label: "New workspace", keys: "⌘⇧N", icon: "folder" },
+  { run: "app.settings", label: "Herdr settings", keys: "⌘,", icon: "gear" },
 ];
+
+// A resource's row (the shown agent's Resources list): a pull request or an issue is named by its number and its
+// repository ("#12 · acme/shop"), with what GitHub says of it when the Resources window asked, and the words
+// people call it by ("pr", "pull request"), so "#12", "pull request" and "acme" all find it.
+export function resourceEntry(it, i, address, go) {
+  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/(\d+)/.exec(String(it.target ?? ""));
+  if (m && (it.kind === "pr" || it.kind === "issue")) {
+    const status = it.kind === "pr" ? prFor(it.target, address)?.status ?? null : null;
+    const line = status ? prLine(status) : `#${m[4]}`;
+    return { id: `res-${i}`, kind: it.kind, title: it.title || `#${m[4]}`, sub: `${line} · ${m[1]}/${m[2]}`,
+      keys: it.kind === "pr" ? "pr pull request" : "issue", go };
+  }
+  return { id: `res-${i}`, kind: it.kind, title: it.title || it.target, sub: it.title ? it.target : "", go };
+}
 
 // How well `text` matches what was typed: null for no match, else higher is better. Every typed letter must be
 // in the text in order (case ignored, spaces in the typed text skipped); a match at the start of the text or of
@@ -66,11 +81,12 @@ export function entries(extra = []) {
         sub: [s.name, a && agentName(a) !== title ? agentName(a) : null].filter(Boolean).join(" · "), go: () => openTab(s.id, tab) });
     }
   }
-  for (const s of spaces()) out.push({ id: `space-${s.id}`, kind: "space", title: s.name, sub: "Workspace", go: () => run("space.select", { id: s.id }) });
+  const tabs = (n) => (n === 1 ? "1 tab" : `${n} tabs`);
+  for (const s of spaces()) out.push({ id: `space-${s.id}`, kind: "space", title: s.name, sub: [s.folder ? shortFolder(s.folder) : null, tabs((s.tabs ?? []).filter((t) => !t.settled).length)].filter(Boolean).join(" · "), go: () => run("space.select", { id: s.id }) });
   for (const c of COMMANDS) {
     if (c.c === "usage" && !quotaLines().length) continue;
     if (c.c === "history" && setting("history") !== "on") continue;
-    out.push({ id: `cmd-${c.c ?? c.run}`, kind: "command", title: c.label, sub: c.keys, go: () => (c.run ? run(c.run, {}) : c.c === "usage" ? openQuotaCard() : command(c.c)) });
+    out.push({ id: `cmd-${c.c ?? c.run}`, kind: "command", icon: c.icon, title: c.label, sub: c.keys, go: () => (c.run ? run(c.run, {}) : c.c === "usage" ? openQuotaCard() : command(c.c)) });
   }
   return [...out, ...extra];
 }
@@ -82,10 +98,18 @@ export function entries(extra = []) {
 export function matches(list, typed) {
   const words = String(typed ?? "").trim().split(/\s+/).filter(Boolean);
   if (!words.length) return list;
-  const one = (e, w) => { const a = score(e.title, w); if (a != null) return a + 2; const b = e.sub ? score(e.sub, w) : null; return b != null ? b / 2 : null; };
+  const one = (e, w) => {
+    const a = score(e.title, w); if (a != null) return a + 2;
+    const b = e.sub ? score(e.sub, w) : null; if (b != null) return b / 2;
+    // The words a kind is called by ("pull request" for a PR): a whole word, never letters picked from it.
+    const ks = e.keys ? e.keys.split(" ") : [], lw = w.toLowerCase();
+    return ks.includes(lw) ? 12 : ks.some((k) => k.startsWith(lw)) ? 1 : null;
+  };
   return list.map((e, i) => {
     // All the words as one in the title ("rel no" for "release notes"), else each word by itself.
     const whole = words.length > 1 ? score(e.title, words.join("")) : null;
+    // "pull request" typed: the kind's own words as one.
+    if (whole == null && words.length > 1 && e.keys && e.keys.includes(words.join(" ").toLowerCase())) return { e, sc: 12, i };
     let sc = whole != null ? whole + 2 : 0;
     if (whole == null) for (const w of words) { const x = one(e, w); if (x == null) return null; sc += x; }
     return { e, sc, i };
@@ -138,8 +162,8 @@ export class PaletteView {
       if (!a || !(await sidecar.hasCommand("resources"))) return;
       const r = await sidecar.resources(term(a.address));
       if (r.error) return;
-      this.extra = r.lines.filter((l) => l.type === "res" && l.kind !== "cmd" && l.target).slice(0, 60).map((it, i) => ({
-        id: `res-${i}`, kind: it.kind, title: it.title || it.target, sub: it.title ? it.target : "", go: (cx) => openItem(it, a.address, cx) }));
+      this.extra = r.lines.filter((l) => l.type === "res" && l.kind !== "cmd" && l.target).slice(0, 60)
+        .map((it, i) => resourceEntry(it, i, a.address, (cx) => openItem(it, a.address, cx)));
       cx.notify?.();
     });
     // The newest conversations of the History screen (with the setting History on): a pick shows it there.
@@ -181,7 +205,7 @@ export class PaletteView {
     // The rows around the chosen one, under their headers (a mod draws no scroll position of its own here).
     const shown = windowOf(rows, this.at);
     const head = (name) => div().id(`pal-head-${name}`).h(HEAD_H).px(10).flex().items_end().pb(4).flex_none().text_size(11).font_semibold().text_color(t.muted).child(name);
-    const mark = (e) => (e.kind === "tab" ? statusMark(e.status, t) : svg(icon(KIND_ICON[e.kind] ?? "link")).size(14).text_color(t.muted));
+    const mark = (e) => (e.kind === "tab" ? statusMark(e.status, t) : svg(icon(e.icon ?? KIND_ICON[e.kind] ?? "link")).size(14).text_color(t.muted));
     const row = (e, i) => h_flex().id(`pal-${e.id}`).h(ROW_H).px(10).gap(10).items_center().rounded(8).flex_none()
       .when(i === this.at, (el) => el.bg(t.selected))
       .when(i !== this.at, (el) => el.hover((s) => s.bg(t.hover)))

@@ -5,7 +5,7 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
-import { PaletteView, score, matches, entries, grouped, windowOf, groupOf, ROW_H, HEAD_H, SHOWN } from "../mods/flockbook/palette.js";
+import { PaletteView, score, matches, entries, grouped, windowOf, groupOf, resourceEntry, COMMANDS, ROW_H, HEAD_H, SHOWN } from "../mods/flockbook/palette.js";
 import { togglePalette, KEY_PALETTE } from "../mods/flockbook/state.js";
 import { command } from "../mods/flockbook/top.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
@@ -123,4 +123,26 @@ test("the rows under headers: each kind by its name; typed, the best match's gro
   assert.ok(byId(el, "pal-head-Tabs") && byId(el, "pal-head-Workspaces"));
   v.input.set_value("overv");
   assert.equal(textOf(byId(v.render(fakeCx()), "pal-head-Commands")), "Commands");
+});
+
+test("a pull request is found by its number, its repository and by \"pull request\" or \"pr\"", () => {
+  const pr = resourceEntry({ kind: "pr", title: "Fix the login flow", target: "https://github.com/acme/shop/pull/12" }, 0, "hc:t1", () => {});
+  const link = { id: "l", kind: "link", title: "Playwright report", sub: "https://ci.example/run/9" };
+  assert.equal(pr.sub, "#12 · acme/shop");
+  const titles = (typed) => matches([link, pr], typed).map((e) => e.title);
+  assert.deepEqual(titles("#12"), ["Fix the login flow"]);
+  assert.deepEqual(titles("pull request"), ["Fix the login flow"]);
+  assert.deepEqual(titles("acme"), ["Fix the login flow"]);
+  assert.equal(titles("pr")[0], "Fix the login flow", "\"pr\": the pull request first");
+  assert.deepEqual(titles("pull"), ["Fix the login flow"]);
+  const other = resourceEntry({ kind: "link", title: "Docs", target: "https://x.dev/docs" }, 1, null, () => {});
+  assert.equal(other.sub, "https://x.dev/docs");
+});
+
+test("each command has its own icon; a workspace's small line says its folder and tabs", () => {
+  const kinds = new Set(COMMANDS.map((c) => c.icon));
+  assert.ok(kinds.size >= COMMANDS.length - 2, "nearly one icon each");
+  const sp = entries().filter((e) => e.kind === "space");
+  assert.ok(sp.every((e) => e.sub !== "Workspace"), sp.map((e) => e.sub).join(", "));
+  assert.match(sp[0].sub, /1 tab/);
 });

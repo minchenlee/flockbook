@@ -69,7 +69,7 @@ test("the words and the mark", () => {
 test("the text for the agent says what GitHub says", () => {
   const text = P.handText(STATUS);
   assert.match(text, /^Please look at pull request #12 \(https:\/\/github\.com\/acme\/app\/pull\/12\)\./);
-  assert.match(text, /Failing checks: tests, lint\./);
+  assert.match(text, /Failing checks:\n- tests(: https:\/\/\S+)?\n- lint/);
   assert.match(text, /Changes were requested by ann\./);
   assert.match(text, /Unresolved review comments \(3\):\n- src\/login\.rs:40 \(ann\): This can be empty\.\n- \(no file\) \(outdated\): Why\?\n- and 1 more/);
 });
@@ -102,7 +102,8 @@ test("the Resources row: the status line, the details in place, Hand to agent fi
   const v = new R.ResourcesView(cx);
   await P.pollPrs(cx, [ITEM], v.address);
   let el = v.render(cx);
-  assert.match(textOf(byId(el, "res-pr-line-r1")), /#12 · 2 checks failing · Changes requested · 3 unresolved/);
+  assert.equal(textOf(byId(el, "res-pr-line-r1")), "#12 2 checks failing Changes requested 3 unresolved", "each word its own piece: they wrap, none is cut");
+  assert.match(textOf(byId(el, "res-r1")), /acme\/app #12/, "the repository stays on the row");
   assert.equal(byId(el, "res-pr-r1"), null, "closed until asked");
   byId(el, "res-pr-line-r1")._h.on_click({}, cx);
   el = v.render(cx);
@@ -131,4 +132,32 @@ test("the reply box takes the text after what is typed", () => {
   assert.equal(c.input.value(), "my note\n\nPlease look at pull request #12");
   c.box(a);
   assert.equal(c.input.value(), "my note\n\nPlease look at pull request #12", "once");
+});
+
+test("failing checks open their page; gh signed out is said once over the group", async () => {
+  const s = { ...STATUS, checks: { ...STATUS.checks, failing: [{ name: "tests", url: "https://ci.example/run/2" }, { name: "lint", url: null }] } };
+  assert.match(P.handText(s), /- tests: https:\/\/ci\.example\/run\/2\n- lint\n/);
+  assert.deepEqual(P.sharedWhy({ code: "gh", message: "gh: To get started with GitHub CLI, please run:  gh auth login" }).copy, "gh auth login");
+  assert.equal(P.sharedWhy({ code: "none", message: "No answer." }), null);
+});
+
+test("the Resources window: gh signed out once over the group with its command; a check opens its page", async () => {
+  answer = { type: "error", code: "gh", message: "gh: To get started with GitHub CLI, please run:  gh auth login" };
+  const cx = fakeCx();
+  await R.pollResources(cx, true, true);
+  const v = new R.ResourcesView(cx);
+  await P.pollPrs(cx, [ITEM], v.address);
+  let el = v.render(cx);
+  assert.match(textOf(byId(el, "res-pr-why")), /gh is not signed in.*gh auth login/s);
+  assert.doesNotMatch(textOf(byId(el, "res-r1")), /not signed in/, "not on the row again");
+  P.forgetPrs(); answer = STATUS;
+  await P.pollPrs(cx, [ITEM], v.address);
+  el = v.render(cx);
+  assert.equal(byId(el, "res-pr-why"), null);
+  byId(el, "res-pr-line-r1")._h.on_click({}, cx);
+  el = v.render(cx);
+  const opened = [];
+  byId(el, "res-pr-check-r1-0")._h.on_click({}, { ...cx, open_url: (u) => opened.push(u), stop_propagation() {} });
+  assert.deepEqual(opened, ["https://x/2"]);
+  assert.equal(byId(el, "res-pr-check-r1-1")._h.on_click, undefined, "no address: nothing to open");
 });

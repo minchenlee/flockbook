@@ -93,6 +93,14 @@ export function prWhy(error) {
   if (/gh auth login/.test(String(error.message ?? ""))) return "gh is not signed in: run gh auth login in a terminal";
   return String(error.message ?? "No status").split("\n")[0].slice(0, 80);
 }
+// A reason that is the same for every pull request (no `gh`, or `gh` not signed in): said once, over the group,
+// with the command to copy, not on each row. { text, copy } or null.
+export function sharedWhy(error) {
+  if (!error) return null;
+  if (error.code === "no-gh") return { text: "GitHub's gh is not installed, so pull request status cannot be read.", copy: null };
+  if (/gh auth login/.test(String(error.message ?? ""))) return { text: "gh is not signed in. Run this in a terminal, then wait a minute:", copy: "gh auth login" };
+  return null;
+}
 // Whether there is something to do: what "Hand to agent" is for.
 export const prNeedsWork = (s) => Boolean(s) && s.state === "open" && ((s.checks?.failed ?? 0) > 0 || (s.threads?.unresolved ?? 0) > 0 || s.review === "changes_requested" || s.mergeable === "conflicting");
 
@@ -101,7 +109,10 @@ export const prNeedsWork = (s) => Boolean(s) && s.state === "open" && ((s.checks
 export function handText(s) {
   const lines = [`Please look at pull request #${s.number} (${s.url}).`];
   const failing = s.checks?.failing ?? [];
-  if (s.checks?.failed > 0) lines.push(`Failing checks: ${failing.map((f) => f.name).join(", ")}${s.checks.failed > failing.length ? `, and ${s.checks.failed - failing.length} more` : ""}.`);
+  if (s.checks?.failed > 0) {
+    lines.push(`Failing checks${s.checks.failed > failing.length ? ` (${s.checks.failed}; the first ${failing.length})` : ""}:`);
+    for (const f of failing) lines.push(`- ${f.name}${f.url ? `: ${f.url}` : ""}`);
+  }
   if (s.mergeable === "conflicting") lines.push("It has merge conflicts with its base branch.");
   if (s.review === "changes_requested") lines.push(`Changes were requested${(s.reviews ?? []).filter((r) => r.state === "changes_requested").length ? ` by ${s.reviews.filter((r) => r.state === "changes_requested").map((r) => r.author).join(", ")}` : ""}.`);
   const items = s.threads?.items ?? [];

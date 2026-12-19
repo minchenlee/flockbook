@@ -5,15 +5,17 @@
 // while the screen is not shown, and nothing at all with the setting History off.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { theme, spaces, run, notify, shared, setShared } from "herdr";
+import { theme, spaces, agents, run, notify, shared, setShared } from "herdr";
 import * as sidecar from "./sidecar.js";
 import { setting } from "./config.js";
-import { icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp, showScreen } from "./state.js";
+import { icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp, showScreen, openTab, tabLabel } from "./state.js";
 import { startTop, BAR_H } from "./top.js";
 import { markdownView } from "./mdblocks.js";
 
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 export const LIST_W = 340, ROW_H = 52, RELOAD_MS = 30_000;
+// Typing waits this long before the helper searches the messages (each key does not start a search).
+export const SEARCH_MS = 350;
 // The preview's text size over the chat's default 16 px.
 export const PREVIEW_K = 13.5 / 16;
 export const historyOn = () => setting("history") === "on";
@@ -35,6 +37,25 @@ export function shortFolder(path) {
   return p.length > 40 ? `…${p.slice(-39)}` : p;
 }
 export const titleOf = (s) => s.title || `(no message) ${String(s.id).slice(0, 8)}`;
+
+// The conversations open in a tab now: { path → terminal } from the helper's `glance` (each agent's log on this
+// computer), and the tab that terminal is in. Resume on one of them would start a second agent on the same log.
+export function openMap(glanceLines) {
+  const m = new Map();
+  for (const l of glanceLines ?? []) if (l.type === "glance" && l.path && l.terminal) m.set(l.path, l.terminal);
+  return m;
+}
+export function openTabOf(session, open) {
+  const terminal = open?.get(session?.path);
+  if (!terminal) return null;
+  const a = agents().find((x) => String(x.address ?? "").replace(/^hc:/, "") === terminal);
+  if (!a) return null;
+  for (const sp of spaces()) {
+    const tab = (sp.tabs ?? []).find((t) => t.id === a.tab);
+    if (tab) return { space: sp.id, tab, name: tabLabel(tab) };
+  }
+  return null;
+}
 
 // The sessions to list: those whose title, folder or id has every typed word (case ignored).
 export function filtered(sessions, typed) {
@@ -72,14 +93,18 @@ export class HistoryView {
     this.top = {}; startTop(cx, this.top, "history");
     this.sessions = []; this.error = null; this.loaded = 0; this.loading = false;
     this.scope = "all"; this.picked = null; this.preview = null; this.copied = null;
-    this.input = InputState.new({ placeholder: "Search conversations" });
-    this.input.on("change", (_e, cx) => cx.notify?.());
+    this.open = new Map();     // the conversations open in a tab now (openMap)
+    this.found = null;         // { query, scope, sessions }: the helper's search of the messages too
+    this.typedAt = 0;
+    this.input = InputState.new({ placeholder: "Search titles, folders and messages" });
+    this.input.on("change", (_e, cx) => { this.typedAt = Date.now(); cx.notify?.(); });
     cx?.timer?.every?.(1000, (cx) => this.tick(cx));
   }
 
   // Read only while the screen is shown, again each half minute, and at once when the scope changes.
   async tick(cx, force = false) {
     if (!historyOn()) return;
+    this.searchDue(cx);
     if (this.loading) { this.again ||= force; return; }   // a choice made while reading: read again after it
     // "This folder" follows the shown workspace: another one is read at once.
     if (!force && this.scope === "folder" && this.loaded && thisFolder() !== this.folderRead && viewOnScreen("history") !== false) force = true;
@@ -93,15 +118,49 @@ export class HistoryView {
       this.error = r.error ? r.error.message ?? "The history could not be read." : null;
       if (!r.error) this.sessions = r.lines.filter((l) => l.type === "session" && l.path);
       this.loaded = Date.now();
+      if (await sidecar.hasCommand("glance")) {
+        const g = await sidecar.glance();
+        if (!g.error) this.open = openMap(g.lines);
+      }
     } finally { this.loading = false; cx?.notify?.(); }
     if (this.again) { this.again = false; await this.tick(cx, true); }
+  }
+
+  // The typed words searched in the messages too, by the helper, once typing stops (SEARCH_MS).
+  searchDue(cx, now = Date.now()) {
+    const q = this.input.value().trim();
+    if (!q || this.searching || now - this.typedAt < SEARCH_MS || this.foundFor(q)) return;
+    cx?.spawn?.((cx) => this.search(cx, q));
+  }
+  async search(cx, q) {
+    this.searching = true;
+    try {
+      const scope = this.scope, folder = scope === "folder" ? thisFolder() : null;
+      const r = await sidecar.history(folder, 200, q);
+      const sessions = r.error ? null : r.lines.filter((l) => l.type === "session" && l.path);
+      // An older helper has no --query: its list has no `match`, and the titles alone are searched here.
+      this.found = { query: q, scope, folder, sessions: sessions && sessions.every((l) => "match" in l) ? sessions : null };
+    } finally { this.searching = false; cx?.notify?.(); }
+  }
+
+  // The search found is for this text, this scope and (with "This folder") the shown workspace's folder now.
+  foundFor(q) {
+    const f = this.found;
+    return Boolean(f) && f.query === q && f.scope === this.scope && (this.scope !== "folder" || f.folder === thisFolder());
   }
 
   shown() {
     // A pick from the palette: taken once; the search and the folder choice are cleared so it is in the list.
     const pick = shared(KEY_PICK);
     if (pick) { setShared(KEY_PICK, null); this.picked = pick; this.input.set_value(""); this.scope = "all"; this.loaded = 0; }
-    return filtered(this.sessions, this.input.value());
+    const q = this.input.value().trim();
+    if (q && this.foundFor(q) && this.found.sessions) return this.found.sessions;
+    return filtered(this.sessions, q);
+  }
+  // Back to the chat (Esc, or the button): a search typed is cleared first.
+  back(cx) {
+    if (this.input.value()) { this.input.set_value(""); cx?.notify?.(); return; }
+    showScreen("chat");
   }
   current() { const list = this.shown(); return list.find((s) => s.path === this.picked) ?? list[0] ?? null; }
 
@@ -133,12 +192,18 @@ export class HistoryView {
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(titleOf(s)))
         .child(div().flex_none().text_size(11).text_color(t.muted).child(timeOf(s.at))))
-      .child(div().truncate().text_size(11.5).text_color(t.muted).child(`${NAMES[s.agent] ?? s.agent} · ${shortFolder(s.cwd) || "no folder"}`));
+      .child(s.match
+        ? div().id(`hist-match-${s.agent}-${s.id}`).truncate().text_size(11.5).text_color(t.foreground).child(`“${s.match}”`)
+        : h_flex().gap(6).items_center()
+          .when(Boolean(openTabOf(s, this.open)), (el) => el.child(div().id(`hist-open-${s.agent}-${s.id}`).flex_none().text_size(11).text_color(t.accent).child("Open")))
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`${NAMES[s.agent] ?? s.agent} · ${shortFolder(s.cwd) || "no folder"}`)));
     return v_flex().id("hist-list").w(LIST_W).h_full().flex_none().border_r(1).border_color(t.border)
       .child(v_flex().px(12).pt(BAR_H).pb(8).gap(8).flex_none()
         .child(h_flex().items_center().gap(8)
+          .child(div().id("hist-back").tooltip("Back to the chat (Esc, or ⌘⇧H again)").size(24).flex_none().flex().items_center().justify_center().rounded(6)
+            .hover((x) => x.bg(t.hover)).on_click((_e, cx) => showScreen("chat")).child(svg(icon("chevron-left")).size(14).text_color(t.muted)))
           .child(div().flex_1().text_size(16).font_semibold().text_color(t.foreground).child("History"))
-          .child(div().text_size(12).text_color(t.muted).child(count(this.shown().length))))
+          .child(div().text_size(12).text_color(t.muted).child(this.searching ? "Searching messages…" : count(this.shown().length))))
         .child(h_flex().h(30).px(10).gap(8).items_center().rounded(8).bg(t.raised).border(1).border_color(t.border)
           .child(svg(icon("search")).size(13).flex_none().text_color(t.muted))
           .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().text_size(13).text_color(t.foreground))))
@@ -154,6 +219,7 @@ export class HistoryView {
     if (!s) return div().id("hist-detail").flex_1();
     if (this.preview?.path !== s.path) cx?.spawn?.((cx) => this.read(cx, s));
     const p = this.preview?.path === s.path ? this.preview : null;
+    const open = openTabOf(s, this.open);
     const where = shortFolder(s.cwd) || "the same folder";
     const button = (id, label, act, strong = false, tip = null) => div().id(id).when(Boolean(tip), (el) => el.tooltip(tip)).h(28).px(12).flex().items_center().rounded(7).text_size(12.5).flex_none()
       .text_color(strong ? t.background : t.foreground).bg(strong ? t.accent : t.chrome).border(1).border_color(strong ? t.accent : t.border)
@@ -170,7 +236,9 @@ export class HistoryView {
         .child(div().truncate().text_size(16).font_semibold().text_color(t.foreground).child(titleOf(s)))
         .child(div().truncate().text_size(12).text_color(t.muted).child(`${NAMES[s.agent] ?? s.agent} · ${shortFolder(s.cwd) || "no folder"} · ${dayOf(s.at)} ${timeOf(s.at)}`))
         .child(h_flex().pt(4).gap(8).items_center()
-          .when(Boolean(s.resume), (el) => el.child(button("hist-resume", "Resume in a new tab", () => openIn(s, s.resume), true, `Opens a new tab in ${where} and runs: ${(s.resume ?? []).join(" ")}`)))
+          // Open in a tab now: go there. Resume would start a second agent writing the same conversation.
+          .when(Boolean(open), (el) => el.child(button("hist-goto", `Go to tab “${open.name}”`, () => openTab(open.space, open.tab), true, "This conversation is open in that tab now")))
+          .when(Boolean(s.resume) && !open, (el) => el.child(button("hist-resume", "Resume in a new tab", () => openIn(s, s.resume), true, `Opens a new tab in ${where} and runs: ${(s.resume ?? []).join(" ")}`)))
           .when(Boolean(s.fork), (el) => el.child(button("hist-fork", "Fork", () => openIn(s, s.fork), false, "A new conversation that starts from this one, in a new tab. This one stays as it is.")))
           .child(button("hist-copy", this.copied === s.id ? "Copied" : "Copy ID", (cx) => { cx.write_to_clipboard?.(s.id); this.copied = s.id; cx.notify?.(); notify({ title: "Conversation ID copied", level: "info", timeout: 1500 }); }, false, "Copies this conversation's id, to resume it yourself in a terminal with the agent's own command"))))
       .child(v_flex().id("hist-turns").flex_1().min_h(0).px(24).py(8).overflow_y_scrollbar()
@@ -182,7 +250,8 @@ export class HistoryView {
   render(cx) {
     const t = theme();
     const off = !historyOn();
-    return watchEdge(h_flex().id("history-screen").size_full().bg(t.background).on_size_change((size) => { noteWindowHeight(size, BAR_H); if (size?.width > 0) this.width = Math.round(size.width); }))
+    return watchEdge(h_flex().id("history-screen").size_full().bg(t.background).on_size_change((size) => { noteWindowHeight(size, BAR_H); if (size?.width > 0) this.width = Math.round(size.width); })
+      .on_key_down((e, cx) => { if (e?.key === "escape") { cx.stop_propagation?.(); this.back(cx); } }))
       .when(off, (el) => el.child(div().p(32).pt(BAR_H + 16).text_size(13).text_color(t.muted).child("History is off. To turn it on: Flockbook settings, History.")))
       .when(!off, (el) => el.child(this.list(t)).child(this.detail(t, cx)));
   }

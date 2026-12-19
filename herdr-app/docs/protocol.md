@@ -57,7 +57,8 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `summary-models` | `--by <claude\|codex\|pi>` (Rust sidecar only) | `models` |
 | `summary-usage` | `--cache <file> [--since <ms>]…` (Rust sidecar only) | one `summary-usage` per `--since` |
 | `quota` | (Rust sidecar only; this machine) | one `quota` per agent program found here, only with the setting `quota` on |
-| `history` | `[--folder <cwd>] [--limit <n>]` (Rust sidecar only; this machine) | one `session` per conversation, newest first, only with the setting `history` on |
+| `history` | `[--folder <cwd>] [--limit <n>] [--query <words>]` (Rust sidecar only; this machine) | one `session` per conversation, newest first, only with the setting `history` on |
+| `statusline` | `state\|on\|off` (Rust sidecar only; this machine) | one `statusline`; `on`/`off` change Claude Code's settings, on the person's click only |
 | `history-show` | `--path <log>` (Rust sidecar only; this machine) | `shown`, then one `turn` per message |
 | `pr-status` | `--url <pull request>` `[--terminal <addr>]` (Rust sidecar only) | `pr`, only with the setting `pr_status` on |
 | `resources` | `--terminal <addr>` `[--since <cursor>]` `[--cache <file>]` (Rust sidecar only) | one `res` per resource; `end` has `cursor` and `full` |
@@ -178,7 +179,7 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `universal-a
 ### `version`
 
 ```json
-{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search","picture","quota","history","history-show","pr-status"],"release":"0.9.0","type":"version"}
+{"commands":["version","feed","status","card","approve","answer","send","paste-image","helper","update-check","queue","phone","commands","glance","summary","summary-models","summary-usage","resources","open-check","search","picture","quota","history","history-show","pr-status","statusline"],"release":"0.9.0","type":"version"}
 ```
 
 `commands`: the commands this sidecar has. The mod hides actions whose command is missing.
@@ -443,8 +444,8 @@ each agent program found here (Claude Code: its config folder exists; Codex: `~/
 | `agent` | `claude` or `codex`. |
 | `source` | `statusline`: the newest record Flockbook's status line wrapper saved (Claude Code's `rate_limits`; any session of the account, at most 24 h old). `rollout`: the newest `token_count` event with `rate_limits` in Codex's own logs (at most 7 days old). `none`: no reading. |
 | `why` | With `none`: `statusline-off` (Claude Code's settings do not run Flockbook's status line wrapper, so nothing saves its numbers) or `no-reading` (nothing reported yet: no subscription, or no answer from the provider yet). |
-| `at`, `age` | When the reading was taken (Unix seconds), and how many seconds ago. The mod marks one older than 10 minutes as old. |
-| `windows[]` | `minutes` (300: five hours; 10080: a week), `label` (`5h`, `7d`), `used` and `left` (percent, whole numbers, 0 to 100), `level` (20, 10 or 5 when that little or less is left, else `null`), `resets_at` (Unix seconds or `null`), `resets_in` (`2h 14m`, `4d 3h`, `12m`, `now`, or `null`). A window whose reset time has passed is left out: its number is from the window before. |
+| `at`, `age` | When the reading was taken (Unix seconds), and how many seconds ago. The mod marks a `statusline` reading older than 10 minutes as old, a `rollout` one older than an hour (Codex writes its numbers only while it runs). An old reading still sends the low-usage notice while its window has not started again (the use can only have grown since). |
+| `windows[]` | `minutes` (300: five hours; 10080: a week), `label` (`5h`, `7d`), `used` and `left` (percent, whole numbers, 0 to 100), `level` (20, 10 or 5 when that little or less is left, else `null`), `resets_at` (Unix seconds or `null`), `resets_in` (`2h 14m`, `4d 3h`, `12m`, `now`, or `null`). A window whose reset time has passed has started again: `used` 0, `left` 100, `resets_at` and `resets_in` `null` until the provider reports the new window (the Mac app's rule too). |
 | `tightest` | `minutes` of the window with the least left. |
 | `models[]` | Codex only, when its logs have them: the limits that are one model's own (a `limit_id` other than `codex`), newest reading of each: `id`, `name` (the provider's `limit_name`, or `null`), `at`, `age`, `windows[]` as above. |
 
@@ -456,6 +457,11 @@ The conversations Claude Code and Codex kept on this machine, from their own log
 `<config folder>/projects/*/*.jsonl`, without the side conversations of sub-agents; Codex:
 `~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`). Nothing is changed, nothing goes to an agent or over
 the network. `--folder` keeps the conversations that ran in exactly that folder; `--limit` is 200 when left out.
+`--query`: only the conversations with every word (case ignored) in their title, folder, id, agent name, or in the
+messages the person wrote and the agent answered (not tool output, not an agent wrapper's own blocks; the last 32 MB
+of each log). Every log is looked at, not only the newest, and each line then has `match`: the line of the
+messages where the first word only they had is (at most 140 characters, `…` where it was cut), or `null` when the
+title, folder, id or agent name had all the words.
 
 ```json
 {"agent":"claude","at":1797000000000,"cwd":"/w/app","fork":["claude","--resume","1111-aaaa","--fork-session"],"id":"1111-aaaa","path":"/home/me/.claude/projects/-w-app/1111-aaaa.jsonl","resume":["claude","--resume","1111-aaaa"],"title":"Fix the login flow","type":"session"}
@@ -477,6 +483,28 @@ messages, oldest first: `turn` with `role` (`user` or `assistant`), `text` (at m
 (Unix milliseconds or `null`) and `tools` (how many tools that answer used, when any).
 
 Errors: `history-off`, `read`.
+
+### `statusline` (`statusline state|on|off`)
+
+Flockbook's status line wrapper in Claude Code's settings, for the `quota` line of Claude Code when the Mac app is not
+there to put it in (the usage card's Turn on). Claude Code tells what is left of its limits only to its status line
+command. `on` writes the wrapper `~/.config/flockbook/statusline/flockbook-statusline` (POSIX sh, mode 700; the same
+script the Mac app writes on a host), keeps the person's own `statusLine` in `~/.config/flockbook/statusline/lines`
+(`.original`, and its command in `.original-command`) and puts the wrapper in its place: Claude Code runs the
+wrapper, which runs their command with the same input and prints its output unchanged, and saves the input there for
+`quota`. The settings file is backed up next to it first (`settings.json.flockbook-statusline-<time>.bak`; the first
+and the newest four are kept), read again right before the write (left alone when it changed meanwhile), written
+whole with its mode; a link is refused. `off` puts their line back (or none, when they had none). `state` only reads.
+
+```json
+{"backup":"/home/me/.claude/settings.json.flockbook-statusline-20261219-101500.bak","dir":"/home/me/.config/flockbook/statusline/lines","settings":"/home/me/.claude/settings.json","state":"on","type":"statusline","wrapper":"/home/me/.config/flockbook/statusline/flockbook-statusline"}
+```
+
+`state`: `on`, `off`, `moved` (an older copy of this wrapper with the same folder; `on` fixes the path), `replaced`
+(it was on, and the person set another line since) or `elsewhere` (another Flockbook's wrapper is in: the Mac app's,
+which `quota` reads already; `on` is refused then). `backup`: `null` when nothing was written or there was no file.
+
+Errors: `statusline` (the message says why), `usage`.
 
 ### `pr-status` (`pr`)
 
