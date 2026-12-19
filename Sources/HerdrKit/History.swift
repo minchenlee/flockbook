@@ -155,18 +155,75 @@ public enum History {
         }
     }
 
-    /// The conversations under Claude Code's `projects` folder and Codex's `sessions` folder, newest first, at most
-    /// `limit`. `folder`: only those that ran in that folder.
-    public static func list(claudeProjects: String, codexSessions: String, folder: String? = nil, limit: Int = defaultLimit) -> [HistorySession] {
+    /// Every log under Claude Code's `projects` folder and Codex's `sessions` folder, newest first.
+    static func allLogs(claudeProjects: String, codexSessions: String) -> [(agent: String, path: String, at: Date)] {
         var files: [(agent: String, path: String, at: Date)] = folders(claudeProjects).flatMap { logs($0) }.map { (agent: "claude", path: $0.0, at: $0.1) }
         let days = folders(codexSessions).flatMap { folders($0) }.flatMap { folders($0) }
         files += days.flatMap { logs($0, prefix: "rollout-") }.map { (agent: "codex", path: $0.0, at: $0.1) }
         files.sort { $0.at != $1.at ? $0.at > $1.at : $0.path < $1.path }
-        let want = folder.map { $0.hasSuffix("/") && $0.count > 1 ? String($0.dropLast()) : $0 }
+        return files
+    }
+
+    static func session(_ f: (agent: String, path: String, at: Date)) -> HistorySession? {
+        f.agent == "claude" ? claudeSession(path: f.path, at: f.at) : codexSession(path: f.path, at: f.at)
+    }
+
+    static func trimmed(_ folder: String?) -> String? { folder.map { $0.hasSuffix("/") && $0.count > 1 ? String($0.dropLast()) : $0 } }
+
+    /// The conversations under Claude Code's `projects` folder and Codex's `sessions` folder, newest first, at most
+    /// `limit`. `folder`: only those that ran in that folder.
+    public static func list(claudeProjects: String, codexSessions: String, folder: String? = nil, limit: Int = defaultLimit) -> [HistorySession] {
+        listing(claudeProjects: claudeProjects, codexSessions: codexSessions, folder: folder, limit: limit).sessions
+    }
+
+    /// `list`, and how many logs there are in all (`more`: the list stopped at `limit` with older ones left).
+    public static func listing(claudeProjects: String, codexSessions: String, folder: String? = nil, limit: Int = defaultLimit) -> (sessions: [HistorySession], more: Bool) {
+        let files = allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions)
+        let want = trimmed(folder)
         let budget = want != nil ? limit * 3 + 50 : limit + 50
         var out: [HistorySession] = []
+        var used = 0
         for f in files.prefix(budget) {
-            guard let s = f.agent == "claude" ? claudeSession(path: f.path, at: f.at) : codexSession(path: f.path, at: f.at) else { continue }
+            used += 1
+            guard let s = session(f) else { continue }
+            if let want, s.cwd != want { continue }
+            out.append(s)
+            if out.count >= limit { break }
+        }
+        return (out, out.count >= limit && used < files.count)
+    }
+
+    /// The words of a search, lowercased.
+    static func words(_ typed: String) -> [String] { typed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init) }
+
+    /// Does `s` have every word in its title, folder, id or agent name?
+    static func matchesInfo(_ s: HistorySession, words: [String]) -> Bool {
+        let hay = "\(s.title ?? "") \(s.cwd ?? "") \(s.sessionID) \(name(s.agent))".lowercased()
+        return words.allSatisfy { hay.contains($0) }
+    }
+
+    /// Every word that is not part of `agent`'s name is somewhere in the log at `path` (case ignored). The log holds the
+    /// title, the folder and the id too, so this finds those as well as what was written in the conversation.
+    static func logHas(_ words: [String], path: String, agent: String) -> Bool {
+        let named = name(agent).lowercased()
+        let need = words.filter { !named.contains($0) }
+        if need.isEmpty { return true }
+        guard let data = FileManager.default.contents(atPath: path) else { return false }
+        let text = String(decoding: data, as: UTF8.self).lowercased()
+        return need.allSatisfy { text.contains($0) }
+    }
+
+    /// The conversations, newest first, that have every typed word in their title, folder, id, agent name or text,
+    /// searched in all logs (not only the newest `limit`); at most `limit`. Stops early when `cancelled` says so.
+    public static func search(claudeProjects: String, codexSessions: String, folder: String? = nil, typed: String, limit: Int = defaultLimit,
+                              cancelled: () -> Bool = { false }) -> [HistorySession] {
+        let w = words(typed)
+        if w.isEmpty { return list(claudeProjects: claudeProjects, codexSessions: codexSessions, folder: folder, limit: limit) }
+        let want = trimmed(folder)
+        var out: [HistorySession] = []
+        for f in allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions) {
+            if cancelled() { break }
+            guard logHas(w, path: f.path, agent: f.agent), let s = session(f) else { continue }
             if let want, s.cwd != want { continue }
             out.append(s)
             if out.count >= limit { break }
@@ -196,12 +253,9 @@ public enum History {
 
     /// The sessions whose title, folder, id or agent name has every typed word (case ignored).
     public static func filtered(_ sessions: [HistorySession], typed: String) -> [HistorySession] {
-        let words = typed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        if words.isEmpty { return sessions }
-        return sessions.filter { s in
-            let hay = "\(s.title ?? "") \(s.cwd ?? "") \(s.sessionID) \(name(s.agent))".lowercased()
-            return words.allSatisfy { hay.contains($0) }
-        }
+        let w = words(typed)
+        if w.isEmpty { return sessions }
+        return sessions.filter { matchesInfo($0, words: w) }
     }
 
     /// "Today", "Yesterday", else "Mon 12 Jan" (with the year when it is another one).

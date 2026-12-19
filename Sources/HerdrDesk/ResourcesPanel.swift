@@ -420,6 +420,7 @@ struct ResourcesPanel: View {
                                     gone: it.kind == "doc" && it.exists != true && machine == nil, ago: Resources.ago(it.lastTs, now: ms),
                                     note: r.note?.id == it.id ? r.note.map { ($0.text, $0.ok) } : nil,
                                     pr: prOn && it.kind == "pr" ? model.prStatus.entry(it.target) : nil,
+                                    prChecking: prOn && it.kind == "pr" && machine == nil && model.prStatus.entry(it.target) == nil,
                                     onHand: { text in model.putInComposer(text, pane: pane.id) },
                                     onOpen: { r.click(it, machine: machine) },
                                     onJump: { model.showResourceInChat(it, pane: pane) },
@@ -538,6 +539,8 @@ struct ResourceRow: View {
     let note: (String, Bool)?
     /// A pull request's status (PRStatusModel), when there is one.
     var pr: PRStatusModel.Entry? = nil
+    /// A pull request whose status is being asked for the first time: the row says so (one is asked every few seconds).
+    var prChecking = false
     /// "Hand to agent": the text goes in the reply box; nothing is sent.
     var onHand: (String) -> Void = { _ in }
     let onOpen: () -> Void
@@ -573,7 +576,8 @@ struct ResourceRow: View {
                 .opacity(gone ? 0.5 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(item.title.isEmpty ? item.target : item.title)
+                    // A pull request goes by its own title once GitHub has said it ("owner/repo#12" says little).
+                    Text(pr?.status.flatMap { $0.title.isEmpty ? nil : $0.title } ?? (item.title.isEmpty ? item.target : item.title))
                         .font(.body)
                         .foregroundStyle(gone ? .tertiary : .primary)
                         .strikethrough(gone)
@@ -587,7 +591,7 @@ struct ResourceRow: View {
                     PRStatusLine(status: s, open: prOpen) { withAnimation(.easeOut(duration: 0.15)) { prOpen.toggle() } }
                     if prOpen { PRStatusDetails(status: s, handed: handed) { onHand(s.handText); handed = true } }
                 } else {
-                    Text(gone ? "\(sub) · File not found" : ((pr?.why).map { "\(sub) · \($0)" } ?? sub))
+                    Text(gone ? "\(sub) · File not found" : ((pr?.why).map { "\(sub) · \($0)" } ?? (prChecking ? "\(sub) · Checking status…" : sub)))
                         .font(mono ? .subheadline.monospaced() : .subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
