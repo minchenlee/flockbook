@@ -178,8 +178,12 @@ struct HistoryView: View {
                     Text(s.at.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                 }
                 Text("\(History.name(s.agent)) · \(History.shortFolder(s.cwd))").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                // A search's hit in what was written: the line that has it.
+                if let m = s.match {
+                    Text(m).font(.caption).foregroundStyle(.secondary).italic().lineLimit(1).truncationMode(.tail)
+                }
             }
-            .padding(.horizontal, 10).frame(height: 52)
+            .padding(.horizontal, 10).frame(height: s.match == nil ? 52 : 68)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(chosen ? Color.primary.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())

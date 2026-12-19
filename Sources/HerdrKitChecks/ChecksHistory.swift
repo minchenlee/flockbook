@@ -56,6 +56,9 @@ func checksHistory() {
         History.search(claudeProjects: claude, codexSessions: codex, folder: folder, typed: typed, limit: limit).map(\.sessionID)
     }
     check(found("login works") == ["1111-aaaa"], "history search: words of the agent's answer, not only the title (\(found("login works")))")
+    check(History.search(claudeProjects: claude, codexSessions: codex, typed: "works").first?.match == "Done. The login works.",
+          "history search: a hit in the text carries the line that has it")
+    check(found("environment_context").isEmpty, "history search: the wrapper's own blocks are not what was written")
     check(found("RELEASE notes") == ["0199-bbbb"] && found("codex release") == ["0199-bbbb"] && found("claude code login") == ["1111-aaaa"],
           "history search: case ignored; the agent's name counts")
     check(found("login release").isEmpty && found("zzz").isEmpty, "history search: every word must be in the same conversation")

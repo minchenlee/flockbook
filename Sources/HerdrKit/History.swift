@@ -9,6 +9,8 @@ public struct HistorySession: Identifiable, Hashable, Sendable {
     public var title: String?
     public var at: Date             // when the log last changed
     public var path: String
+    /// A search's hit in what was written: the line that has the first word (History's search; nil otherwise).
+    public var match: String? = nil
     public var id: String { path }
     public init(agent: String, sessionID: String, cwd: String?, title: String?, at: Date, path: String) {
         self.agent = agent; self.sessionID = sessionID; self.cwd = cwd; self.title = title; self.at = at; self.path = path
@@ -202,22 +204,65 @@ public enum History {
         return words.allSatisfy { hay.contains($0) }
     }
 
-    /// Every word that is not part of `agent`'s name is somewhere in the log at `path` (case ignored). The log holds the
-    /// title, the folder and the id too, so this finds those as well as what was written in the conversation.
-    static func logHas(_ words: [String], path: String, agent: String) -> Bool {
-        let named = name(agent).lowercased()
-        let need = words.filter { !named.contains($0) }
-        if need.isEmpty { return true }
-        guard let data = FileManager.default.contents(atPath: path) else { return false }
-        let text = String(decoding: data, as: UTF8.self).lowercased()
-        // The log is JSON: a quote or a backslash in what was written stands there with a backslash before it.
-        return need.allSatisfy { w in
-            text.contains(w) || text.contains(w.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))
+    /// How much of a log's end a search reads (the helper's `history --query` reads the same).
+    static let searchBytes = 32 * 1024 * 1024
+    /// The longest line `match` keeps.
+    static let matchCharacters = 140
+
+    /// The last `bytes` of a file, without a line cut at the start.
+    static func tailData(_ path: String, bytes: Int) -> Data? {
+        guard let f = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? f.close() }
+        let size = (try? f.seekToEnd()) ?? 0
+        let from = size > UInt64(bytes) ? size - UInt64(bytes) : 0
+        try? f.seek(toOffset: from)
+        guard var data = try? f.readToEnd() else { return nil }
+        if from > 0, let nl = data.firstIndex(of: UInt8(ascii: "\n")) { data = data[data.index(after: nl)...] }
+        return data
+    }
+
+    /// What the person wrote and what the agent answered in a log's last `searchBytes`: no tool output, and none of
+    /// the blocks an agent's own wrapper puts in a message.
+    static func messageTexts(_ data: Data) -> [String] {
+        var parser = ConversationParser()
+        for l in data.split(separator: UInt8(ascii: "\n")) { parser.feed(line: String(decoding: l, as: UTF8.self)) }
+        return parser.items().compactMap { item in
+            switch item.kind {
+            case .userText(let t): let c = withoutNoise(t); return c.isEmpty ? nil : c
+            case .assistantText(let t): return t
+            default: return nil
+            }
         }
     }
 
-    /// The conversations, newest first, that have every typed word in their title, folder, id, agent name or text,
-    /// searched in all logs (not only the newest `limit`); at most `limit`. Stops early when `cancelled` says so.
+    /// The line of `text` that has `word` (case ignored), trimmed and cut to `matchCharacters`.
+    static func matchLine(_ text: String, with word: String) -> String? {
+        guard let l = text.split(whereSeparator: \.isNewline).first(where: { $0.lowercased().contains(word) }) else { return nil }
+        let t = l.trimmingCharacters(in: .whitespaces)
+        return t.count > matchCharacters ? String(t.prefix(matchCharacters - 1)) + "…" : t
+    }
+
+    /// Whether `s` has every word in its title, folder, id or agent name, or in what was written in the conversation
+    /// (the end of its log); nil when it does not. A hit found in the text carries `match`, the line that has it.
+    static func found(_ s: HistorySession, words: [String]) -> HistorySession? {
+        let info = "\(s.title ?? "") \(s.cwd ?? "") \(s.sessionID) \(name(s.agent))".lowercased()
+        let rest = words.filter { !info.contains($0) }
+        if rest.isEmpty { return s }
+        guard let data = tailData(s.path, bytes: searchBytes) else { return nil }
+        // A quick look at the raw log first (JSON: a quote or a backslash stands there with a backslash before it).
+        let raw = String(decoding: data, as: UTF8.self).lowercased()
+        guard rest.allSatisfy({ w in raw.contains(w) || raw.contains(w.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")) })
+        else { return nil }
+        let texts = messageTexts(data).map { ($0, $0.lowercased()) }
+        guard rest.allSatisfy({ w in texts.contains { $0.1.contains(w) } }) else { return nil }
+        var hit = s
+        hit.match = texts.first { $0.1.contains(rest[0]) }.flatMap { matchLine($0.0, with: rest[0]) }
+        return hit
+    }
+
+    /// The conversations, newest first, that have every typed word in their title, folder, id, agent name or what
+    /// was written in them, searched in all logs (not only the newest `limit`); at most `limit`. The same rule as the
+    /// helper's `history --query`. Stops early when `cancelled` says so.
     public static func search(claudeProjects: String, codexSessions: String, folder: String? = nil, agent: String? = nil, typed: String, limit: Int = defaultLimit,
                               cancelled: () -> Bool = { false }) -> [HistorySession] {
         let w = words(typed)
@@ -226,9 +271,9 @@ public enum History {
         var out: [HistorySession] = []
         for f in allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions) where agent == nil || f.agent == agent {
             if cancelled() { break }
-            guard logHas(w, path: f.path, agent: f.agent), let s = session(f) else { continue }
+            guard let s = session(f) else { continue }
             if let want, s.cwd != want { continue }
-            out.append(s)
+            if let hit = found(s, words: w) { out.append(hit) }
             if out.count >= limit { break }
         }
         return out
