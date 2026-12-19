@@ -26,11 +26,11 @@ test("the label no-release-note lets a product change through", () => {
   assert.equal(check(["xplat/herdr-core/src/lib.rs"], ["bug", SKIP_LABEL]), null);
 });
 
-test("tests, checks, docs, CI, scripts and the gallery copies need no line", () => {
+test("tests, checks, docs, CI, and scripts need no line", () => {
   assert.equal(check([
     "herdr-app/test/chat.test.mjs", "Sources/HerdrKitChecks/Main.swift", "Tests/HerdrKitTests/A.swift",
     "xplat/herdr-core/tests/t.rs", "xplat/flockbook-modfeed/Cargo.toml", "docs/mac-app.md", "README.md",
-    ".github/workflows/ci.yml", "scripts/ui-checks.sh", "herdr-mods/flockbook-chat/mods/flockbook/chat.js",
+    ".github/workflows/ci.yml", "scripts/ui-checks.sh",
     "herdr-app/preview.png", "web/deno.json", "xplat/herdr-core/src/question/tests.rs", "herdr-app/mods/flockbook/find.test.mjs", "xplat/spike-virt/src/main.rs", "xplat/fb-ui/src/lib.rs", "herdr-app/RECIPE.md", "site/src/lib/content.js",
   ]), null);
 });
