@@ -23,6 +23,8 @@
 //!   flockbook-modfeed send   --terminal <addr> --text <s> [--file <path>]... [--expect-kind <k>] [--expect-path <log>]
 //!   flockbook-modfeed helper install --machine <m> --sha256 <hex>   (the helper on another machine; after the user's yes)
 //!   flockbook-modfeed helper remove --machine <m>
+//!   flockbook-modfeed statusline [state|on|off]   (Flockbook's status line wrapper in Claude Code's settings, for its
+//!                            usage; on/off only on the person's click; one `statusline` line)
 //!   flockbook-modfeed update-check --home <herdr-app home> [--dismiss <version>]   (a newer release? once a day)
 //!
 //! Every command takes `--home <herdr-app home>` (the mod passes it): its flockbook/config.json has the
@@ -31,7 +33,7 @@
 //! A terminal `m/tN` on another machine: the command runs there, in the helper there (`remote`). Rust only.
 
 use crate::protocol::{JsonLines, PROTOCOL_VERSION, SIDECAR_VERSION};
-use crate::{cards, config, feed, glance, history, locate, paste, phone, prstatus, queue, quota, remote, status, summary, update};
+use crate::{cards, config, feed, glance, history, locate, paste, phone, prstatus, queue, quota, remote, status, statusline, summary, update};
 use herdr_core::hc::{HcClient, HcSession};
 use herdr_core::PaneScreen;
 use herdr_core::resolver::SessionResolver;
@@ -93,7 +95,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -209,7 +211,7 @@ pub fn run(argv: &[String]) -> String {
             let env = herdr_core::hc::session::process_env();
             if cmd == "history" {
                 let limit = opt("--limit").and_then(|l| l.parse().ok()).unwrap_or(history::DEFAULT_LIMIT);
-                history::run(&env, opt("--folder").as_deref(), limit, &mut r.out);
+                history::run(&env, opt("--folder").as_deref(), limit, opt("--query").as_deref().filter(|q| !q.trim().is_empty()), &mut r.out);
                 return r.finish(true);
             }
             let Some(path) = opt("--path") else { return r.fail("usage", "history-show needs --path <log>") };
@@ -256,6 +258,18 @@ pub fn run(argv: &[String]) -> String {
             }
             quota::run(&herdr_core::hc::session::process_env(), &mut r.out, SystemTime::now());
             r.finish(true)
+        }
+        "statusline" => {
+            // Flockbook's status line wrapper in Claude Code's settings (the mod's "Turn on", for Claude Code's usage).
+            // `state` only reads; `on` and `off` change the settings file, on the person's click.
+            let what = args.first().filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
+            match statusline::run(&herdr_core::hc::session::process_env(), &what, SystemTime::now()) {
+                Ok(line) => {
+                    r.out.emit_value(line);
+                    r.finish(true)
+                }
+                Err((code, message)) => r.fail(code, &message),
+            }
         }
         "summary-usage" => {
             // How many times a model ran for a summary, and how much text went and came. Reads a count; nothing is sent.

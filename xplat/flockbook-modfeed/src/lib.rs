@@ -24,6 +24,7 @@ pub mod rows;
 pub mod search;
 pub mod serve;
 pub mod status;
+pub mod statusline;
 pub mod summary;
 pub mod tail;
 pub mod phone;
