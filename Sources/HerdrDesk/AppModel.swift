@@ -162,7 +162,7 @@ final class AppModel {
     /// Resume and Fork. The command is the agent's own (`claude --resume <id>`); nothing else is typed.
     func newTab(running command: String, cwd: String?, label: String? = nil) {
         guard writesEnabled, let ws = workspace, layoutOK(ws) else { notice = "No workspace to open a tab in."; return }
-        let wsID = ws.id, before = Set(ws.tabs.map(\.id))
+        let wsID = ws.id, before = Set(ws.tabs.map(\.id)), name = label.map(Self.tabLabel)
         runLayout(ws.backend, "New tab", then: { [weak self] in
             guard let self else { return }
             self.selectCreatedTab(in: wsID, before: before)
@@ -176,10 +176,10 @@ final class AppModel {
             Task { [weak self] in
                 do { try await backend?.send(text: command, to: paneID) } catch { self?.notice = "The command could not be typed: \(error)" }
             }
-        }) { try await $0.createTab(workspaceId: wsID, label: label.map(Self.tabLabel), cwd: cwd) }
+        }) { try await $0.createTab(workspaceId: wsID, label: name, cwd: cwd) }
     }
     /// A conversation's title as a tab's name: one line, at most 40 characters.
-    static func tabLabel(_ title: String) -> String {
+    nonisolated static func tabLabel(_ title: String) -> String {
         let one = title.split(whereSeparator: \.isNewline).first.map(String.init) ?? title
         return one.count > 40 ? String(one.prefix(39)) + "…" : one
     }
