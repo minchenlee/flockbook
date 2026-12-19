@@ -109,3 +109,25 @@ fn off_in_the_settings_reads_nothing() {
         assert_eq!((v[1]["type"].as_str(), v[1]["code"].as_str()), (Some("error"), Some("history-off")), "{v:?}");
     }
 }
+
+#[test]
+fn query_searches_the_messages_too() {
+    let t = home();
+    let q = |text: &str| run(t.path(), &["history", "--query", text]);
+    // In an answer only: found, with the line where it is.
+    let v = q("LOGIN works");
+    let s = sessions(&v);
+    assert_eq!(s.len(), 1, "{v:?}");
+    assert_eq!((s[0]["agent"].as_str(), s[0]["match"].as_str()), (Some("claude"), Some("Done. The login works.")));
+    // Every word must be somewhere: the title has "release", a message nothing of "orm".
+    assert!(sessions(&q("release orm")).is_empty());
+    // All in the title, folder or agent name: no line needed.
+    let v = q("codex docs");
+    assert_eq!(sessions(&v).len(), 1);
+    assert_eq!(sessions(&v)[0]["match"], Value::Null);
+    // The wrapper's own text and a tool's output are not the person's or the agent's words.
+    assert!(sessions(&q("environment_context")).is_empty());
+    assert!(sessions(&q("Caveat")).is_empty(), "a meta line is not a message");
+    // Without --query: no `match` key.
+    assert!(sessions(&run(t.path(), &["history"]))[0].get("match").is_none());
+}

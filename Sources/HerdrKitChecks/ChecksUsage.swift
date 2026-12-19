@@ -23,7 +23,8 @@ func checksUsage() {
         check(Usage.claudeWindows(json: Data(#"{"session_id":"s","model":{"id":"x"}}"#.utf8), now: now).isEmpty, "usage claude: no rate_limits, no windows")
         check(Usage.claudeWindows(json: Data("not json".utf8), now: now).isEmpty, "usage claude: not JSON, no windows")
         let past = Usage.claudeWindows(json: claude(90, 10, five5: now - 5), now: now)
-        check(past.map(\.minutes) == [10_080], "usage claude: a window whose reset time has passed is left out (\(past))")
+        check(past.first == UsageWindow(minutes: 300, used: 0, resetsAt: nil) && past.map(\.minutes) == [300, 10_080],
+              "usage claude: a window whose reset time has passed shows as started over, all left (\(past))")
         let odd = Usage.claudeWindows(json: Data(#"{"rate_limits":{"five_hour":{"used_percentage":140},"seven_day":{"used_percentage":true}}}"#.utf8), now: now)
         check(odd == [UsageWindow(minutes: 300, used: 100, resetsAt: nil)], "usage claude: over 100 is 100; no reset time is nil; true is not a number (\(odd))")
     }

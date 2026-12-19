@@ -191,15 +191,127 @@ fn codex_logs(sessions: &Path) -> Vec<(PathBuf, SystemTime)> {
     dirs(sessions).iter().flat_map(|y| dirs(y)).flat_map(|m| dirs(&m)).flat_map(|d| logs(&d, |n| n.starts_with("rollout-"))).collect()
 }
 
+/// How much of a log's end `--query` reads (the newest messages); a longer log's start is not searched.
+pub const QUERY_BYTES: u64 = 32 << 20;
+const MATCH_CHARS: usize = 140;
+
+/// The typed words, case ignored.
+pub fn words_of(query: &str) -> Vec<String> {
+    query.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// The text of one log line that is a message the person wrote or the agent answered (not a tool's output, not
+/// what an agent's wrapper put in); None for other lines.
+fn message_text(agent: &str, v: &Value) -> Option<String> {
+    let parts = if agent == "claude" {
+        let kind = v.get("type").and_then(Value::as_str)?;
+        if !(kind == "user" || kind == "assistant") || v.get("isMeta").and_then(Value::as_bool) == Some(true) {
+            return None;
+        }
+        content_text(v.get("message").and_then(|m| m.get("content")))
+    } else {
+        let p = v.get("payload")?;
+        if p.get("type").and_then(Value::as_str) != Some("message") || !matches!(p.get("role").and_then(Value::as_str), Some("user" | "assistant")) {
+            return None;
+        }
+        content_text(p.get("content"))
+    };
+    let t = without_noise(&parts.join("\n"));
+    (!t.trim().is_empty()).then_some(t)
+}
+
+/// A line of `text` around `at` (a byte offset), at most `MATCH_CHARS`, with "…" where it was cut.
+fn around(text: &str, at: usize) -> String {
+    let start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let end = text[at..].find('\n').map(|i| at + i).unwrap_or(text.len());
+    let line = &text[start..end];
+    let rel = line[..at - start].chars().count();
+    let chars: Vec<char> = line.chars().collect();
+    let from = rel.saturating_sub(MATCH_CHARS / 3);
+    let to = (from + MATCH_CHARS).min(chars.len());
+    let from = to.saturating_sub(MATCH_CHARS).min(from);
+    let mut s: String = chars[from..to].iter().collect::<String>().trim().to_string();
+    if from > 0 {
+        s.insert(0, '…');
+    }
+    if to < chars.len() {
+        s.push('…');
+    }
+    s
+}
+
+/// Whether every word is in the session's title, folder, id or agent name, or in its messages. Some(None): the
+/// words are all in the first four; Some(Some(line)): the messages were needed, and `line` is where the first of
+/// those words is. None: some word is in neither.
+pub fn search(s: &Session, words: &[String]) -> Option<Option<String>> {
+    search_in(s, words, QUERY_BYTES)
+}
+
+/// `search`, reading at most the last `max` bytes of the log.
+fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> {
+    let name = if s.agent == "claude" { "claude code" } else { s.agent };
+    let hay = format!("{} {} {} {name}", s.title.as_deref().unwrap_or(""), s.cwd.as_deref().unwrap_or(""), s.id).to_lowercase();
+    let mut left: Vec<&String> = words.iter().filter(|w| !hay.contains(w.as_str())).collect();
+    if left.is_empty() {
+        return Some(None);
+    }
+    let mut f = std::fs::File::open(&s.path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let cut = len > max;
+    if cut {
+        f.seek(SeekFrom::Start(len - max)).ok()?;
+    }
+    let mut r = BufReader::new(f);
+    // Started inside a line (maybe inside a character): that part is skipped as bytes, before any text is read.
+    if cut {
+        r.read_until(b'\n', &mut Vec::new()).ok()?;
+    }
+    // Words with a quote or a backslash are written escaped in the log: no quick look at the raw line for them.
+    let raw_ok = left.iter().all(|w| !w.contains(['"', '\\']));
+    let mut first: Option<String> = None;
+    // A line that is not UTF-8 is skipped and the rest are still searched; a read error ends the search.
+    for l in r.split(b'\n').map_while(Result::ok).filter_map(|b| String::from_utf8(b).ok()) {
+        if raw_ok {
+            let low = l.to_lowercase();
+            if !left.iter().any(|w| low.contains(w.as_str())) {
+                continue;
+            }
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
+        let Some(text) = message_text(s.agent, &v) else { continue };
+        let low = text.to_lowercase();
+        left.retain(|w| match low.find(w.as_str()) {
+            Some(i) => {
+                // The offset in the lowercased text is the same in the text when lowercasing kept the lengths.
+                if first.is_none() {
+                    first = Some(if low.len() == text.len() && text.is_char_boundary(i) { around(&text, i) } else { around(&low, i) });
+                }
+                false
+            }
+            None => true,
+        });
+        if left.is_empty() {
+            return Some(first);
+        }
+    }
+    None
+}
+
 /// The conversations under Claude Code's `projects` folder and Codex's `sessions` folder, newest first, at most
 /// `limit`. `folder`: only those that ran in that folder. Only the newest logs are opened: three times `limit`
 /// with a folder (most are other folders'), else `limit` and a few more for the ones left out.
 pub fn list(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, limit: usize) -> Vec<Session> {
+    list_matching(claude_projects, codex_sessions, folder, limit, &[]).into_iter().map(|(s, _)| s).collect()
+}
+
+/// `list` with typed words (`words_of`): every log is looked at, not only the newest, and each session comes with
+/// the line of its messages that matched (None when the title, folder, id or agent name had all the words).
+pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, limit: usize, words: &[String]) -> Vec<(Session, Option<String>)> {
     let mut files: Vec<(&'static str, PathBuf, SystemTime)> = dirs(claude_projects).iter().flat_map(|d| logs(d, |_| true)).map(|(p, t)| ("claude", p, t)).collect();
     files.extend(codex_logs(codex_sessions).into_iter().map(|(p, t)| ("codex", p, t)));
     files.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
     let folder = folder.map(|f| f.trim_end_matches('/'));
-    let budget = if folder.is_some() { limit * 3 + 50 } else { limit + 50 };
+    let budget = if !words.is_empty() { usize::MAX } else if folder.is_some() { limit * 3 + 50 } else { limit + 50 };
     let mut out = vec![];
     for (agent, path, at) in files.into_iter().take(budget) {
         let s = if agent == "claude" { claude_session(&path, at) } else { codex_session(&path, at) };
@@ -207,7 +319,15 @@ pub fn list(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>,
         if folder.is_some_and(|f| s.cwd.as_deref().map(|c| c.trim_end_matches('/')) != Some(f)) {
             continue;
         }
-        out.push(s);
+        let hit = if words.is_empty() {
+            None
+        } else {
+            match search(&s, words) {
+                Some(hit) => hit,
+                None => continue,
+            }
+        };
+        out.push((s, hit));
         if out.len() >= limit {
             break;
         }
@@ -238,12 +358,19 @@ fn roots(env: &HashMap<String, String>) -> (PathBuf, PathBuf) {
     (herdr_core::session_log::default_dir_in("claude", env, Path::new(&home)), herdr_core::session_log::default_dir_in("codex", env, Path::new(&home)))
 }
 
-pub fn run(env: &HashMap<String, String>, folder: Option<&str>, limit: usize, out: &mut JsonLines) {
+/// `query`: only the sessions with every word in their title, folder, id, agent name or messages (`search`),
+/// each with `match`, the line of its messages where a word is (null when the messages were not needed).
+pub fn run(env: &HashMap<String, String>, folder: Option<&str>, limit: usize, query: Option<&str>, out: &mut JsonLines) {
     let (claude, codex) = roots(env);
-    for s in list(&claude, &codex, folder, limit.clamp(1, MAX_LIMIT)) {
+    let words = query.map(words_of).unwrap_or_default();
+    for (s, hit) in list_matching(&claude, &codex, folder, limit.clamp(1, MAX_LIMIT), &words) {
         let (resume, fork) = commands(&s);
-        out.emit_value(json!({"type": "session", "agent": s.agent, "id": s.id, "cwd": s.cwd, "title": s.title, "at": s.at,
-            "path": s.path.to_str(), "resume": resume, "fork": fork}));
+        let mut line = json!({"type": "session", "agent": s.agent, "id": s.id, "cwd": s.cwd, "title": s.title, "at": s.at,
+            "path": s.path.to_str(), "resume": resume, "fork": fork});
+        if !words.is_empty() {
+            line["match"] = json!(hit);
+        }
+        out.emit_value(line);
     }
 }
 
@@ -320,6 +447,20 @@ mod tests {
         assert_eq!(title("if a < b then"), Some("if a < b then".into()));
         let long = "x".repeat(300);
         assert_eq!(title(&long).map(|t| t.chars().count()), Some(TITLE_CHARS + 1));
+    }
+
+    #[test]
+    fn a_search_that_starts_inside_a_character_still_reads_the_rest() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("s.jsonl");
+        let first = serde_json::json!({"type": "user", "message": {"content": "日本語のテキスト"}}).to_string();
+        let second = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "the ORM is slow"}]}}).to_string();
+        std::fs::write(&path, format!("{first}\n{second}\n")).unwrap();
+        let s = Session { agent: "claude", id: "x".into(), cwd: None, title: None, at: 0, path: path.clone() };
+        // Start two bytes into the first line's last character: that line is skipped, the next one found.
+        let max = (second.len() + 1 + "テキスト\"}}".len() - 1) as u64;
+        assert_eq!(search_in(&s, &words_of("orm"), max), Some(Some("the ORM is slow".into())));
+        assert_eq!(search_in(&s, &words_of("テキスト"), max), None, "the cut line is not read");
     }
 
     #[test]

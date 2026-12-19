@@ -5,7 +5,8 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
-import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession } from "../mods/flockbook/history.js";
+import * as H from "../mods/flockbook/history.js";
+import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS } from "../mods/flockbook/history.js";
 import { SideView } from "../mods/flockbook/side.js";
 import { command } from "../mods/flockbook/top.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
@@ -121,4 +122,74 @@ test("This folder follows the shown workspace", async () => {
   const n = calls.filter((c) => c[0] === "history").length;
   await v.tick(fakeCx());
   assert.equal(calls.filter((c) => c[0] === "history").length, n, "and not again while nothing changed");
+});
+
+test("a conversation open in a tab now: marked Open, and Go to tab in place of Resume", async () => {
+  fake.spaces = [space("sp1", { folder: "/w/app", tabs: [{ id: "tb-t1", index: 1, name: "checkout test", named: true, active: true, status: null, panes: 1, settled: false }] })];
+  const exec = fake.exec;
+  fake.exec = (c, args) => {
+    if (args[0] === "version") return jl(header("version"), { type: "version", commands: ["feed", "history", "history-show", "glance"] }, end);
+    if (args[0] === "glance") return jl(header("glance"), { type: "glance", terminal: "t1", agent: "claude", path: S[0].path }, end);
+    return exec(c, args);
+  };
+  assert.equal(openTabOf(S[0], openMap([{ type: "glance", terminal: "t1", path: S[0].path }])).name, "checkout test");
+  assert.equal(openTabOf(S[1], openMap([{ type: "glance", terminal: "t1", path: S[0].path }])), null);
+  const v = new HistoryView(fakeCx());
+  await v.tick(fakeCx(), true);
+  let el = v.render(fakeCx());
+  assert.equal(textOf(byId(el, "hist-open-claude-1111-aaaa")), "Open");
+  assert.equal(byId(el, "hist-open-codex-0199-bbbb"), null);
+  assert.match(textOf(byId(el, "hist-goto")), /Go to tab “checkout test”/);
+  assert.equal(byId(el, "hist-resume"), null, "no second agent on the same conversation");
+  byId(el, "hist-goto")._h.on_click({}, fakeCx());
+  assert.ok(log.run.some((r) => r[0] === "tab.select" && r[1].id === "tb-t1"), JSON.stringify(log.run));
+});
+
+test("search: the helper looks in the messages too, once typing stops; Esc clears, then goes back", async () => {
+  const exec = fake.exec;
+  fake.exec = (c, args) => {
+    if (args[0] === "history" && args.includes("--query")) {
+      calls.push(args.slice(0, -2));
+      return jl(header("history"), { ...S[1], match: "The ORM was the slow part." }, end);
+    }
+    return exec(c, args);
+  };
+  const v = new HistoryView(fakeCx());
+  await v.tick(fakeCx(), true);
+  v.input.set_value("orm"); v.typedAt = Date.now() - SEARCH_MS - 1;
+  assert.equal(v.shown().length, 0, "titles alone: nothing yet");
+  await v.search(fakeCx(), "orm");
+  let el = v.render(fakeCx());
+  assert.ok(calls.some((c) => c[0] === "history" && c.includes("--query") && c.includes("orm")));
+  assert.equal(textOf(byId(el, "hist-match-codex-0199-bbbb")), "“The ORM was the slow part.”");
+  byId(el, "history-screen")._h.on_key_down({ key: "escape" }, fakeCx());
+  assert.equal(v.input.value(), "", "Esc: the search goes first");
+  byId(el, "history-screen")._h.on_key_down({ key: "escape" }, fakeCx());
+  assert.ok(log.run.some((r) => r[0] === "layout.select" && r[1].child === "chat"), "then back to the chat");
+});
+
+test("⌘⇧H again goes back to the chat", () => {
+  command("history");
+  assert.equal(fake.shared["flockbook.screen"] ?? log.run.at(-1)[1].child, "history");
+  command("history");
+  assert.equal(log.run.at(-1)[1].child, "chat");
+});
+
+test("a search in This folder is done again for another workspace's folder", async () => {
+  const asked = [];
+  const exec = fake.exec;
+  fake.exec = (c, args) => {
+    if (args[0] === "history" && args.includes("--query")) { asked.push(args[args.indexOf("--folder") + 1]); return jl(header("history"), { ...S[1], match: "x" }, end); }
+    return exec(c, args);
+  };
+  const v = new H.HistoryView(fakeCx());
+  v.scope = "folder";
+  v.input.set_value("orm");
+  await v.search(fakeCx(), "orm");
+  assert.equal(v.foundFor("orm"), true);
+  fake.spaces = [space("sp2", { folder: "/w/api", tabs: [] })];
+  assert.equal(v.foundFor("orm"), false, "another folder: not this search");
+  assert.equal(v.shown().length, 0, "the old folder's results are not shown");
+  await v.search(fakeCx(), "orm");
+  assert.deepEqual(asked, ["/w/docs", "/w/api"]);
 });

@@ -109,9 +109,13 @@ fn window(o: Option<&Value>, minutes: i64, used_key: &str, now: i64) -> Option<U
     let o = o?.as_object()?;
     let used = number(o.get(used_key))?.clamp(0.0, 100.0);
     let resets_at = number(o.get("resets_at")).map(|d| d as i64).filter(|t| *t > 0);
-    // A window whose reset time has passed says nothing about the new window.
-    if resets_at.is_some_and(|t| t <= now) || minutes <= 0 {
+    if minutes <= 0 {
         return None;
+    }
+    // A window whose reset time has passed has started again: nothing of it is used yet, and when it starts
+    // again next is not known until the provider says (the Mac app's rule too).
+    if resets_at.is_some_and(|t| t <= now) {
+        return Some(UsageWindow { minutes, used: 0.0, resets_at: None });
     }
     Some(UsageWindow { minutes, used, resets_at })
 }
@@ -352,7 +356,7 @@ mod tests {
         assert!(claude_windows(br#"{"session_id":"s"}"#, NOW).is_empty(), "an API key session has none");
         assert!(claude_windows(b"not json", NOW).is_empty());
         let j = format!(r#"{{"rate_limits":{{"five_hour":{{"used_percentage":90,"resets_at":{}}},"seven_day":{{"used_percentage":140}}}}}}"#, NOW - 1);
-        assert_eq!(claude_windows(j.as_bytes(), NOW), vec![UsageWindow { minutes: 10_080, used: 100.0, resets_at: None }], "a window past its reset is dropped; over 100 is 100");
+        assert_eq!(claude_windows(j.as_bytes(), NOW), vec![UsageWindow { minutes: 300, used: 0.0, resets_at: None }, UsageWindow { minutes: 10_080, used: 100.0, resets_at: None }], "a window past its reset has started again: none used, next reset unknown; over 100 is 100");
         let j = r#"{"rate_limits":{"five_hour":{"resets_at":1},"spend_limit":{"used_percentage":3}}}"#;
         assert!(claude_windows(j.as_bytes(), NOW).is_empty(), "no used_percentage, and a spend limit is not a window");
     }
@@ -381,7 +385,8 @@ mod tests {
     #[test]
     fn codex_leaves_out_other_lines() {
         assert!(codex_windows(&rollout(Some("codex_bengalfox"), (9.0, 300, NOW + 600), None), NOW).is_none(), "one model's own limit");
-        assert!(codex_windows(&rollout(Some("codex"), (9.0, 300, NOW - 5), None), NOW).is_none(), "past its reset");
+        let (v, _) = codex_windows(&rollout(Some("codex"), (9.0, 300, NOW - 5), None), NOW).unwrap();
+        assert_eq!(v, vec![UsageWindow { minutes: 300, used: 0.0, resets_at: None }], "past its reset: started again, all of it left");
         assert!(codex_windows(r#"{"type":"event_msg","payload":{"type":"agent_message","message":"\"rate_limits\""}}"#, NOW).is_none());
         assert!(codex_windows(r#"{"payload":{"type":"token_count","rate_limits":null}}"#, NOW).is_none());
     }

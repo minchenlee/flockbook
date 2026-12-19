@@ -27,7 +27,7 @@ struct SidebarView: View {
             case .inbox: model.screen = .inbox
             case .overview: model.screen = .overview
             case .history: model.screen = .history
-            case .search: model.screen = .search
+            case .search: model.paletteOpen = true
             case .settings: model.showSettings()
             case .workspace(let id):
                 if id == model.workspace?.id { model.screen = .tab } else { model.select(workspace: id) }
@@ -112,7 +112,11 @@ struct SidebarView: View {
                 navRow("Needs you", "tray", .inbox, badge: model.allBlocked.count)
                 navRow("Overview", "square.grid.2x2", .overview)
                 if historyOn { navRow("History", "clock.arrow.circlepath", .history) }
-                navRow("Search", "magnifyingglass", .search)
+                // Search is the command palette (⌘K), as in the Herdr mod: a dialog over the window, not a screen.
+                Button { model.paletteOpen = true } label: { SidebarLine(title: "Search", symbol: "magnifyingglass") }
+                    .buttonStyle(.plain)
+                    .help("Jump to a tab, a workspace, a conversation or a command (⌘K)")
+                    .probe { ChromeProbe.rows["Search"] = $0 }
             }
             Section {
                 // The header is a row (not a section header): it gets the rows' own leading and trailing edges, so

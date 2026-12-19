@@ -12,7 +12,9 @@ export const KEY_QUOTA = "flockbook.quota";        // { on, by: { agent: quota l
 const KEY_AT = "flockbook.quota.at";               // when a copy of this mod last asked (ms): the copies take turns
 const KEY_TOLD = "flockbook.quota.told";           // { "agent/minutes": { level, resets_at } }: the notices shown
 export const QUOTA_MS = 60_000;
-export const STALE_S = 600;                        // a reading older than this is marked as old
+export const STALE_S = 600;                        // a status line reading older than this is marked as old
+// Codex writes its numbers only while it runs: an hour-old reading is as good as it gets, so it is old only then.
+export const STALE_ROLLOUT_S = 3600;
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 const WEEK = 10080, FIVE_H = 300;
 
@@ -31,7 +33,14 @@ export function ageOf(line, now = Date.now()) {
   const got = shared(KEY_QUOTA)?.got ?? now;
   return (line?.age ?? 0) + Math.max(0, Math.round((now - got) / 1000));
 }
-export const stale = (line, now = Date.now()) => ageOf(line, now) > STALE_S;
+export const staleAfter = (line) => (line?.source === "rollout" ? STALE_ROLLOUT_S : STALE_S);
+export const stale = (line, now = Date.now()) => ageOf(line, now) > staleAfter(line);
+// The line for an agent's account as agents() describes it, with a reading or not (null: not Claude Code or Codex,
+// or the helper found no such account).
+export function lineFor(agent) {
+  const key = agent?.program?.key;
+  return (key && quotaLines().find((l) => l.agent === key)) || null;
+}
 
 let busy = false;
 export const forgetQuota = () => { busy = false; };
@@ -53,14 +62,16 @@ export async function pollQuota(cx, force = false, now = Date.now()) {
 }
 
 // The low-quota notice: once for each level (20, 10, 5% left) of a window, until that window starts again.
-// Not for a reading that is old. Off in the settings: no notice.
-export function tell(by) {
+// An old reading still tells, while its window has not started again: until then the use can only have grown, so
+// "12% left" is still true or less (Codex writes its numbers only while it runs). Off in the settings: no notice.
+export function tell(by, now = Date.now()) {
   if (setting("quota_notice") !== "on") return;
   const told = { ...(shared(KEY_TOLD) ?? {}) };
   let changed = false;
   for (const line of Object.values(by)) {
-    if ((line.age ?? 0) > STALE_S) continue;
+    const old = (line.age ?? 0) > staleAfter(line);
     for (const w of line.windows ?? []) {
+      if (old && !(w.resets_at && w.resets_at * 1000 > now)) continue;
       const k = `${line.agent}/${w.minutes}`, was = told[k];
       const fresh = !was || was.resets_at !== (w.resets_at ?? null);
       if (w.level == null) { if (was && fresh) { delete told[k]; changed = true; } continue; }
@@ -109,7 +120,7 @@ export function rings(t, line, size = 18, now = Date.now()) {
 export function quotaText(line) {
   if (!line) return "";
   if (!line.windows?.length) {
-    return line.why === "statusline-off" ? "not turned on (Claude Code reports its limits through Flockbook's status line command, which the Mac app sets up)" : "no reading yet";
+    return line.why === "statusline-off" ? "not turned on (Claude Code tells its limits only to a status line command: click the usage rings in the top bar, then Turn on)" : "no reading yet";
   }
   return [...line.windows].sort((a, b) => a.minutes - b.minutes).map((w) => `${w.label} ${w.left}% left`).join(" · ");
 }
@@ -157,16 +168,36 @@ export function pinnedLine(agent) {
   if (!lines.length) return null;
   const pin = setting("quota_pin");
   if (pin !== "auto") return lines.find((l) => l.agent === pin) ?? null;
-  return quotaFor(agent) ?? quotaShown()[0] ?? lines[0];
+  // The shown agent's own account, even with no reading (empty rings): never another account's numbers on its tab.
+  return lineFor(agent) ?? quotaShown()[0] ?? lines[0];
 }
 
 // The bar's width in px: what the card's width leaves beside the label, the number and the time (a mod sets widths in px).
-const CARD_W = 300, BAR_W = 118, LEGEND_H = 18;
+const CARD_W = 300, BAR_W = 118, LEGEND_H = 18, TURN_ON_H = 52;
+// Claude Code without Flockbook's status line: the card offers to turn it on (the helper's `statusline on`).
+export const canTurnOn = (l) => l?.agent === "claude" && l.why === "statusline-off" && !l.windows?.length;
+const KEY_TURNING = "flockbook.quota.turning";      // { busy, error, done }: the card's Turn on
+// Turns Flockbook's status line on for Claude Code: the helper writes its wrapper and puts it in Claude Code's
+// settings (a backup first; the person's own line still shows). Then the numbers come with Claude Code's next reply.
+export async function turnOnStatusLine(cx) {
+  if (shared(KEY_TURNING)?.busy) return;
+  setShared(KEY_TURNING, { busy: true }); cx?.notify?.();
+  try {
+    if (!(await sidecar.hasCommand("statusline"))) { setShared(KEY_TURNING, { error: "Update the Flockbook helper first (Flockbook settings, Helper)." }); return; }
+    const r = await sidecar.statusline("on");
+    const st = r.lines?.find((l) => l.type === "statusline");
+    if (r.error || !st) { setShared(KEY_TURNING, { error: r.error?.message ?? "It could not be turned on." }); return; }
+    setShared(KEY_TURNING, { done: true, backup: st.backup ?? null });
+    notify({ title: "Claude Code's usage is on", body: "The numbers show after Claude Code's next reply. Your own status line still shows.", level: "info", timeout: 6000 });
+    await pollQuota(cx, true);
+  } finally { if (shared(KEY_TURNING)?.busy) setShared(KEY_TURNING, null); cx?.notify?.(); }
+}
 // The card's height for what it lists: a header, each account (its name, a row for each window, a row for each
 // model's own limit or a line of why there is none), and the "follow the shown agent" row.
 export function cardHeight(lines = quotaLines()) {
   const rows = (l) => (l.windows?.length ? l.windows.length : 1) + (l.models ?? []).reduce((n, m) => n + 1 + (m.windows?.length ?? 0), 0);
-  return 12 + 30 + LEGEND_H + lines.reduce((h, l) => h + 34 + rows(l) * 22 + 12, 0) + 9 + 30 + 8;
+  const fix = (l) => (canTurnOn(l) ? TURN_ON_H : 0);
+  return 12 + 30 + LEGEND_H + lines.reduce((h, l) => h + 34 + rows(l) * 22 + fix(l) + 12, 0) + 9 + 30 + 8;
 }
 // Opens the card under the pointer: every account and every model's own limit, and which one is pinned.
 export function openQuotaCard() {
@@ -175,14 +206,17 @@ export function openQuotaCard() {
 
 // The top bar's mark: the rings of one account (pinnedLine). A click opens the card with all of them. Null while
 // the setting is off or the helper found no account.
+// The account's short name beside the rings, so a ring that follows the tab says whose it is.
+export const SHORT = { claude: "Claude", codex: "Codex" };
 export function quotaMark(t, agent, now = Date.now()) {
   const line = pinnedLine(agent);
   if (!line) return null;
-  return div().id("quota-mark").size(30).flex_none().flex().items_center().justify_center().rounded(15)
+  return h_flex().id("quota-mark").h(30).px(6).gap(5).flex_none().items_center().rounded(15)
     .hover((s) => s.bg(t.hover)).tooltip(`${quotaTip(line, now)}. Click for all`)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation?.())
     .on_click(() => openQuotaCard())
-    .child(rings(t, line, 18, now));
+    .child(rings(t, line, 18, now))
+    .child(div().id("quota-mark-name").text_size(11).text_color(t.muted).child(SHORT[line.agent] ?? line.agent));
 }
 
 // The card (the "quota" view, a popup): a block for each account with its rings, a bar for each window (the share
@@ -220,10 +254,22 @@ export class QuotaCard {
             .child((NAMES[l.agent] ?? l.agent) + oldText(l, now)))
           .child(pinButton(`pin-${l.agent}`, pin === l.agent, l.agent)));
       if (l.windows?.length) el.children([...l.windows].sort((a, b) => a.minutes - b.minutes).map((w) => bar(`bar-${l.agent}-${w.minutes}`, w, old)));
-      else el.child(div().h(22).text_size(11.5).text_color(t.muted).truncate().child(l.why === "statusline-off" ? "Not turned on: needs Flockbook's status line" : "No reading yet"));
+      else el.child(div().h(22).text_size(11.5).text_color(t.muted).truncate().child(l.why === "statusline-off" ? "Off: Claude Code tells its limits to a status line only" : "No reading yet"));
+      if (canTurnOn(l)) {
+        const st = shared(KEY_TURNING) ?? {};
+        el.child(v_flex().id("quota-turn-on").h(TURN_ON_H).gap(4).justify_center()
+          .child(h_flex().gap(8).items_center()
+            .child(div().id("quota-turn-on-btn").h(24).px(10).flex().items_center().rounded(12).text_size(11.5)
+              .text_color(t.background).bg(t.accent).when(!st.busy, (b) => b.hover((x) => x.opacity(0.85)))
+              .tooltip("Puts Flockbook's status line in Claude Code's settings (~/.claude/settings.json, a backup first). Your own status line still shows.")
+              .on_click((_e, cx) => cx?.spawn?.((cx) => turnOnStatusLine(cx))).child(st.busy ? "Turning on…" : "Turn on"))
+            .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child("Your own status line stays")))
+          .child(div().truncate().text_size(11).text_color(st.error ? t.blocked : t.muted)
+            .child(st.error ?? (st.done ? "On. Numbers show after Claude Code's next reply." : "Numbers show after Claude Code's next reply"))));
+      }
       for (const m of l.models ?? []) {
         el.child(div().h(22).flex().items_center().text_size(11.5).text_color(t.muted).truncate().child(m.name ?? m.id));
-        el.children((m.windows ?? []).map((w) => bar(`bar-${l.agent}-${m.id}-${w.minutes}`, w, (m.age ?? 0) > STALE_S)));
+        el.children((m.windows ?? []).map((w) => bar(`bar-${l.agent}-${m.id}-${w.minutes}`, w, (m.age ?? 0) > staleAfter(l))));
       }
       return el;
     };
@@ -232,12 +278,12 @@ export class QuotaCard {
       .child(h_flex().h(30).items_center()
         .child(div().flex_1().text_size(13.5).font_semibold().text_color(t.foreground).child("Usage left"))
         .child(div().text_size(11).text_color(t.muted).child("as each provider reports it")))
-      .child(div().id("quota-legend").h(LEGEND_H).truncate().text_size(11).text_color(t.muted).child("Each bar: what is left of a limit · time: until it starts again"))
+      .child(div().id("quota-legend").h(LEGEND_H).truncate().text_size(11).text_color(t.muted).child("Bar: what is left · time: until it starts again"))
       .children(lines.map(block))
       .when(!lines.length, (el) => el.child(div().py(8).text_size(12).text_color(t.muted).child("No Claude Code or Codex account was found on this computer.")))
       .child(div().h(1).my(4).bg(t.border))
       .child(h_flex().id("pin-auto-row").h(30).gap(8).items_center()
-        .child(div().flex_1().text_size(12).text_color(t.muted).child("Top bar: the account of the agent on screen"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child("Top bar: the agent on screen").tooltip("The top bar shows the account of the agent on screen"))
         .child(pinButton("pin-auto", pin === "auto", "auto")));
   }
 }

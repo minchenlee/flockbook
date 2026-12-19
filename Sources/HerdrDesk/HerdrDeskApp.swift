@@ -318,7 +318,6 @@ struct DeskCommands: Commands {
             Button("History") { if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { model.screen = .history } }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
             Button("Command Palette…") { model.paletteOpen.toggle() }.keyboardShortcut("k")
-            Button("Search…") { model.screen = .search }
             Button("Needs You") { model.screen = .inbox }.keyboardShortcut("i", modifiers: [.command, .shift])
             Button("Resources") { model.toggleResources() }.keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
