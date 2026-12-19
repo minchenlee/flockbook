@@ -5,10 +5,10 @@ import { v_flex, h_flex } from "gpui-base";
 import { theme, spaces, run, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
 import { KEY_SIDE_W } from "./resources.js";
 import { openMenu, spaceItems } from "./menu.js";
-import { needing, showNeeds, showOverview, showSettings, shownScreen, icon, showSpace, toggleSidebar, sidebarShown, peekClosed, PEEK_W, PEEK_GAP, SPRING } from "./state.js";
+import { needing, showNeeds, showOverview, showHistory, showSettings, shownScreen, icon, showSpace, toggleSidebar, sidebarShown, peekClosed, PEEK_W, PEEK_GAP, SPRING } from "./state.js";
 import { statusMark, lightsRoom, BAR_H } from "./top.js";
 import { updateLine } from "./settings.js";
-import { updateSeen } from "./config.js";
+import { updateSeen, setting } from "./config.js";
 import { dragger, dropPlace } from "./drag.js";
 
 // The workspace being dragged up or down (drag.js): one at a time, so the docked and the floating
@@ -121,6 +121,7 @@ export class SideView {
       .child(row("side-new", "plus", "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .child(row("side-needs", "bell", "Needs you", () => showNeeds(), badge, screen === "needs"))
       .child(row("side-overview", "grid", "Overview", () => showOverview(), null, screen === "overview"))
+      .when(setting("history") === "on", (el) => el.child(row("side-history", "message", "History", () => showHistory(), null, screen === "history")))
       .child(h_flex().mt(14).mb(2).px(10).items_center()
         .child(div().flex_1().text_size(11.5).font_semibold().text_color(t.muted).child("Workspaces"))
         .child(div().id("space-new").size(20).rounded(5).flex().items_center().justify_center().text_color(t.muted)

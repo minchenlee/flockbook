@@ -39,4 +39,5 @@ pub mod terminal;
 pub mod resolver;
 pub mod session_log;
 pub mod statusline;
+pub mod usage;
 pub use terminal::TerminalFrame;

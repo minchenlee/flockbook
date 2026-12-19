@@ -110,7 +110,7 @@ import SwiftUI
             }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        step("Down arrow in the sidebar moves Overview -> Search (\(model.screen))", model.screen == .search)
+        step("Down arrow in the sidebar moves Overview -> History, the row under it (\(model.screen))", model.screen == .history)
         model.screen = .tab
         // Workspace rows: the name first, one summary at the end.
         func ws(_ label: String, _ st: [AgentStatus]) -> Workspace {

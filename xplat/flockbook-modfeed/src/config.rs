@@ -24,11 +24,17 @@ pub struct Config {
     pub summary_by: String,
     /// `summary_model`: the model for a chosen program; None: that program's default (summary.rs).
     pub summary_model: Option<String>,
+    /// `quota: "off"`: `quota` reads nothing. On unless set to off.
+    pub quota: bool,
+    /// `history: "off"`: `history` and `history-show` read nothing. On unless set to off.
+    pub history: bool,
+    /// `pr_status: "off"`: `pr-status` runs nothing. On unless set to off.
+    pub pr_status: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { check_updates: true, remote_never: false, phone_user: String::new(), phone_port: 8787, phone_read_only: false, summaries: false, summary_by: "own".into(), summary_model: None }
+        Config { check_updates: true, remote_never: false, phone_user: String::new(), phone_port: 8787, phone_read_only: false, summaries: false, summary_by: "own".into(), summary_model: None, quota: true, history: true, pr_status: true }
     }
 }
 
@@ -56,6 +62,9 @@ pub fn parse(text: &str) -> Config {
         summaries: m.get("summaries").and_then(Value::as_str) == Some("on"),
         summary_by: m.get("summary_by").and_then(Value::as_str).filter(|b| crate::summary::PROGRAMS.contains(b)).unwrap_or("own").to_string(),
         summary_model: m.get("summary_model").and_then(Value::as_str).and_then(crate::summary::model_name),
+        quota: m.get("quota").and_then(Value::as_str) != Some("off"),
+        history: m.get("history").and_then(Value::as_str) != Some("off"),
+        pr_status: m.get("pr_status").and_then(Value::as_str) != Some("off"),
     }
 }
 
@@ -97,6 +106,8 @@ mod tests {
         assert_eq!((c.summary_by.as_str(), c.summary_model.as_deref()), ("codex", Some("gpt-x-mini")));
         let c = parse(r#"{"summary_by": "bash", "summary_model": "--help"}"#);
         assert_eq!((c.summary_by.as_str(), c.summary_model), ("own", None), "not a program, not a model name: the defaults");
+        assert!(!parse(r#"{"quota": "off"}"#).quota);
+        assert!(parse(r#"{"quota": "on"}"#).quota && parse(r#"{"quota": false}"#).quota, "only the word off turns it off");
         assert_eq!(parse(r#"{"phone_port": 0}"#).phone_port, 8787);
         assert_eq!(parse(r#"{"phone_port": 70000}"#).phone_port, 8787);
         assert_eq!(parse(r#"{"phone_port": "9000"}"#).phone_port, 8787);
