@@ -9,7 +9,7 @@ export const NOTES = "docs/release-notes/next.md";
 export const SKIP_LABEL = "no-release-note";
 
 // Code a person sees or runs: the mod, its layouts, themes and keys, the Mac app, the helpers that ship, the phone
-// page. Tests, checks, docs, CI and the gallery copies under herdr-mods/ (synced from herdr-app/mods) are not.
+// page. Tests, checks, docs and CI are not.
 const PRODUCT = [
   /^herdr-app\/(mods|layouts|themes)\//,
   /^herdr-app\/keys\.json$/,
