@@ -177,8 +177,8 @@ public enum History {
     }
 
     /// `list`, and how many logs there are in all (`more`: the list stopped at `limit` with older ones left).
-    public static func listing(claudeProjects: String, codexSessions: String, folder: String? = nil, limit: Int = defaultLimit) -> (sessions: [HistorySession], more: Bool) {
-        let files = allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions)
+    public static func listing(claudeProjects: String, codexSessions: String, folder: String? = nil, agent: String? = nil, limit: Int = defaultLimit) -> (sessions: [HistorySession], more: Bool) {
+        let files = allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions).filter { agent == nil || $0.agent == agent }
         let want = trimmed(folder)
         let budget = want != nil ? limit * 3 + 50 : limit + 50
         var out: [HistorySession] = []
@@ -210,18 +210,21 @@ public enum History {
         if need.isEmpty { return true }
         guard let data = FileManager.default.contents(atPath: path) else { return false }
         let text = String(decoding: data, as: UTF8.self).lowercased()
-        return need.allSatisfy { text.contains($0) }
+        // The log is JSON: a quote or a backslash in what was written stands there with a backslash before it.
+        return need.allSatisfy { w in
+            text.contains(w) || text.contains(w.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))
+        }
     }
 
     /// The conversations, newest first, that have every typed word in their title, folder, id, agent name or text,
     /// searched in all logs (not only the newest `limit`); at most `limit`. Stops early when `cancelled` says so.
-    public static func search(claudeProjects: String, codexSessions: String, folder: String? = nil, typed: String, limit: Int = defaultLimit,
+    public static func search(claudeProjects: String, codexSessions: String, folder: String? = nil, agent: String? = nil, typed: String, limit: Int = defaultLimit,
                               cancelled: () -> Bool = { false }) -> [HistorySession] {
         let w = words(typed)
-        if w.isEmpty { return list(claudeProjects: claudeProjects, codexSessions: codexSessions, folder: folder, limit: limit) }
+        if w.isEmpty { return listing(claudeProjects: claudeProjects, codexSessions: codexSessions, folder: folder, agent: agent, limit: limit).sessions }
         let want = trimmed(folder)
         var out: [HistorySession] = []
-        for f in allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions) {
+        for f in allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions) where agent == nil || f.agent == agent {
             if cancelled() { break }
             guard logHas(w, path: f.path, agent: f.agent), let s = session(f) else { continue }
             if let want, s.cwd != want { continue }

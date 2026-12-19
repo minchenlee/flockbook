@@ -32,7 +32,7 @@ struct HistoryView: View {
     /// folder or id match.
     private var shown: [HistorySession] {
         let base = typed.trimmingCharacters(in: .whitespaces).isEmpty ? sessions : found ?? History.filtered(sessions, typed: typed)
-        return agentOnly.map { a in base.filter { $0.agent == a } } ?? base
+        return agentOnly.map { a in base.filter { $0.agent == a } } ?? base   // the readers already took only that agent
     }
     private var current: HistorySession? { shown.first { $0.id == picked } ?? shown.first }
 
@@ -51,24 +51,24 @@ struct HistoryView: View {
         }
         .padding(.top, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .task(id: "\(on) \(folderOnly) \(folderOnly ? folder ?? "" : "")") {
+        .task(id: "\(on) \(folderOnly) \(folderOnly ? folder ?? "" : "") \(agentOnly ?? "")") {
             guard on else { return }
             while !Task.isCancelled {
                 let want = folderOnly ? folder : nil
-                if folderOnly, want == nil { sessions = []; more = false } else { (sessions, more) = await Self.listing(folder: want) }
+                if folderOnly, want == nil { sessions = []; more = false } else { (sessions, more) = await Self.listing(folder: want, agent: agentOnly) }
                 loaded = true
                 try? await Task.sleep(for: .seconds(30))
             }
         }
         // A search reads every log (the conversations' text too), a moment after the typing stops.
-        .task(id: "\(typed) \(folderOnly) \(folderOnly ? folder ?? "" : "")") {
+        .task(id: "\(typed) \(folderOnly) \(folderOnly ? folder ?? "" : "") \(agentOnly ?? "")") {
             let q = typed.trimmingCharacters(in: .whitespaces)
             found = nil
             guard on, !q.isEmpty else { searching = false; return }
             try? await Task.sleep(for: .milliseconds(350))
             if Task.isCancelled { return }
             searching = true
-            let r = await Self.search(q, folder: folderOnly ? folder : nil)
+            let r = await Self.search(q, folder: folderOnly ? folder : nil, agent: agentOnly)
             if Task.isCancelled { return }
             found = r; searching = false
         }
@@ -88,15 +88,15 @@ struct HistoryView: View {
         }
     }
 
-    nonisolated static func listing(folder: String?) async -> (sessions: [HistorySession], more: Bool) {
+    nonisolated static func listing(folder: String?, agent: String?) async -> (sessions: [HistorySession], more: Bool) {
         await Task.detached(priority: .userInitiated) {
-            History.listing(claudeProjects: SessionLog.defaultDir(agent: "claude"), codexSessions: SessionLog.defaultDir(agent: "codex"), folder: folder)
+            History.listing(claudeProjects: SessionLog.defaultDir(agent: "claude"), codexSessions: SessionLog.defaultDir(agent: "codex"), folder: folder, agent: agent)
         }.value
     }
-    nonisolated static func search(_ typed: String, folder: String?) async -> [HistorySession] {
+    nonisolated static func search(_ typed: String, folder: String?, agent: String?) async -> [HistorySession] {
         let task = Task.detached(priority: .userInitiated) {
             History.search(claudeProjects: SessionLog.defaultDir(agent: "claude"), codexSessions: SessionLog.defaultDir(agent: "codex"),
-                           folder: folder, typed: typed, cancelled: { Task.isCancelled })
+                           folder: folder, agent: agent, typed: typed, cancelled: { Task.isCancelled })
         }
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
@@ -115,7 +115,7 @@ struct HistoryView: View {
             if searching { return "Searching…" }
             return shown.count == 1 ? "1 found" : "\(shown.count) found"
         }
-        if more && agentOnly == nil { return "Newest \(shown.count)" }
+        if more { return "Newest \(shown.count)" }
         return shown.count == 1 ? "1 conversation" : "\(shown.count) conversations"
     }
 

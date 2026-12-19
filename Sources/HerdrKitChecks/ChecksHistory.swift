@@ -60,6 +60,9 @@ func checksHistory() {
           "history search: case ignored; the agent's name counts")
     check(found("login release").isEmpty && found("zzz").isEmpty, "history search: every word must be in the same conversation")
     check(found("login", folder: "/w/docs").isEmpty && found("notes", folder: "/w/docs") == ["0199-bbbb"], "history search: one folder's only")
+    check(found("\"login\"").isEmpty && History.search(claudeProjects: claude, codexSessions: codex, agent: "codex", typed: "w", limit: 1).map(\.sessionID) == ["0199-bbbb"]
+          && History.listing(claudeProjects: claude, codexSessions: codex, agent: "codex", limit: 1).sessions.map(\.sessionID) == ["0199-bbbb"],
+          "history search: one agent's only, taken before the limit")
     check(found("", limit: 1).count == 1 && found("w", limit: 1).count == 1, "history search: the limit; nothing typed lists")
 
     if let c = all.first, let x = all.last {

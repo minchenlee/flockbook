@@ -12,6 +12,13 @@ struct InboxView: View {
             ContentUnavailableView {
                 Label { Text("All clear") } icon: { Image(systemName: "checkmark.circle").foregroundStyle(.green) }
             } description: { Text("No agent is waiting for you.") }
+        } else if items.count == 1, case let (ws, t)? = items.first {
+            // One agent waits: its card alone, in the middle of the screen. A list of one beside it is only noise.
+            ViewThatFits(in: .vertical) {
+                detailBody(ws, t, t.primaryAgent).frame(maxWidth: .infinity, maxHeight: .infinity)
+                OptionalScroll { detailBody(ws, t, t.primaryAgent) }
+            }
+            .task(id: t.id) { await model.watchPrompts(tabId: t.id) }
         } else {
             HStack(spacing: 0) {
                 list(items).frame(width: 340)

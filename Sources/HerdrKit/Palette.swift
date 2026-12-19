@@ -40,7 +40,6 @@ public enum Palette {
         Command(id: "terminal", title: "Agent's terminal", keys: "⌃`"),
         Command(id: "sidebar", title: "Show or hide the sidebar", keys: "⌘B"),
         Command(id: "find", title: "Find in chat", keys: "⌘F"),
-        Command(id: "search", title: "Search tabs and agents", keys: ""),
         Command(id: "settings", title: "Settings", keys: "⌘,"),
         Command(id: "new-tab", title: "New tab", keys: "⌘T"),
         Command(id: "shortcuts", title: "Keyboard shortcuts", keys: "⌘/"),

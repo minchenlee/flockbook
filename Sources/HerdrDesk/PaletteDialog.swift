@@ -8,7 +8,6 @@ extension AppModel {
         case "needs": screen = .inbox
         case "overview": screen = .overview
         case "history": if AppDefaults.store.object(forKey: History.onKey) as? Bool ?? true { screen = .history }
-        case "search": screen = .search
         case "resources": toggleResources()   // it goes to the tab screen itself, and keeps an open panel open
         case "terminal": screen = .tab; showTerminal = true
         case "sidebar": toggleSidebar()
@@ -44,7 +43,9 @@ struct PaletteDialog: View {
             for tab in ws.tabs {
                 let agent = tab.primaryAgent?.name
                 let title = Self.tabTitle(tab)
-                let sub = [Monogram.displayName(ws.label), agent == title ? nil : agent].compactMap { $0 }.joined(separator: " · ")
+                // The workspace, the agent's program and its folder: a few letters of any of them find the tab.
+                let folder = tab.panes.first.map { History.shortFolder($0.cwd) }
+                let sub = [Monogram.displayName(ws.label), agent == title ? nil : agent, folder].compactMap { $0 }.joined(separator: " · ")
                 out.append(Row(entry: Palette.Entry(id: "tab-\(tab.id)", kind: .tab, title: title, sub: sub), status: tab.status,
                                go: { model.select(tab: tab, in: ws) }))
             }
