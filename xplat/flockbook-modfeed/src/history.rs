@@ -269,8 +269,8 @@ fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> 
     // Words with a quote or a backslash are written escaped in the log: no quick look at the raw line for them.
     let raw_ok = left.iter().all(|w| !w.contains(['"', '\\']));
     let mut first: Option<String> = None;
-    // A line that is not UTF-8 is skipped; the rest are still searched.
-    for l in r.lines().filter_map(Result::ok) {
+    // A line that is not UTF-8 is skipped and the rest are still searched; a read error ends the search.
+    for l in r.split(b'\n').map_while(Result::ok).filter_map(|b| String::from_utf8(b).ok()) {
         if raw_ok {
             let low = l.to_lowercase();
             if !left.iter().any(|w| low.contains(w.as_str())) {
