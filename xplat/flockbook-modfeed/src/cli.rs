@@ -83,6 +83,22 @@ fn opt_in(args: &[String], name: &str, text: Option<usize>) -> Option<String> {
     args.get(i + 1).cloned()
 }
 
+/// `flockbook-modfeed --help`: plain text for a person.
+pub const HELP: &str = "\
+flockbook-modfeed: the helper of Flockbook for the Herdr app.
+
+For you:
+  install      Install or update the Flockbook layout, mod, themes, keys and helper (install --help)
+  uninstall    Remove Flockbook from the herdr-app home (uninstall --help)
+  --version    Print the Flockbook version
+  --help       This text
+
+For the mod (JSON Lines on stdout, docs/protocol.md in the mod folder):
+  version, feed, status, card, approve, answer, send, paste-image, helper, update-check, queue,
+  phone, commands, glance, summary, summary-models, summary-usage, resources, open-check, search,
+  picture, serve
+";
+
 pub fn run(argv: &[String]) -> String {
     let cmd = argv.first().cloned().unwrap_or_default();
     let args: Vec<String> = argv.iter().skip(1).cloned().collect();
@@ -539,7 +555,7 @@ pub fn run(argv: &[String]) -> String {
             }
         }
         // `queue` is serve's own, not offered to the mod.
-        _ => r.fail("usage", "commands: version, feed, status, card, approve, answer, send, resources, open-check, search"),
+        _ => r.fail("usage", "unknown command; flockbook-modfeed --help lists them"),
     }
 }
 

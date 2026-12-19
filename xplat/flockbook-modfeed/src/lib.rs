@@ -28,4 +28,5 @@ pub mod statusline;
 pub mod summary;
 pub mod tail;
 pub mod phone;
+pub mod uninstall;
 pub mod update;
