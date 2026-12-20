@@ -314,8 +314,11 @@ public enum History {
         var match: String?
         let base = data.startIndex
         for st in starts.sorted() {
+            // With the record after it: Claude Code's words logged as thinking show as text only once the tool call
+            // of the same message follows.
             let end = low[st...].firstIndex(of: nl) ?? low.count
-            let texts = messageTexts(data[(base + st)..<(base + end)])
+            let next = end < low.count ? low[(end + 1)...].firstIndex(of: nl) ?? low.count : end
+            let texts = messageTexts(data[(base + st)..<(base + next)])
             for t in texts {
                 let l = t.lowercased()
                 left.removeAll { w in
