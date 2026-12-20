@@ -82,8 +82,9 @@ export function snippetParts(text, words, PRE = 24) {
   let at = -1, len = 0;
   for (const w of words) { const i = low.indexOf(w); if (i >= 0 && (at < 0 || i < at)) { at = i; len = w.length; } }
   if (at < 0) return { pre: "", hit: "", post: t };
-  const pre = t.slice(0, at);
-  return { pre: pre.length > PRE ? `…${pre.slice(-PRE).trimStart()}` : pre, hit: t.slice(at, at + len), post: t.slice(at + len) };
+  const cut = t.slice(0, at), pre = cut.length > PRE ? `…${cut.slice(-PRE).trimStart()}` : cut;
+  // The spaces next to the word kept as spaces that do not collapse at the edge of their box.
+  return { pre: pre.replace(/ $/, "\u00a0"), hit: t.slice(at, at + len), post: t.slice(at + len).replace(/^ /, "\u00a0") };
 }
 
 // The conversations open in a tab now: { path → terminal } from the helper's `glance` (each agent's log on this
@@ -448,7 +449,7 @@ export class HistoryView {
         : div().id("hist-rows").flex_1().p(12).text_size(12.5).text_color(t.muted)
           .child(this.error ?? (this.searching ? "Searching messages…" : this.loaded ? (this.sessions.length || searching ? "Nothing matches." : this.scope === "folder" ? `No conversation ran in ${here ? shortFolder(here) : "this folder"}.` : "No Claude Code or Codex conversation was found on this computer.") : "Reading…")))
       .child(h_flex().id("hist-keys").h(26).px(14).gap(12).items_center().flex_none().border_t(1).border_color(t.border).text_size(11).text_color(t.dim ?? t.muted)
-        .child("↑↓ pick").child("Enter resume").child("⌘Enter fork").child("Esc back"));
+        .children(["↑↓ pick", "Enter resume", "⌘Enter fork", "Esc back"].map((k) => div().flex_none().child(k))));
   }
 
   detail(t, cx) {

@@ -209,8 +209,8 @@ test("plain helpers: project names, snippets, marks, lengths", () => {
   assert.equal(projectName("/Users/min/w/shop/"), "shop");
   assert.equal(projectName("/Users/min"), "~");
   assert.equal(projectName(null), "");
-  assert.deepEqual(snippetParts("I put it in a new worktree at ../shop", ["worktree"], 10), { pre: "…in a new ", hit: "worktree", post: " at ../shop" });
-  assert.equal(snippetParts("I put it in a new worktree", ["worktree"]).pre, "I put it in a new ");
+  assert.deepEqual(snippetParts("I put it in a new worktree at ../shop", ["worktree"], 10), { pre: "…in a new\u00a0", hit: "worktree", post: "\u00a0at ../shop" });
+  assert.equal(snippetParts("I put it in a new worktree", ["worktree"]).pre, "I put it in a new\u00a0");
   assert.deepEqual(snippetParts("no hit", ["zz"]), { pre: "", hit: "", post: "no hit" });
   assert.deepEqual(hitMarks("A worktree, two Worktrees", ["worktree"], true), [{ start: 2, end: 10, current: true }, { start: 16, end: 24, current: true }]);
   assert.equal(lengthOf(42 * 60_000), "42 min");
