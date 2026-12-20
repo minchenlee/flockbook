@@ -31,6 +31,10 @@ struct PaletteDialog: View {
     @FocusState private var focused: Bool
     @AppStorage(History.onKey, store: AppDefaults.store) private var historyOn = true
     @State private var sessions: [HistorySession] = []
+    /// The entries' ids in their order for `typed` (`reorder`).
+    @State private var order: (typed: String, ids: [String])?
+
+    static let placeholder = "Jump to a tab, a workspace, a pull request or a command"
 
     /// A row with what choosing it does.
     struct Row { let entry: Palette.Entry; let status: AgentStatus?; let go: () -> Void }
@@ -75,12 +79,26 @@ struct PaletteDialog: View {
         return out
     }
 
-    /// The rows for what is typed, under their headers' order.
+    /// The rows for what is typed, under their headers' order. The order is worked out when the typing or the
+    /// History list changes (`order`), not on every key: holding Down redraws the list many times a second.
     private func rows() -> [Row] {
         let list = all()
         var byID: [String: Row] = [:]
         for r in list where byID[r.entry.id] == nil { byID[r.entry.id] = r }
-        return Palette.grouped(list.map(\.entry), typed: typed).compactMap { byID[$0.id] }
+        let ids = order?.ids ?? Palette.grouped(list.map(\.entry), typed: typed).map(\.id)
+        return ids.compactMap { byID[$0] }
+    }
+
+    /// Works out `order` for what is typed now (a tab or workspace added while the dialog is open shows at the next key).
+    private func reorder() {
+        order = (typed, Palette.grouped(all().map(\.entry), typed: typed).map(\.id))
+    }
+
+    /// One step up or down the list (also while the key is held).
+    private func step(_ by: Int) -> KeyPress.Result {
+        let n = rows().count
+        if n > 0 { at = (min(at, n - 1) + by + n) % n }
+        return .handled
     }
 
     private func close() { model.paletteOpen = false }
@@ -118,12 +136,12 @@ struct PaletteDialog: View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Jump to a tab, a workspace, a pull request or a command", text: $typed)
+                    TextField(Self.placeholder, text: $typed)
                         .textFieldStyle(.plain).font(.title3)
                         .focused($focused)
                         .onSubmit { choose(rows.indices.contains(chosen) ? rows[chosen] : nil) }
-                        .onKeyPress(.downArrow) { if !rows.isEmpty { at = (chosen + 1) % rows.count }; return .handled }
-                        .onKeyPress(.upArrow) { if !rows.isEmpty { at = (chosen + rows.count - 1) % rows.count }; return .handled }
+                        .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in step(1) }
+                        .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in step(-1) }
                         .onKeyPress(.escape) { close(); return .handled }
                         .accessibilityLabel("Command palette")
                 }
@@ -162,8 +180,19 @@ struct PaletteDialog: View {
             .shadow(color: .black.opacity(0.25), radius: 24, y: 8)
             .padding(.top, 90)
         }
-        .onChange(of: typed) { _, _ in at = 0 }
-        .onAppear { focused = true }
+        .onChange(of: typed) { _, _ in at = 0; reorder() }
+        .onChange(of: sessions) { _, _ in reorder() }
+        .onAppear { focused = true; reorder() }
+        // The field takes the keys as soon as the dialog shows, also when a terminal or the reply box had them: once
+        // the field is in the window, and again a moment later in case the view that had the keys took them back.
+        .background(PaletteFocus(placeholder: Self.placeholder))
+        .task {
+            for wait in [0, 60, 250] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if Task.isCancelled { return }
+                focused = true
+            }
+        }
         .task {
             guard historyOn else { return }
             sessions = await HistoryView.read(folder: nil)
@@ -182,5 +211,41 @@ struct PaletteDialog: View {
         .padding(.horizontal, 10).frame(height: 30)
         .background(chosen ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .padding(.horizontal, 6)
+    }
+}
+
+/// Makes the palette's field the window's first responder when the dialog shows. SwiftUI's focus alone does not
+/// always take the keys from an AppKit view that has them (a terminal pane, the reply box).
+private struct PaletteFocus: NSViewRepresentable {
+    let placeholder: String
+
+    func makeNSView(context: Context) -> NSView { Grabber(placeholder: placeholder) }
+    func updateNSView(_ v: NSView, context: Context) {}
+
+    final class Grabber: NSView {
+        let placeholder: String
+        init(placeholder: String) { self.placeholder = placeholder; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            for wait in [0.0, 0.06, 0.25] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.grab() }
+            }
+        }
+
+        func grab() {
+            guard let w = window, let root = w.contentView, let f = Self.field(in: root, placeholder: placeholder) else { return }
+            // Already typing there: leave the caret where it is.
+            if let ed = w.firstResponder as? NSTextView, ed.delegate as? NSTextField === f { return }
+            w.makeFirstResponder(f)
+        }
+
+        static func field(in v: NSView, placeholder: String) -> NSTextField? {
+            if let f = v as? NSTextField, f.placeholderString == placeholder, f.isEditable { return f }
+            for s in v.subviews { if let f = field(in: s, placeholder: placeholder) { return f } }
+            return nil
+        }
     }
 }
