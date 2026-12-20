@@ -306,7 +306,7 @@ public enum History {
     }
 
     /// The words of a search, lowercased.
-    static func words(_ typed: String) -> [String] { typed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init) }
+    public static func words(_ typed: String) -> [String] { typed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init) }
 
     /// Does `s` have every word in its title, folder, id or agent name?
     static func matchesInfo(_ s: HistorySession, words: [String]) -> Bool {
