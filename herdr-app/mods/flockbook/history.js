@@ -428,7 +428,7 @@ export class HistoryView {
         .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.back(cx)).child(svg(icon("close")).size(11).text_color(t.muted))));
     const p = this.progress;
     return v_flex().id("hist-list").w(LIST_W).h_full().flex_none().border_r(1).border_color(t.border)
-      .child(v_flex().px(12).pt(BAR_H).pb(6).gap(8).flex_none()
+      .child(v_flex().px(12).pt(16).pb(6).gap(8).flex_none()
         .child(h_flex().items_center().gap(8)
           .child(div().id("hist-back").tooltip("Back to the chat (Esc, or ⌘⇧H again)").size(24).flex_none().flex().items_center().justify_center().rounded(6)
             .hover((x) => x.bg(t.hover)).on_click((_e, cx) => showScreen("chat")).child(svg(icon("chevron-left")).size(14).text_color(t.muted)))
@@ -519,7 +519,7 @@ export class HistoryView {
     const copied = this.copied === s.id && Date.now() - (this.copiedAt ?? 0) < COPIED_MS;
     const step = (by, cx) => { if (!hits.length) return; this.hitAt = (hitAt + by + hits.length) % hits.length; this.from = null; cx?.notify?.(); };
     return v_flex().id("hist-detail").flex_1().min_w(0).h_full()
-      .child(v_flex().px(24).pt(BAR_H).pb(12).gap(6).flex_none().border_b(1).border_color(t.border)
+      .child(v_flex().px(24).pt(16).pb(12).gap(6).flex_none().border_b(1).border_color(t.border)
         .child(div().id("hist-title").max_w(TEXT_W + 120).text_size(17).font_semibold().text_color(t.foreground).child(titleOf(s)))
         .child(div().id("hist-meta").truncate().text_size(12).text_color(t.muted).tooltip(s.cwd ?? "").child(meta.join(" · ")))
         .when(chips.length > 0, (el) => el.child(h_flex().id("hist-chips").gap(6).children(chips.map(([ic, c]) => h_flex().h(CHIP_H - 2).px(10).gap(6).items_center().rounded(14)
@@ -563,7 +563,7 @@ export class HistoryView {
         else if (k === "up" || k === "arrowup") { cx.stop_propagation?.(); this.move(-1, cx); }
         else if (k === "enter" && (m.platform || m.cmd)) { cx.stop_propagation?.(); this.forkedAt = Date.now(); this.fork(cx); }
       }))
-      .when(off, (el) => el.child(div().p(32).pt(BAR_H + 16).text_size(13).text_color(t.muted).child("History is off. To turn it on: Flockbook settings, History.")))
+      .when(off, (el) => el.child(div().p(32).text_size(13).text_color(t.muted).child("History is off. To turn it on: Flockbook settings, History.")))
       .when(!off, (el) => el.child(this.list(t)).child(this.detail(t, cx)));
   }
 }
