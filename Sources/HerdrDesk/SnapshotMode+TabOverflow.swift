@@ -74,8 +74,12 @@ extension ChromeTests {
             for w in focused ? [1600] : [1200, 1600, 2000] {
                 for side in focused ? [false] : [true, false] {
                     let tag = "\(count) tabs, \(w) wide, sidebar \(side ? "on" : "off")"
-                    host.rootView = AnyView(RootView(flat: false).environment(model).frame(width: CGFloat(w), height: 800))
+                    // The window first, then the content's width: the other way round the detail column (and so the
+                    // island's cap, AppModel.setDetailWidth) is already the wider width's while the toolbar is still the
+                    // narrower window's, NSToolbar puts the buttons into ">>" overflow, and they stay there (a real window
+                    // never runs ahead of itself like that; this made the check fail at random on each new width).
                     win.setContentSize(NSSize(width: CGFloat(w), height: 800))
+                    host.rootView = AnyView(RootView(flat: false).environment(model).frame(width: CGFloat(w), height: 800))
                     model.setSidebarVisibility(side ? .all : .detailOnly)
                     model.select(tab: first, in: ws)
                     try? await Task.sleep(for: .seconds(1.2))

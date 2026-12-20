@@ -86,6 +86,64 @@ func checksHistory() {
         check(t.turns.map(\.user) == [true, false] && t.turns.last?.text == "Done. The login works." && !t.earlier, "history: the preview's messages (\(t.turns.map(\.text)))")
     }
 
+    // Plain words in titles and match lines (the helper's `entities`, `plain_line`).
+    check(History.entities("&lt;!-- reply 1 --&gt; &amp; &#39;x&#x27; &quot;y&quot; &unknown; a & b") == "<!-- reply 1 --> & 'x' \"y\" &unknown; a & b", "history: HTML's character references are read")
+    check(History.title("&lt;!-- reply 1 --&gt;\nPlease look at the build") == "Please look at the build", "history: an escaped tag is a tag")
+    check(History.plainLine("- **分支**: 我把 `claude/pr-status` 放進 [the worktree](https://x.y/z)") == "分支: 我把 claude/pr-status 放進 the worktree",
+          "history: Markdown's marks go (\(History.plainLine("- **分支**: 我把 `claude/pr-status` 放進 [the worktree](https://x.y/z)")))")
+    check(History.plainLine("## Log 檔") == "Log 檔" && History.plainLine("#12 is merged") == "#12 is merged" && History.plainLine("1. 對，但   如果") == "對，但 如果"
+          && History.plainLine("> - [ ] __init__ stays") == "__init__ stays", "history: headings, lists and quotes; not a pull request's #")
+    check(History.snippet("…- **分支**: x…") == "…分支: x…" && History.title("**Fix** the `login`") == "Fix the login", "history: a match line and a title as plain words")
+    check(History.projectName("/Users/min/w/shop/", home: "/Users/min") == "shop" && History.projectName("/Users/min", home: "/Users/min") == "~" && History.projectName(nil) == "",
+          "history: a folder's own name")
+    check(History.length(42 * 60) == "42 min" && History.length(185 * 60) == "3 h 5 min" && History.length(30) == nil, "history: how long it went on")
+    check(History.hitRanges("A worktree, two Worktrees", words: ["worktree"]).map(\.start) == [2, 16], "history: where the words are")
+    let longText = String(repeating: "a", count: 5000) + "Worktree" + String(repeating: "b", count: 5000)
+    let cutAround = History.cut(longText, words: ["worktree"])
+    check(cutAround.contains("Worktree") && cutAround.hasPrefix("…") && cutAround.hasSuffix("…") && cutAround.count == History.showCharacters + 2,
+          "history: a long message is cut around the found word")
+    check(History.cut(longText).hasPrefix("aaa"), "history: no words: a long message is cut from its start")
+    check(History.snippet("…ts=\"true\"&gt;這邊 padding 也蠻醜&lt;/message&gt;…") == "…這邊 padding 也蠻醜…", "history: tags around a relayed message are left out of a match line")
+    check(History.withoutTags("if a > b and x < 3") == "if a > b and x < 3", "history: a < or > that is not a tag stays")
+    let pictures = History.imagesOut("[Image #4] [Image #5] this padding looks bad")
+    check(pictures.text == "this padding looks bad" && pictures.images == 2, "history: picture stand-ins are left out and counted")
+    check(History.pins(History.pinsData(all)).map(\.sessionID) == all.map(\.sessionID) && History.pins(Data()).isEmpty, "history: pins are kept and read back")
+
+    // Runs no one sat at, branches, the listing's total, the search's progress.
+    _ = write("claude/projects/-w-app/5555-eeee.jsonl", [
+        #"{"type":"user","cwd":"/w/app","entrypoint":"sdk-cli","gitBranch":"fix/orm","message":{"role":"user","content":"run the checks"}}"#,
+    ], age: 300_000)
+    _ = write("codex/sessions/2027/01/13/rollout-2027-01-13T09-00-00-0199-ffff.jsonl", [
+        #"{"timestamp":"2027-01-13T09:00:00.000Z","type":"session_meta","payload":{"id":"0199-ffff","cwd":"/w/docs","originator":"codex_exec","source":"exec","git":{"branch":"main"}}}"#,
+        #"{"timestamp":"2027-01-13T09:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"PR298 GUI I3 ended"}]}}"#,
+    ], age: 310_000)
+    let more = History.listing(claudeProjects: claude, codexSessions: codex)
+    let byID = Dictionary(uniqueKeysWithValues: more.sessions.map { ($0.sessionID, $0) })
+    check(byID["5555-eeee"]?.auto == true && byID["5555-eeee"]?.branch == "fix/orm" && byID["0199-ffff"]?.auto == true && byID["0199-ffff"]?.branch == "main"
+          && byID["1111-aaaa"]?.auto == false && byID["1111-aaaa"]?.branch == nil, "history: runs no one sat at are marked, with their branch")
+    check(more.total == 6, "history: the listing counts every log (\(more.total))")
+    var steps: [(Int, Int)] = []
+    _ = History.search(claudeProjects: claude, codexSessions: codex, typed: "release", progress: { _, read, total in steps.append((read, total)) })
+    check(steps.last.map { $0.0 == $0.1 && $0.1 == 6 } ?? false, "history search: says how far it read (\(steps))")
+
+    // The preview at a search's hit, and what is said over the messages.
+    var long = [#"{"type":"user","cwd":"/w/app","gitBranch":"main","timestamp":"2027-01-15T08:00:00Z","message":{"role":"user","content":"start"}}"#]
+    for i in 0..<100 {
+        let word = i == 20 ? " the worktree is ready" : ""
+        long.append(#"{"type":"assistant","timestamp":"2027-01-15T08:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"step \#(i)\#(word)"}]}}"#)
+        long.append(#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"\#(i % 2 == 0 ? "Bash" : "Edit")","input":{"command":"ls","file_path":"/w/app/f\#(i % 3).rs"}}]}}"#)
+    }
+    let lp = write("claude/projects/-w-app/4444-dddd.jsonl", long, age: 400_000)
+    let pv = History.preview(path: lp, agent: "claude", query: "WORKTREE")
+    let hitIndex = pv.turns.firstIndex { $0.hit }
+    check(pv.earlier && pv.later && pv.turns.filter(\.hit).count == 1 && hitIndex == History.beforeHit && pv.turns[hitIndex ?? 0].text == "step 20 the worktree is ready",
+          "history: a search's preview starts a few messages before the first hit (\(hitIndex ?? -1), \(pv.turns.first?.text ?? ""))")
+    let end = History.preview(path: lp, agent: "claude")
+    check(end.turns.last?.text == "step 99" && !end.turns.contains(where: \.hit), "history: no search: the end")
+    let inf = History.info(path: lp, agent: "claude")
+    check(inf.branch == "main" && inf.first == "start" && inf.messages == 101 && inf.edited == 3 && inf.commands == 50
+          && inf.started == Date(timeIntervalSince1970: 1_800_000_000), "history: started, branch, first words, messages, files changed, commands (\(inf))")
+
     var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC") ?? .current
     let now = Date(timeIntervalSince1970: 1_800_000_000)   // 15 Jan 2027, UTC
     check(History.day(now.addingTimeInterval(-3600), now: now, calendar: cal) == "Today" && History.day(now.addingTimeInterval(-86_400), now: now, calendar: cal) == "Yesterday",

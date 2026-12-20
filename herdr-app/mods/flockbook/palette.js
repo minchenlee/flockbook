@@ -128,21 +128,33 @@ export function grouped(list, typed) {
 }
 // What is drawn around the chosen row `at`: headers ({ head }) and rows ({ e, i }), as many as fit in the height of
 // SHOWN rows. A group's header shows whenever its first row does.
-export function windowOf(rows, at) {
+// What is drawn: headers and rows in the height of SHOWN rows. `top` (the first item drawn last time, on `.top` of
+// the result): the window stays where it was while the chosen row is in it, and moves only when the choice goes
+// past its bottom (the row then becomes the last one) or above its top. Without `top`: from the row's header down.
+export function windowOf(rows, at, top = null) {
   const items = [];
   rows.forEach((e, i) => { if (i === 0 || groupOf(rows[i - 1]) !== groupOf(e)) items.push({ head: groupOf(e) }); items.push({ e, i }); });
   if (!items.length) return [];
   const h = (x) => (x.head ? HEAD_H : ROW_H), room = SHOWN * ROW_H;
-  let from = Math.max(0, items.findIndex((x) => x.i === at)), to = from + 1, used = h(items[from]);
-  // Up to the row's header first, then down, then up again.
-  if (from > 0 && items[from - 1].head) { from--; used += HEAD_H; }
-  for (;;) {
-    if (to < items.length && used + h(items[to]) <= room) { used += h(items[to]); to++; }
-    else if (from > 0 && used + h(items[from - 1]) <= room) { from--; used += h(items[from]); }
-    else break;
+  const idx = Math.max(0, items.findIndex((x) => x.i === at));
+  const headed = (k) => (k > 0 && items[k - 1].head ? k - 1 : k);
+  const fill = (from) => { let to = from, used = 0; while (to < items.length && used + h(items[to]) <= room) { used += h(items[to]); to++; } return { from, to, used }; };
+  let from = top == null ? headed(idx) : Math.min(Math.max(0, top), items.length - 1);
+  if (idx < from) from = headed(idx);
+  let w = fill(from);
+  if (idx >= w.to) {
+    // Past the bottom: the chosen row last, as many above it as fit.
+    let f = idx + 1, used = 0;
+    while (f > 0 && used + h(items[f - 1]) <= room) { used += h(items[f - 1]); f--; }
+    w = fill(f);
   }
+  // Room left at the end of the list: more above.
+  while (w.from > 0 && w.used + h(items[w.from - 1]) <= room) { w.from--; w.used += h(items[w.from]); }
+  let to = w.to;
   if (items[to - 1]?.head) to--;   // a header alone at the end says nothing
-  return items.slice(from, to);
+  const out = items.slice(w.from, to);
+  out.top = w.from;
+  return out;
 }
 
 const KIND_ICON = { space: "grid", command: "sliders", pr: "branch", issue: "message", link: "globe", doc: "file-text", cmd: "terminal", session: "message" };
@@ -151,9 +163,10 @@ export class PaletteView {
   constructor(cx) {
     this.overlay = props()?.overlay ?? null;
     this.at = 0;
+    this.top = null;
     this.extra = [];
     this.input = InputState.new({ placeholder: "Jump to a tab, a workspace, a pull request or a command" });
-    this.input.on("change", (_e, cx) => { this.at = 0; cx.notify?.(); });
+    this.input.on("change", (_e, cx) => { this.at = 0; this.top = null; cx.notify?.(); });
     this.input.on("submit", (_e, cx) => this.go(this.rows()[this.at], cx));
     try { this.input.focus(); } catch { /* focused on the first click */ }
     // What the shown agent pointed to, from the helper (this copy of the mod has no list in memory).
@@ -202,8 +215,10 @@ export class PaletteView {
     const t = theme();
     const rows = this.rows();
     if (this.at >= rows.length) this.at = Math.max(0, rows.length - 1);
-    // The rows around the chosen one, under their headers (a mod draws no scroll position of its own here).
-    const shown = windowOf(rows, this.at);
+    // The rows around the chosen one, under their headers (a mod draws no scroll position of its own here). The
+    // window stays put until the choice reaches its edge, as a list scrolls.
+    const shown = windowOf(rows, this.at, this.top);
+    this.top = shown.top ?? null;
     const head = (name) => div().id(`pal-head-${name}`).h(HEAD_H).px(10).flex().items_end().pb(4).flex_none().text_size(11).font_semibold().text_color(t.muted).child(name);
     const mark = (e) => (e.kind === "tab" ? statusMark(e.status, t) : svg(icon(e.icon ?? KIND_ICON[e.kind] ?? "link")).size(14).text_color(t.muted));
     const row = (e, i) => h_flex().id(`pal-${e.id}`).h(ROW_H).px(10).gap(10).items_center().rounded(8).flex_none()

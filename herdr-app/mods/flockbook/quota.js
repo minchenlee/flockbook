@@ -199,10 +199,16 @@ export function cardHeight(lines = quotaLines()) {
   const fix = (l) => (canTurnOn(l) ? TURN_ON_H : 0);
   return 12 + 30 + LEGEND_H + lines.reduce((h, l) => h + 34 + rows(l) * 22 + fix(l) + 12, 0) + 9 + 30 + 8;
 }
-// Opens the card under the pointer: every account and every model's own limit, and which one is pinned.
-export function openQuotaCard() {
-  return openOverlay({ mod: "flockbook", props: { view: "quota" }, kind: "popup", at: "pointer", width: CARD_W, height: cardHeight() });
+// Opens the card: every account and every model's own limit, and which one is pinned. From the top bar's mark
+// (`pos`, the click in the window): under the bar, its right edge just past the click, as the mark is the bar's
+// last control, so it hangs below the mark like a menu and covers none of the bar. Else (the palette) at the pointer.
+export function openQuotaCard(pos = null) {
+  const at = pos && Number.isFinite(pos.x) ? { x: Math.max(8, Math.round(pos.x) + CARD_PAST - CARD_W), y: CARD_TOP } : "pointer";
+  return openOverlay({ mod: "flockbook", props: { view: "quota" }, kind: "popup", at, width: CARD_W, height: cardHeight() });
 }
+// top.js's BAR_H (56; not imported, as top.js imports this file) less a little, so the card sits just under the
+// bar's capsules; and how far its right edge goes past the click (about half the mark).
+const CARD_TOP = 52, CARD_PAST = 24;
 
 // The top bar's mark: the rings of one account (pinnedLine). A click opens the card with all of them. Null while
 // the setting is off or the helper found no account.
@@ -214,7 +220,7 @@ export function quotaMark(t, agent, now = Date.now()) {
   return h_flex().id("quota-mark").h(30).px(6).gap(5).flex_none().items_center().rounded(15)
     .hover((s) => s.bg(t.hover)).tooltip(`${quotaTip(line, now)}. Click for all`)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation?.())
-    .on_click(() => openQuotaCard())
+    .on_click((e) => openQuotaCard(e?.position ?? null))
     .child(rings(t, line, 18, now))
     .child(div().id("quota-mark-name").text_size(11).text_color(t.muted).child(SHORT[line.agent] ?? line.agent));
 }

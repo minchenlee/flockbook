@@ -145,10 +145,12 @@ export const quota = () => call("quota", []);
 // on the person's click only.
 export const statusline = (what) => call("statusline", [what]);
 // The conversations Claude Code and Codex kept on this computer, newest first (docs/protocol.md, history).
-// `folder`: only those that ran there. Refused while the setting History is off.
-export const history = (folder = null, limit = 200, query = null) => call("history", [...(folder ? ["--folder", folder] : []), "--limit", String(limit), ...(query ? ["--query", query] : [])]);
+// `folder`: only those that ran there. `agent`: only "claude" or "codex". `from`/`scan`: a search in parts (the
+// `scanned` line says where the next starts). Refused while the setting History is off.
+export const history = (folder = null, limit = 200, query = null, { agent = null, from = null, scan = null } = {}) => call("history", [...(folder ? ["--folder", folder] : []),
+  "--limit", String(limit), ...(query ? ["--query", query] : []), ...(agent ? ["--agent", agent] : []), ...(scan ? ["--from", String(from ?? 0), "--scan", String(scan)] : [])]);
 // What GitHub says about one pull request (docs/protocol.md, pr-status): the helper runs the person's own `gh`, on the
 // machine of the agent at `terminal`. Refused while the setting PR status is off.
 export const prStatus = (url, terminal = null) => call("pr-status", ["--url", url, ...(terminal ? ["--terminal", terminal, "--cache", cachePath()] : [])]);
-// The last messages of one listed log.
-export const historyShow = (path) => call("history-show", ["--path", path]);
+// The messages of one listed log: the last ones, or (`query`) the ones around its first message with the words.
+export const historyShow = (path, query = null) => call("history-show", ["--path", path, ...(query ? ["--query", query] : [])]);

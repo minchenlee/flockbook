@@ -117,6 +117,15 @@ test("the rows under headers: each kind by its name; typed, the best match's gro
     assert.ok(!w.at(-1).head, "no header alone at the end");
   }
   assert.deepEqual(windowOf(list, 0)[0], { head: "Tabs" });
+  // Moving down: the window stays until the choice reaches its last row, then moves one row at a time.
+  let w0 = windowOf(list, 0), rowsIn = (w) => w.filter((x) => x.e).map((x) => x.i);
+  const last = rowsIn(w0).at(-1);
+  const w1 = windowOf(list, last, w0.top);
+  assert.equal(w1.top, w0.top, "the last drawn row is chosen: nothing moves");
+  const w2 = windowOf(list, last + 1, w1.top);
+  assert.ok(w2.top > w0.top && rowsIn(w2).at(-1) === last + 1, "one past it: the window moves and the row is the last one");
+  const w3 = windowOf(list, last, w2.top);
+  assert.equal(w3.top, w2.top, "back up inside the window: nothing moves");
   assert.deepEqual(windowOf([], 0), []);
   const v = new PaletteView(fakeCx());
   const el = v.render(fakeCx());

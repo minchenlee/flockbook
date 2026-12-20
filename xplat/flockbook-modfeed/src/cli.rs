@@ -227,11 +227,12 @@ pub fn run(argv: &[String]) -> String {
             let env = herdr_core::hc::session::process_env();
             if cmd == "history" {
                 let limit = opt("--limit").and_then(|l| l.parse().ok()).unwrap_or(history::DEFAULT_LIMIT);
-                history::run(&env, opt("--folder").as_deref(), limit, opt("--query").as_deref().filter(|q| !q.trim().is_empty()), &mut r.out);
+                let part = opt("--scan").and_then(|n| n.parse::<usize>().ok()).map(|n| (opt("--from").and_then(|f| f.parse().ok()).unwrap_or(0), n.max(1)));
+                history::run(&env, opt("--folder").as_deref(), opt("--agent").as_deref(), limit, opt("--query").as_deref().filter(|q| !q.trim().is_empty()), part, &mut r.out);
                 return r.finish(true);
             }
             let Some(path) = opt("--path") else { return r.fail("usage", "history-show needs --path <log>") };
-            match history::show(&env, Path::new(&path), &mut r.out) {
+            match history::show(&env, Path::new(&path), opt("--query").as_deref().filter(|q| !q.trim().is_empty()), &mut r.out) {
                 Ok(()) => r.finish(true),
                 Err(why) => r.fail("read", why),
             }

@@ -905,10 +905,13 @@ struct UserBubble: View {
     let size: ReadingSize
     var images: [LogImage.Ref] = []
     var marks: [FindMark] = []
+    /// A line under the text, in caption style (History: "2 images" where the pictures are not read).
+    var caption: String? = nil
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            if !text.isEmpty || images.isEmpty { MessageText(content: .bubble(text, size: size), fit: true, marks: marks) }
+            if !text.isEmpty || (images.isEmpty && caption == nil) { MessageText(content: .bubble(text, size: size), fit: true, marks: marks) }
             if !images.isEmpty { PictureStrip(refs: images, maxWidth: size.column * 0.8 - 28) }
+            if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
         }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.bubble))
