@@ -11,11 +11,11 @@ import * as sidecar from "./sidecar.js";
 import { setting } from "./config.js";
 import { icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp, showScreen, openTab, tabLabel } from "./state.js";
 import { startTop, BAR_H } from "./top.js";
-import { markdownView, MARK, MARK_CURRENT } from "./mdblocks.js";
+import { markdownView, MARK } from "./mdblocks.js";
+import { bubbleWidth, bubbleTextWidth, BUBBLE_PAD_X, BUBBLE_PAD_Y, CHIP_H } from "./metrics.js";
 
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 // Each agent's mark in the list: a letter on its own colour.
-const BADGE = { claude: { letter: "C", bg: 0xd97757, fg: 0xffffff }, codex: { letter: "X", bg: 0xe8e8ea, fg: 0x111111 } };
 export const LIST_W = 340, ROW_H = 52, MATCH_ROW_H = 68, HEAD_H = 30, FOLD_H = 34, MORE_H = 40, RELOAD_MS = 30_000;
 // Typing waits this long before the helper searches the messages (each key does not start a search).
 export const SEARCH_MS = 350;
@@ -75,29 +75,6 @@ export function hitMarks(text, words, current = false) {
     for (let i = low.indexOf(w); i >= 0 && w; i = low.indexOf(w, i + w.length)) out.push({ start: i, end: i + w.length, current });
   }
   return out.sort((a, b) => a.start - b.start);
-}
-// What you typed, with the found words marked: [[{ text, hit }]] per line, a piece per word (the space after a word
-// kept on it as a space that does not collapse), so the line can wrap between words.
-export function markedWords(text, words) {
-  const t = String(text ?? ""), marks = hitMarks(t, words);
-  const inMark = (i) => marks.some((m) => i >= m.start && i < m.end);
-  const lines = [];
-  let at = 0;
-  for (const line of t.split("\n")) {
-    const pieces = [];
-    for (const m of line.matchAll(/\S+\s*/g)) {
-      const start = at + m.index, word = m[0].replace(/\s+$/, ""), parts = [];
-      for (let j = 0; j < word.length; j++) {
-        const hit = inMark(start + j), last = parts[parts.length - 1];
-        if (last && last.hit === hit) last.text += word[j]; else parts.push({ text: word[j], hit });
-      }
-      if (m[0].length > word.length) parts.push({ text: "\u00a0", hit: false });
-      pieces.push(parts);
-    }
-    lines.push(pieces);
-    at += line.length + 1;
-  }
-  return lines;
 }
 // A match line cut around the first word found: { pre, hit, post }, `pre` at most PRE characters so the word shows.
 export function snippetParts(text, words, PRE = 24) {
@@ -400,40 +377,45 @@ export class HistoryView {
       .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
       .on_click((_e, cx) => act(cx)).child(label);
-    const badge = (agent) => { const b = BADGE[agent] ?? { letter: "?", bg: t.chrome, fg: t.foreground };
-      return div().size(18).flex_none().flex().items_center().justify_center().rounded(5).bg(b.bg).text_color(b.fg).text_size(10).font_semibold().child(b.letter); };
+    // An agent's mark: a gray monogram chip, as a space has in the sidebar (gray first: colour is for state only).
+    const badge = (agent) => div().size(22).flex_none().flex().items_center().justify_center().rounded(6).text_size(10.5).font_semibold()
+      .bg(t.raised).border(1).border_color(t.border).text_color(t.muted).tooltip(NAMES[agent] ?? agent)
+      .child(agent === "claude" ? "C" : agent === "codex" ? "X" : "?");
     const row = (s) => {
       const open = openTabOf(s, this.open), m = s.match ? snippetParts(s.match, words) : null;
-      return h_flex().id(`hist-${s.agent}-${s.id}`).h(s.match ? MATCH_ROW_H : ROW_H).px(8).gap(8).items_start().pt(s.match ? 8 : 9).rounded(8).flex_none()
+      return h_flex().id(`hist-${s.agent}-${s.id}`).h(s.match ? MATCH_ROW_H : ROW_H).px(8).gap(10).items_start().pt(s.match ? 6 : 7).rounded(6).flex_none()
         .when(cur?.path === s.path, (el) => el.bg(t.selected))
         .when(cur?.path !== s.path, (el) => el.hover((x) => x.bg(t.hover)))
-        .child(div().pt(1).flex_none().child(badge(s.agent)))
+        .child(div().flex_none().child(badge(s.agent)))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(h_flex().gap(8).items_center()
             .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(titleOf(s)))
-            .child(div().flex_none().text_size(11).text_color(t.muted).child(timeOf(s.at))))
+            .child(div().flex_none().text_size(11).text_color(t.dim ?? t.muted).child(timeOf(s.at))))
           .child(h_flex().gap(6).items_center()
-            .when(Boolean(open), (el) => el.child(div().id(`hist-open-${s.agent}-${s.id}`).flex_none().text_size(11).text_color(t.accent).child("Open")))
+            .when(Boolean(open), (el) => el.child(div().id(`hist-open-${s.agent}-${s.id}`).flex_none().h(16).px(5).flex().items_center().rounded(8)
+              .bg(t.raised).border(1).border_color(t.border).text_size(10.5).font_semibold().text_color(t.muted).tooltip("Running in a tab now").child("Open")))
             .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).tooltip(s.cwd ?? "")
               .child([projectName(s.cwd) || "no folder", s.branch].filter(Boolean).join(" · "))))
           .when(Boolean(m), (el) => el.child(h_flex().id(`hist-match-${s.agent}-${s.id}`).min_w(0).overflow_hidden().text_size(11.5).text_color(t.foreground)
             .child(div().flex_none().child(m.pre))
-            .when(Boolean(m.hit), (x) => x.child(div().flex_none().px(1).rounded(3).bg(t.accent).text_color(t.background).child(m.hit)))
+            .when(Boolean(m.hit), (x) => x.child(div().flex_none().px(1).rounded(3).bg(MARK).child(m.hit)))
             .child(div().flex_1().min_w(0).truncate().child(m.post)))));
     };
     const item = (r) => r.kind === "head"
-      ? div().id(`hist-day-${r.day}`).h(HEAD_H).px(10).pb(4).flex().items_end().flex_none().text_size(11).font_semibold().text_color(t.muted).child(r.day)
+      // Section labels as on Needs you: small capitals, the faintest text.
+      ? div().id(`hist-day-${r.day}`).h(HEAD_H).px(8).pb(4).flex().items_end().flex_none().text_size(10.5).font_semibold().text_color(t.dim ?? t.muted).child(String(r.day).toUpperCase())
       : r.kind === "fold"
-        ? h_flex().id(`hist-fold-${r.day}`).h(FOLD_H - 4).mt(2).mx(2).px(10).gap(6).items_center().rounded(8).border(1).border_color(t.border).text_size(12).text_color(t.muted)
+        // One gray row, as done and idle agents fold on Overview.
+        ? h_flex().id(`hist-fold-${r.day}`).h(FOLD_H - 4).mt(2).px(8).gap(10).items_center().rounded(6).bg(t.raised).text_size(12.5).text_color(t.muted)
           .tooltip("Runs no one sat at: claude -p, the Agent SDK, codex exec. A search finds them too.")
           .hover((x) => x.text_color(t.foreground))
-          .child(svg(icon(r.open ? "chevron-down" : "chevron-right")).size(12).flex_none())
+          .child(div().w(22).flex_none().flex().justify_center().child(svg(icon(r.open ? "chevron-down" : "chevron-right")).size(12)))
           .child(r.n === 1 ? "1 automated run" : `${r.n} automated runs`)
         : r.kind === "more"
-          ? div().id("hist-older").h(MORE_H - 8).mt(4).mx(2).flex().items_center().justify_center().rounded(8).text_size(12.5).text_color(t.accent)
+          ? div().id("hist-older").h(MORE_H - 8).mt(4).flex().items_center().justify_center().rounded(6).text_size(12.5).text_color(t.accent)
             .hover((x) => x.bg(t.hover)).child(`Show ${PAGE} older`)
           : row(r.s);
-    const searchBox = h_flex().h(30).px(10).gap(8).items_center().rounded(8).bg(t.raised).border(1).border_color(t.border)
+    const searchBox = h_flex().h(30).px(10).gap(8).items_center().rounded(6).bg(t.raised).border(1).border_color(t.border)
       .child(svg(icon("search")).size(13).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().text_size(13).text_color(t.foreground)))
       .when(searching, (el) => el.child(div().id("hist-clear").tooltip("Clear the search (Esc)").size(18).flex_none().flex().items_center().justify_center().rounded(4)
@@ -444,8 +426,8 @@ export class HistoryView {
         .child(h_flex().items_center().gap(8)
           .child(div().id("hist-back").tooltip("Back to the chat (Esc, or ⌘⇧H again)").size(24).flex_none().flex().items_center().justify_center().rounded(6)
             .hover((x) => x.bg(t.hover)).on_click((_e, cx) => showScreen("chat")).child(svg(icon("chevron-left")).size(14).text_color(t.muted)))
-          .child(div().flex_1().text_size(16).font_semibold().text_color(t.foreground).child("History"))
-          .child(div().id("hist-count").text_size(12).text_color(t.muted)
+          .child(div().flex_1().text_size(17).font_semibold().text_color(t.foreground).child("History"))
+          .child(div().id("hist-count").text_size(12).text_color(t.dim ?? t.muted)
             .when(this.more && !searching && this.total != null, (el) => el.tooltip(`${this.total.toLocaleString("en-US")} logs on this computer. A search looks in all of them.`))
             .child(count)))
         .child(searchBox)
@@ -472,8 +454,12 @@ export class HistoryView {
           .child(Scrollbar.vertical("hist-rows").absolute().inset_0())
         : div().id("hist-rows").flex_1().p(12).text_size(12.5).text_color(t.muted)
           .child(this.error ?? (this.searching ? "Searching messages…" : this.loaded ? (this.sessions.length || searching ? "Nothing matches." : this.scope === "folder" ? `No conversation ran in ${here ? shortFolder(here) : "this folder"}.` : "No Claude Code or Codex conversation was found on this computer.") : "Reading…")))
-      .child(h_flex().id("hist-keys").h(26).px(14).gap(12).items_center().flex_none().border_t(1).border_color(t.border).text_size(11).text_color(t.dim ?? t.muted)
-        .children(["↑↓ pick", "Enter resume", "⌘Enter fork", "Esc back"].map((k) => div().flex_none().child(k))));
+      // The keys as keycaps.
+      .child(h_flex().id("hist-keys").h(30).px(14).gap(4).items_center().flex_none().border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
+        .children([[["↑", "↓"], "pick"], [["↩"], "resume"], [["⌘", "↩"], "fork"], [["esc"], "back"]].flatMap(([keys, what], i) => [
+          ...keys.map((k) => div().h(18).min_w(18).px(4).flex().items_center().justify_center().flex_none().rounded(5)
+            .bg(t.raised).border(1).border_color(t.border).text_size(10.5).child(k)),
+          div().flex_none().pr(i < 3 ? 8 : 0).child(what)])));
   }
 
   detail(t, cx) {
@@ -489,7 +475,7 @@ export class HistoryView {
     const where = shortFolder(s.cwd) || "the same folder";
     const pinned = this.pins.some((x) => x.path === s.path);
     const info = p?.info;
-    const button = (id, label, act, strong = false, tip = null) => div().id(id).when(Boolean(tip), (el) => el.tooltip(tip)).h(28).px(12).flex().items_center().rounded(7).text_size(12.5).flex_none()
+    const button = (id, label, act, strong = false, tip = null) => div().id(id).when(Boolean(tip), (el) => el.tooltip(tip)).h(28).px(12).flex().items_center().rounded(6).text_size(12.5).flex_none()
       .text_color(strong ? t.background : t.foreground).bg(strong ? t.accent : t.chrome).border(1).border_color(strong ? t.accent : t.border)
       .hover((x) => x.opacity(0.85)).on_click((_e, cx) => act(cx)).child(label);
     const textWidth = Math.min(TEXT_W, Math.max(240, (this.width || 1100) - LIST_W - 48));
@@ -499,32 +485,30 @@ export class HistoryView {
     const cur = hits.length ? hits[hitAt] : -1;
     // With a hit: drawn from the message before it, so the hit is near the top; "Show earlier" draws them all.
     const from = this.from ?? (cur > 0 ? cur - 1 : 0);
-    // The words marked in what you typed (the colours of the chat's find marks).
-    const bubbleMarked = (text, ws, current) => v_flex().children(markedWords(text, ws).map((pieces) =>
-      h_flex().flex_wrap().children(pieces.map((parts) => h_flex().children(parts.map((x) => x.hit
-        ? div().rounded(3).bg(current ? MARK_CURRENT : MARK).child(x.text) : div().child(x.text)))))));
-    const turn = (m, i) => v_flex().id(`hist-turn-${i}`).w_full().max_w(TEXT_W).gap(3).py(8)
-      .when(i === cur, (el) => el.px(8).mx(-8).rounded(8).border(1).border_color(t.accent))
-      .child(div().text_size(11).font_semibold().text_color(t.muted).child(m.role === "user" ? "You" : NAMES[s.agent] ?? s.agent))
-      // The agent's reply as Markdown (headings, lists, code boxes, tables: the chat's own drawing), the words marked;
-      // what you typed stays as typed, in a box as wide as its words.
+    // Drawn as the chat draws them: what you typed in the gray bubble on the right, the agent's reply as plain
+    // prose (Markdown); the words marked in the find colours.
+    const mdKey = `hist-${String(s.id).slice(0, 8)}-`;
+    const turn = (m, i) => div().id(`hist-turn-${i}`).w_full().max_w(TEXT_W).py(8)
+      .when(i === cur, (el) => el.px(8).mx(-8).rounded(12).border(1).border_color(t.accent))
       .child(m.role === "user"
-        ? h_flex().child(div().max_w(TEXT_W).text_size(13.5).text_color(t.foreground).px(10).py(6).rounded(10).bg(t.raised)
-          .child(q && hitMarks(m.text, words).length ? bubbleMarked(m.text, words, i === cur) : m.text ?? ""))
-        : div().w_full().text_color(t.foreground).child(markdownView(`hist-${String(s.id).slice(0, 8)}-${i}`, m.text ?? "", t, textWidth, PREVIEW_K, null, q ? hitMarks(m.text, words, i === cur) : null)));
+        ? h_flex().w_full().justify_end().child(v_flex().max_w(bubbleWidth(textWidth)).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).rounded(16).bg(t.raised).text_color(t.foreground)
+          .child(markdownView(`${mdKey}u${i}`, m.text ?? "", t, bubbleTextWidth(textWidth), PREVIEW_K, null, q ? hitMarks(m.text, words, i === cur) : null)))
+        : div().w_full().text_color(t.foreground).child(markdownView(`${mdKey}${i}`, m.text ?? "", t, textWidth, PREVIEW_K, null, q ? hitMarks(m.text, words, i === cur) : null)));
     const started = info?.started, span = started ? lengthOf(s.at - started) : null;
     const meta = [NAMES[s.agent] ?? s.agent, shortFolder(s.cwd) || "no folder", info?.branch ?? s.branch,
       started && dayOf(started) !== dayOf(s.at) ? `${dayOf(started)} ${timeOf(started)} – ${dayOf(s.at)} ${timeOf(s.at)}` : started ? `${dayOf(s.at)} ${timeOf(started)}–${timeOf(s.at)}` : `${dayOf(s.at)} ${timeOf(s.at)}`,
       span, info?.messages != null ? (info.messages === 1 ? "1 message" : `${info.messages} messages`) : null].filter(Boolean);
-    const chips = [info?.edited ? (info.edited === 1 ? "Changed 1 file" : `Changed ${info.edited} files`) : null,
-      info?.commands ? (info.commands === 1 ? "Ran 1 command" : `Ran ${info.commands} commands`) : null].filter(Boolean);
+    // What was done, as the chat's own step chips.
+    const chips = [info?.edited ? ["doc", info.edited === 1 ? "Edited 1 file" : `Edited ${info.edited} files`] : null,
+      info?.commands ? ["terminal", info.commands === 1 ? "Ran 1 command" : `Ran ${info.commands} commands`] : null].filter(Boolean);
     const copied = this.copied === s.id && Date.now() - (this.copiedAt ?? 0) < COPIED_MS;
     const step = (by, cx) => { if (!hits.length) return; this.hitAt = (hitAt + by + hits.length) % hits.length; this.from = null; cx?.notify?.(); };
     return v_flex().id("hist-detail").flex_1().min_w(0).h_full()
       .child(v_flex().px(24).pt(BAR_H).pb(12).gap(6).flex_none().border_b(1).border_color(t.border)
-        .child(div().id("hist-title").max_w(TEXT_W + 120).text_size(16).font_semibold().text_color(t.foreground).child(titleOf(s)))
+        .child(div().id("hist-title").max_w(TEXT_W + 120).text_size(17).font_semibold().text_color(t.foreground).child(titleOf(s)))
         .child(div().id("hist-meta").truncate().text_size(12).text_color(t.muted).tooltip(s.cwd ?? "").child(meta.join(" · ")))
-        .when(chips.length > 0, (el) => el.child(h_flex().id("hist-chips").gap(6).children(chips.map((c) => div().h(20).px(9).flex().items_center().rounded(10).bg(t.raised).border(1).border_color(t.border).text_size(11.5).text_color(t.muted).child(c)))))
+        .when(chips.length > 0, (el) => el.child(h_flex().id("hist-chips").gap(6).children(chips.map(([ic, c]) => h_flex().h(CHIP_H - 2).px(10).gap(6).items_center().rounded(14)
+          .bg(t.chrome).border(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(svg(icon(ic)).size(13).flex_none()).child(c)))))
         .child(h_flex().pt(4).gap(8).items_center()
           // Open in a tab now: go there. Resume would start a second agent writing the same conversation.
           .when(Boolean(open), (el) => el.child(button("hist-goto", `Go to tab “${open.name}”`, () => openTab(open.space, open.tab), true, "This conversation is open in that tab now (Enter)")))
@@ -535,8 +519,8 @@ export class HistoryView {
       .when(Boolean(q) && Boolean(p?.turns), (el) => el.child(h_flex().id("hist-hits").h(32).px(24).gap(10).items_center().flex_none().border_b(1).border_color(t.border).bg(t.raised).text_size(12).text_color(t.muted)
         .child(div().text_color(t.foreground).child(hits.length ? `${hitAt + 1} of ${hits.length} ${hits.length === 1 ? "match" : "matches"} for “${this.input.value().trim()}”` : `No message here has “${this.input.value().trim()}”`))
         .when(hits.length > 1, (x) => x
-          .child(div().id("hist-hit-prev").tooltip("The match before").size(20).flex().items_center().justify_center().rounded(4).hover((y) => y.bg(t.hover)).on_click((_e, cx) => step(-1, cx)).child("▲"))
-          .child(div().id("hist-hit-next").tooltip("The match after").size(20).flex().items_center().justify_center().rounded(4).hover((y) => y.bg(t.hover)).on_click((_e, cx) => step(1, cx)).child("▼")))
+          .child(div().id("hist-hit-prev").tooltip("The match before").size(20).flex().items_center().justify_center().rounded(4).hover((y) => y.bg(t.hover)).on_click((_e, cx) => step(-1, cx)).child(svg(icon("chevron-up")).size(13).text_color(t.muted)))
+          .child(div().id("hist-hit-next").tooltip("The match after").size(20).flex().items_center().justify_center().rounded(4).hover((y) => y.bg(t.hover)).on_click((_e, cx) => step(1, cx)).child(svg(icon("chevron-down")).size(13).text_color(t.muted))))
         .child(div().flex_1())
         .child(div().id("hist-end").text_color(t.accent).hover((x) => x.underline()).on_click((_e, cx) => { this.endOf = s.path; cx.notify?.(); }).child("Jump to end"))))
       .child(v_flex().id("hist-turns").flex_1().min_h(0).px(24).py(8).overflow_y_scrollbar()

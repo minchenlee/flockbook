@@ -6,7 +6,7 @@ import { textOf, byId, calls as uiCalls } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import * as H from "../mods/flockbook/history.js";
-import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS, listRows, projectName, snippetParts, hitMarks, markedWords, lengthOf, pinsPath, COPIED_MS } from "../mods/flockbook/history.js";
+import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS, listRows, projectName, snippetParts, hitMarks, lengthOf, pinsPath, COPIED_MS } from "../mods/flockbook/history.js";
 import { SideView } from "../mods/flockbook/side.js";
 import { command } from "../mods/flockbook/top.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
@@ -66,11 +66,11 @@ test("the list, the first one's preview, and the folder choice", async () => {
   const v = new HistoryView(fakeCx());
   await v.tick(fakeCx(), true);
   let el = v.render(fakeCx());
-  assert.match(listText(v), /History.*2 conversations.*Today C Fix the login flow.*app.*X Write the release notes.*docs/s);
+  assert.match(listText(v), /History.*2 conversations.*TODAY C Fix the login flow.*app.*X Write the release notes.*docs/s);
   await v.read(fakeCx(), v.current());
   await new Promise((r) => setTimeout(r, 20));
   el = v.render(fakeCx());
-  assert.match(textOf(byId(el, "hist-detail")), /Fix the login flow.*Resume in a new tab.*Fork.*Copy ID.*Earlier messages are not shown.*You.*Done\. The login works\./s);
+  assert.match(textOf(byId(el, "hist-detail")), /Fix the login flow.*Resume in a new tab.*Fork.*Copy ID.*Earlier messages are not shown.*Done\. The login works\./s);
   assert.equal(byId(el, "md-hist-1111-aaa-1-0")?._a.text, "Done. The login works.", "the agent's reply is drawn as Markdown");
   assert.equal(byId(el, "md-hist-1111-aaa-0-0"), null, "what you typed stays as typed");
   assert.equal(byId(el, "hist-resume")._a.tooltip, "Opens a new tab in /w/app and runs: claude --resume 1111-aaaa (Enter)");
@@ -213,12 +213,6 @@ test("plain helpers: project names, snippets, marks, lengths", () => {
   assert.equal(snippetParts("I put it in a new worktree", ["worktree"]).pre, "I put it in a new\u00a0");
   assert.deepEqual(snippetParts("no hit", ["zz"]), { pre: "", hit: "", post: "no hit" });
   assert.deepEqual(hitMarks("A worktree, two Worktrees", ["worktree"], true), [{ start: 2, end: 10, current: true }, { start: 16, end: 24, current: true }]);
-  assert.deepEqual(markedWords("Do it in its own worktree.\nok", ["worktree"]), [
-    [[{ text: "Do", hit: false }, { text: "\u00a0", hit: false }], [{ text: "it", hit: false }, { text: "\u00a0", hit: false }],
-      [{ text: "in", hit: false }, { text: "\u00a0", hit: false }], [{ text: "its", hit: false }, { text: "\u00a0", hit: false }],
-      [{ text: "own", hit: false }, { text: "\u00a0", hit: false }], [{ text: "worktree", hit: true }, { text: ".", hit: false }]],
-    [[{ text: "ok", hit: false }]],
-  ]);
   assert.equal(lengthOf(42 * 60_000), "42 min");
   assert.equal(lengthOf(185 * 60_000), "3 h 5 min");
   assert.equal(lengthOf(30_000), null);
@@ -319,7 +313,7 @@ test("a search's hit: the preview opens at it, marks the words, steps between hi
   assert.deepEqual(asked, ["worktree"]);
   assert.match(textOf(byId(el, "hist-hits")), /1 of 2 matches for “worktree”.*Jump to end/);
   assert.match(textOf(byId(el, "hist-meta")), /Claude Code · \/w\/app · main · .* · 2 h 42 min · 34 messages/);
-  assert.match(textOf(byId(el, "hist-chips")), /Changed 6 files.*Ran 14 commands/);
+  assert.match(textOf(byId(el, "hist-chips")), /Edited 6 files.*Ran 14 commands/);
   assert.match(textOf(byId(el, "hist-first")), /Started with: “Keep main clean”/);
   assert.match(textOf(byId(el, "hist-earlier")), /Show 1 earlier message/);
   assert.equal(byId(el, "hist-turn-0"), null, "drawn from the message before the hit");
@@ -346,7 +340,7 @@ test("Pin keeps a conversation at the top, in Flockbook's own file; Copy ID says
   await v.togglePin(v.current(), fakeCx());
   assert.deepEqual(JSON.parse(file).map((s) => s.id), ["0199-bbbb"]);
   let el = v.render(fakeCx());
-  assert.match(textOf(rowsOf(el)), /^Pinned X Write the release notes/);
+  assert.match(textOf(rowsOf(el)), /^PINNED X Write the release notes/);
   assert.equal(textOf(byId(el, "hist-pin")), "Unpin");
   const again = new HistoryView(fakeCx());
   await new Promise((r) => setTimeout(r, 10));

@@ -19,6 +19,8 @@ struct HistoryView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(History.onKey, store: AppDefaults.store) private var on = true
     @AppStorage(History.pinsKey, store: AppDefaults.store) private var pinsData = Data()
+    @AppStorage(ReadingSize.key, store: AppDefaults.store) private var sizeRaw = ReadingSize.m.rawValue
+    private var readingSize: ReadingSize { ReadingSize(rawValue: sizeRaw) ?? .m }
     @State private var sessions: [HistorySession] = []
     @State private var loaded = false
     @State private var typed = ""
@@ -50,17 +52,6 @@ struct HistoryView: View {
     @FocusState private var searchFocused: Bool
 
     static let listWidth: CGFloat = 340
-    /// What you typed, with the found words marked in the chat's find colours.
-    static func marked(_ text: String, words: [String], current: Bool) -> AttributedString {
-        var a = AttributedString(text)
-        guard !words.isEmpty else { return a }
-        for r in History.hitRanges(text, words: words) {
-            guard let sr = Range(NSRange(location: r.start, length: r.end - r.start), in: text),
-                  let ar = Range(sr, in: a) else { continue }
-            a[ar].backgroundColor = Color(nsColor: current ? FindColor.current : FindColor.mark)
-        }
-        return a
-    }
     static let textWidth: CGFloat = 720
     static let page = History.defaultLimit, maxLimit = 1000
 
@@ -303,9 +294,9 @@ struct HistoryView: View {
         ScrollViewReader { proxy in
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("History").font(.title2.bold())
+                    Text("History").font(.title3.weight(.semibold))
                     Spacer()
-                    Text(countText).foregroundStyle(.secondary)
+                    Text(countText).font(.callout).monospacedDigit().foregroundStyle(.tertiary)
                         .help(more && query.isEmpty ? "Only the newest \(shown.count) of \(total ?? shown.count) logs are listed. A search looks in all of them." : "")
                 }
                 HStack(spacing: 6) {
@@ -326,7 +317,7 @@ struct HistoryView: View {
                     }
                 }
                 .padding(.horizontal, 8).frame(height: 28)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.control))
                 if searching {
                     VStack(alignment: .leading, spacing: 3) {
                         ProgressView(value: Double(progress?.read ?? 0), total: Double(max(1, progress?.total ?? 1))).progressViewStyle(.linear).controlSize(.small)
@@ -364,7 +355,14 @@ struct HistoryView: View {
                     }
                 }
                 Divider()
-                Text("↑↓ pick   Enter resume   ⌘Enter fork   Esc back").font(.caption2).foregroundStyle(.tertiary)
+                // The keys as keycaps (the shortcuts panel's own).
+                HStack(spacing: 4) {
+                    Kbd(key: "↑"); Kbd(key: "↓"); Text("pick").padding(.trailing, 8)
+                    Kbd(key: "↩"); Text("resume").padding(.trailing, 8)
+                    Kbd(key: "⌘"); Kbd(key: "↩"); Text("fork").padding(.trailing, 8)
+                    Kbd(key: "⎋"); Text("back")
+                }
+                .font(.caption).foregroundStyle(.secondary).padding(.top, 2)
             }
             .padding(.horizontal, 12).padding(.bottom, 8)
         }
@@ -373,16 +371,18 @@ struct HistoryView: View {
     @ViewBuilder private func rowView(_ r: Row) -> some View {
         switch r {
         case .head(let day):
-            Text(day).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 4)
+            // Section labels as on Needs you: caption, capitals, tertiary.
+            Text(day.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
         case .fold(let day, let n, let open):
             Button { if open { folds.remove(day) } else { folds.insert(day) } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2)
-                    Text(n == 1 ? "1 automated run" : "\(n) automated runs").font(.caption)
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2).imageScale(.small).frame(width: 22)
+                    Text(n == 1 ? "1 automated run" : "\(n) automated runs").font(.callout)
                     Spacer()
                 }
-                .foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 28)
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                // One gray row, as done and idle agents fold on Overview.
+                .foregroundStyle(.secondary).padding(.horizontal, 8).frame(height: 28)
+                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: Radius.control))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).padding(.vertical, 2)
@@ -395,13 +395,13 @@ struct HistoryView: View {
         }
     }
 
-    /// An agent's mark: a letter on its own colour.
-    private func badge(_ agent: String) -> some View {
-        let claude = agent == "claude"
-        return Text(claude ? "C" : agent == "codex" ? "X" : "?").font(.system(size: 10, weight: .bold))
-            .foregroundStyle(claude ? Color.white : Color.black)
-            .frame(width: 18, height: 18)
-            .background(claude ? Color(red: 0.85, green: 0.47, blue: 0.34) : Color(white: 0.91), in: RoundedRectangle(cornerRadius: 5))
+    /// An agent's mark: a gray monogram chip, as workspaces have (gray first: colour is for state only).
+    private func badge(_ agent: String, chosen: Bool) -> some View {
+        Text(agent == "claude" ? "C" : agent == "codex" ? "X" : "?")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(chosen ? Color.white : Color.primary.opacity(0.7))
+            .frame(width: 22, height: 22)
+            .background(chosen ? Color.white.opacity(0.22) : Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.control))
             .help(History.name(agent))
     }
 
@@ -418,38 +418,46 @@ struct HistoryView: View {
         var pre = ns.substring(to: hit.location)
         if pre.count > 24 { pre = "…" + String(pre.suffix(24)).trimmingCharacters(in: .whitespaces) + " " }
         var word = AttributedString(ns.substring(with: hit))
-        word.backgroundColor = Color.accentColor.opacity(0.3)
-        word.foregroundColor = .primary
+        word.backgroundColor = Color(nsColor: FindColor.mark)
         return AttributedString(pre) + word + AttributedString(ns.substring(from: hit.location + hit.length))
     }
 
     private func row(_ s: HistorySession) -> some View {
         let chosen = current?.id == s.id
         let open = openTab(s) != nil
+        // Chosen as on Needs you: the accent fill, white text.
+        let second = chosen ? Color.white.opacity(0.8) : Color.secondary
         return Button { pickRow(s.id) } label: {
-            HStack(alignment: .top, spacing: 8) {
-                badge(s.agent).padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 10) {
+                badge(s.agent, chosen: chosen)
+                VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 8) {
-                        Text(s.shownTitle).lineLimit(1).truncationMode(.tail).foregroundStyle(.primary)
+                        Text(s.shownTitle).fontWeight(.semibold).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 4)
-                        Text(s.at.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                        Text(s.at.formatted(date: .omitted, time: .shortened)).font(.caption).monospacedDigit()
+                            .foregroundStyle(chosen ? Color.white.opacity(0.8) : Color(nsColor: .tertiaryLabelColor))
                     }
                     HStack(spacing: 6) {
-                        if open { Text("Open").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor) }
+                        if open {
+                            Text("Open").font(.caption2.weight(.semibold)).padding(.horizontal, 5).frame(height: 16)
+                                .background(chosen ? Color.white.opacity(0.22) : Color.primary.opacity(0.08), in: Capsule())
+                                .help("Running in a tab now")
+                        }
                         Text([History.projectName(s.cwd).isEmpty ? "no folder" : History.projectName(s.cwd), s.branch].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                            .font(.caption).lineLimit(1).truncationMode(.tail)
                     }
+                    .foregroundStyle(second)
                     .help(s.cwd ?? "")
-                    // A search's hit in what was written: the line that has it, the word marked.
+                    // A search's hit in what was written: the line that has it, the word marked (the find colour).
                     if let m = s.match {
-                        Text(matchText(m)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                        Text(matchText(m)).font(.caption).foregroundStyle(second).lineLimit(1).truncationMode(.tail)
                     }
                 }
             }
-            .padding(.horizontal, 8).padding(.vertical, 7)
+            .foregroundStyle(chosen ? Color.white : Color.primary)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(chosen ? Color.primary.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(chosen ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -483,17 +491,13 @@ struct HistoryView: View {
             let from = showEarlier || cur <= 0 ? 0 : cur - 1
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(s.shownTitle).font(.title3.bold()).lineLimit(2).frame(maxWidth: Self.textWidth + 120, alignment: .leading)
-                    Text(meta(s)).font(.callout).foregroundStyle(.secondary).lineLimit(1).help(s.cwd ?? "")
-                    let chips = [info?.edited.flatMap { $0 > 0 ? ($0 == 1 ? "Changed 1 file" : "Changed \($0) files") : nil },
-                                 info?.commands.flatMap { $0 > 0 ? ($0 == 1 ? "Ran 1 command" : "Ran \($0) commands") : nil }].compactMap { $0 }
+                    Text(s.shownTitle).font(.title3.weight(.semibold)).lineLimit(2).frame(maxWidth: Self.textWidth + 120, alignment: .leading)
+                    Text(meta(s)).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).help(s.cwd ?? "")
+                    // What was done, as the conversation's own step chips.
+                    let chips = [info?.edited.flatMap { $0 > 0 ? ToolChip(symbol: "pencil", text: $0 == 1 ? "Edited 1 file" : "Edited \($0) files") : nil },
+                                 info?.commands.flatMap { $0 > 0 ? ToolChip(symbol: "apple.terminal", text: $0 == 1 ? "Ran 1 command" : "Ran \($0) commands") : nil }].compactMap { $0 }
                     if !chips.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(chips, id: \.self) { c in
-                                Text(c).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.06), in: Capsule())
-                            }
-                        }
+                        HStack(spacing: 6) { ForEach(chips) { ChipView(chip: $0) } }
                     }
                     HStack(spacing: 8) {
                         if let open = openTab(s) {
@@ -538,13 +542,13 @@ struct HistoryView: View {
                         Spacer()
                         Button("Jump to end") { endOf = s.id }.buttonStyle(.link)
                     }
-                    .font(.callout).padding(.horizontal, 24).frame(height: 30)
-                    .background(Color.primary.opacity(0.04))
+                    .font(.callout).monospacedDigit().padding(.horizontal, 24).frame(height: 32)
+                    .background(Color.primary.opacity(0.035))
                     Divider()
                 }
                 ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    LazyVStack(alignment: .leading, spacing: 20) {
                         if p?.earlier == true || from > 0 {
                             VStack(alignment: .leading, spacing: 4) {
                                 if let first = info?.first, first != s.shownTitle {
@@ -564,22 +568,21 @@ struct HistoryView: View {
                         }
                         ForEach(turns.indices.filter { $0 >= from }, id: \.self) { i in
                             let t = turns[i]
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(t.user ? "You" : History.name(s.agent)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                // The agent's reply as Markdown (the chat's own view), the words marked; what you typed stays as typed.
+                            let marks = words.isEmpty ? [] : History.hitRanges(t.text, words: words).map {
+                                FindMark(start: $0.start, end: $0.end, current: i == cur)
+                            }
+                            // Drawn as the chat draws them: what you typed in the gray bubble on the right, the agent's
+                            // reply as plain prose (Markdown), the words marked in the find colours.
+                            Group {
                                 if t.user {
-                                    Text(Self.marked(t.text, words: words, current: i == cur)).textSelection(.enabled)
-                                        .padding(.horizontal, 10).padding(.vertical, 6)
-                                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                                    UserBubble(text: t.text, size: readingSize, marks: marks).frame(maxWidth: .infinity, alignment: .trailing)
                                 } else {
-                                    MarkdownView(text: t.text, marks: words.isEmpty ? [] : History.hitRanges(t.text, words: words).map {
-                                        FindMark(start: $0.start, end: $0.end, current: i == cur)
-                                    })
+                                    MarkdownView(text: t.text, marks: marks)
                                 }
                             }
                             .padding(i == cur ? 8 : 0)
                             .overlay {
-                                if i == cur { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.6)) }
+                                if i == cur { RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.accentColor.opacity(0.6)) }
                             }
                             .frame(maxWidth: Self.textWidth, alignment: .leading)
                             .id(t.id)
