@@ -329,17 +329,18 @@ struct HistoryView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                HStack(spacing: 8) {
-                    Picker("Folders", selection: $folderOnly) {
-                        Text("All folders").tag(false)
-                        Text(folderLabel).tag(true)
+                // The filters as small gray pills (the mod's own), one row each: a segmented control and a pop-up
+                // button at full size were heavier than everything else in the column.
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 2) {
+                        pill("All folders", on: !folderOnly, tip: "Every folder on this Mac") { folderOnly = false }
+                        pill(folderLabel, on: folderOnly, tip: folder.map { "Only \(History.shortFolder($0)), the shown tab's folder" } ?? "This folder: the shown tab has none") { folderOnly = true }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .help(folder.map { "Only \(History.shortFolder($0)), the shown tab's folder" } ?? "This folder: the shown tab has none")
-                    Picker("Agent", selection: $agentOnly) {
-                        Text("All agents").tag(String?.none); Text("Claude Code").tag(String?.some("claude")); Text("Codex").tag(String?.some("codex"))
+                    HStack(spacing: 2) {
+                        pill("All agents", on: agentOnly == nil, tip: "Claude Code and Codex") { agentOnly = nil }
+                        pill("Claude Code", on: agentOnly == "claude", tip: "Only Claude Code") { agentOnly = "claude" }
+                        pill("Codex", on: agentOnly == "codex", tip: "Only Codex") { agentOnly = "codex" }
                     }
-                    .labelsHidden().fixedSize()
                 }
                 let all = rows
                 if all.isEmpty {
@@ -393,6 +394,19 @@ struct HistoryView: View {
         case .session(let s):
             row(s)
         }
+    }
+
+    /// One filter choice: plain secondary text, the chosen one on a gray fill.
+    private func pill(_ label: String, on: Bool, tip: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(label).font(.callout).lineLimit(1)
+                .foregroundStyle(on ? Color.primary : Color.secondary)
+                .padding(.horizontal, 10).frame(height: 24)
+                .background(on ? Color.primary.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(tip)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// An agent's mark: a gray monogram chip, as workspaces have (gray first: colour is for state only).
