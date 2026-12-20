@@ -28,10 +28,17 @@ struct HistoryView: View {
 
     /// The folder "This folder" means: the shown tab's.
     private var folder: String? { model.tab?.panes.first?.cwd }
-    /// The list for what is typed: the search's answer once it is in; until then, the loaded ones whose title,
-    /// folder or id match.
+    /// The list for what is typed: the search's answer once it is in; while it runs, its hits so far and the loaded
+    /// ones whose title, folder or id match, newest first.
     private var shown: [HistorySession] {
-        let base = typed.trimmingCharacters(in: .whitespaces).isEmpty ? sessions : found ?? History.filtered(sessions, typed: typed)
+        let base: [HistorySession]
+        if typed.trimmingCharacters(in: .whitespaces).isEmpty { base = sessions }
+        else if let found, !searching { base = found }
+        else {
+            let hits = found ?? []
+            let seen = Set(hits.map(\.id))
+            base = (hits + History.filtered(sessions, typed: typed).filter { !seen.contains($0.id) }).sorted { $0.at > $1.at }
+        }
         return agentOnly.map { a in base.filter { $0.agent == a } } ?? base   // the readers already took only that agent
     }
     private var current: HistorySession? { shown.first { $0.id == picked } ?? shown.first }
@@ -68,9 +75,14 @@ struct HistoryView: View {
             try? await Task.sleep(for: .milliseconds(350))
             if Task.isCancelled { return }
             searching = true
-            let r = await Self.search(q, folder: folderOnly ? folder : nil, agent: agentOnly)
+            // Hits show as they are found; "Searching…" stays until every log was read.
+            for await r in Self.search(q, folder: folderOnly ? folder : nil, agent: agentOnly) {
+                if Task.isCancelled { return }
+                found = r
+            }
             if Task.isCancelled { return }
-            found = r; searching = false
+            if found == nil { found = [] }
+            searching = false
         }
         // A conversation chosen in the palette (⌘K): shown here, whatever was typed or chosen before.
         .onChange(of: model.historyPick, initial: true) { _, pick in
@@ -93,12 +105,16 @@ struct HistoryView: View {
             History.listing(claudeProjects: SessionLog.defaultDir(agent: "claude"), codexSessions: SessionLog.defaultDir(agent: "codex"), folder: folder, agent: agent)
         }.value
     }
-    nonisolated static func search(_ typed: String, folder: String?, agent: String?) async -> [HistorySession] {
-        let task = Task.detached(priority: .userInitiated) {
-            History.search(claudeProjects: SessionLog.defaultDir(agent: "claude"), codexSessions: SessionLog.defaultDir(agent: "codex"),
-                           folder: folder, agent: agent, typed: typed, cancelled: { Task.isCancelled })
+    /// The search's hits so far, each time more are found; the stream ends when every log was read.
+    nonisolated static func search(_ typed: String, folder: String?, agent: String?) -> AsyncStream<[HistorySession]> {
+        AsyncStream { go in
+            let task = Task.detached(priority: .userInitiated) {
+                _ = History.search(claudeProjects: SessionLog.defaultDir(agent: "claude"), codexSessions: SessionLog.defaultDir(agent: "codex"),
+                                   folder: folder, agent: agent, typed: typed, cancelled: { Task.isCancelled }, progress: { go.yield($0) })
+                go.finish()
+            }
+            go.onTermination = { _ in task.cancel() }
         }
-        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
     nonisolated static func read(folder: String?) async -> [HistorySession] {
         await Task.detached(priority: .userInitiated) {
