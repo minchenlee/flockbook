@@ -178,6 +178,19 @@ test("following: a Claude Code tab with no reading shows Claude's empty rings, n
   assert.equal(byId(mark, "quota-outer").kids.filter(Boolean).length, 1, "the track alone: no numbers of another account");
 });
 
+test("The top bar's mark opens the card under the bar, its right edge by the mark", async () => {
+  lines = [claude(70, 90)];
+  await pollQuota(fakeCx(), true);
+  const mark = quotaMark(t, agent("t1", "idle"));
+  log.overlays.length = 0;
+  mark._h.on_click({ position: { x: 900, y: 28 } }, fakeCx());
+  const spec = log.overlays.at(-1);
+  assert.equal(spec.at.y, 52, "under the bar's capsules, not over them");
+  assert.ok(spec.at.x + spec.width > 900 && spec.at.x + spec.width <= 930, "right edge just past the mark");
+  mark._h.on_click({}, fakeCx());
+  assert.equal(log.overlays.at(-1).at, "pointer", "no position: at the pointer, as before");
+});
+
 test("Turn on: the card asks the helper to put the status line in, then reads again", async () => {
   lines = [{ type: "quota", agent: "claude", source: "none", why: "statusline-off", windows: [] }];
   commands = ["feed", "quota", "statusline"];
