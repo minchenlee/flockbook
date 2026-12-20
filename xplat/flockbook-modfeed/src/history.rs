@@ -63,19 +63,100 @@ fn head(path: &Path) -> Vec<Value> {
 /// One line for a title: the first line with text, without what an agent's own wrapper put in (`<...>` blocks,
 /// "Caveat:" notes), cut at `TITLE_CHARS`. None when nothing is left.
 pub fn title(text: &str) -> Option<String> {
-    let cleaned = without_noise(text);
+    // "&lt;!-- reply --&gt;": a message that was written escaped reads as the tags it stands for.
+    let cleaned = without_noise(&entities(text));
     let t = cleaned.trim();
     if t.is_empty() || t.starts_with("Caveat:") || t.starts_with("[Request interrupted") || t.starts_with("# AGENTS.md instructions") {
         return None;
     }
     // A message another program wrapped (a relayed message, a wake): the words inside its tags.
     let inner = if t.starts_with('<') { untagged(t) } else { t.to_string() };
-    let line = inner.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = inner.lines().map(plain_line).find(|l| !l.is_empty())?;
     let mut s: String = line.chars().take(TITLE_CHARS).collect();
     if line.chars().count() > TITLE_CHARS {
         s.push('…');
     }
     Some(s)
+}
+
+/// `text` with HTML's character references read: `&lt;` is `<`, `&amp;` is `&`, `&#39;` and `&#x27;` are `'`.
+/// One that is not known stays as it is.
+pub fn entities(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let end = rest[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '#')).map(|j| j + 1);
+        let named = end.filter(|&j| rest[j..].starts_with(';')).and_then(|j| {
+            let name = &rest[1..j];
+            let c = match name {
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "amp" => Some('&'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some(' '),
+                _ if name.starts_with("#x") || name.starts_with("#X") => u32::from_str_radix(&name[2..], 16).ok().and_then(char::from_u32),
+                _ if name.starts_with('#') => name[1..].parse::<u32>().ok().and_then(char::from_u32),
+                _ => None,
+            };
+            c.map(|c| (c, j + 1))
+        });
+        match named {
+            Some((c, len)) => {
+                out.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One line as plain words: Markdown's marks taken out (a heading's `#`, a quote's `>`, a list's `-` or `1.`,
+/// `**`, `~~`, backticks, a link's address), spaces made single, trimmed. `_` stays: names like `__init__` keep it.
+pub fn plain_line(line: &str) -> String {
+    let mut t = line.trim();
+    loop {
+        let before = t;
+        // A heading's `#`s only with a space after them: "#12" is a pull request.
+        let hashes = t.bytes().take_while(|&b| b == b'#').count();
+        if hashes > 0 && hashes <= 6 && t[hashes..].starts_with(' ') {
+            t = t[hashes..].trim_start();
+        }
+        for mark in ["- [ ] ", "- [x] ", "> ", "- ", "* ", "+ "] {
+            if let Some(r) = t.strip_prefix(mark) {
+                t = r.trim_start();
+                break;
+            }
+        }
+        if t == ">" || t == "-" || t == "*" {
+            t = "";
+        }
+        let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && digits < 4 && t[digits..].starts_with(". ") {
+            t = t[digits + 2..].trim_start();
+        }
+        if t == before {
+            break;
+        }
+    }
+    let mut s = t.replace("**", "").replace("~~", "").replace('`', "");
+    // [words](address): the words.
+    while let Some(i) = s.find("](") {
+        let Some(open) = s[..i].rfind('[') else { break };
+        let Some(close) = s[i + 2..].find(')').map(|j| i + 2 + j) else { break };
+        s = format!("{}{}{}", &s[..open], &s[open + 1..i], &s[close + 1..]);
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `text` without the wrapper's own blocks (`NOISE_TAGS`), each from its opening tag to its closing one (to the end
@@ -152,6 +233,10 @@ pub struct Session {
     pub title: Option<String>,
     pub at: i64,
     pub path: PathBuf,
+    /// Run with no one at it (`claude -p`, the Agent SDK, `codex exec`): the History screen folds these together.
+    pub auto: bool,
+    /// The git branch it ran on, as the agent wrote it.
+    pub branch: Option<String>,
 }
 
 /// A Claude Code log's folder and first message. A log of a side agent (`isSidechain`) is not a conversation.
@@ -162,6 +247,9 @@ fn claude_session(path: &Path, at: SystemTime) -> Option<Session> {
         return None;
     }
     let cwd = lines.iter().find_map(|l| l.get("cwd").and_then(Value::as_str)).map(String::from);
+    // Claude Code writes `entrypoint` "cli" for a person at the terminal, "sdk-…" for `-p` and the Agent SDK.
+    let auto = lines.iter().find_map(|l| l.get("entrypoint").and_then(Value::as_str)).is_some_and(|e| e.starts_with("sdk"));
+    let branch = lines.iter().find_map(|l| l.get("gitBranch").and_then(Value::as_str).filter(|b| !b.is_empty() && *b != "HEAD")).map(String::from);
     let title = claude_name(path, &lines).or_else(|| {
         lines
             .iter()
@@ -169,7 +257,7 @@ fn claude_session(path: &Path, at: SystemTime) -> Option<Session> {
             .flat_map(|l| content_text(l.get("message").and_then(|m| m.get("content"))))
             .find_map(|t| title(&t))
     });
-    Some(Session { agent: "claude", id, cwd, title, at: ms(at), path: path.to_path_buf() })
+    Some(Session { agent: "claude", id, cwd, title, at: ms(at), path: path.to_path_buf(), auto, branch })
 }
 
 /// A Codex rollout's id and folder (its first line, `session_meta`) and first message.
@@ -178,13 +266,16 @@ fn codex_session(path: &Path, at: SystemTime) -> Option<Session> {
     let meta = lines.iter().find(|l| l.get("type").and_then(Value::as_str) == Some("session_meta"))?.get("payload")?;
     let id = meta.get("id").and_then(Value::as_str)?.to_string();
     let cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
+    // `codex exec` writes `originator` "codex_exec" (or "codex-exec") and `source` "exec"; the TUI "codex-tui" and "cli".
+    let auto = meta.get("originator").and_then(Value::as_str).is_some_and(|o| o.contains("exec")) || meta.get("source").and_then(Value::as_str) == Some("exec");
+    let branch = meta.get("git").and_then(|g| g.get("branch")).and_then(Value::as_str).filter(|b| !b.is_empty() && *b != "HEAD").map(String::from);
     let title = lines
         .iter()
         .filter_map(|l| l.get("payload"))
         .filter(|p| p.get("type").and_then(Value::as_str) == Some("message") && p.get("role").and_then(Value::as_str) == Some("user"))
         .flat_map(|p| content_text(p.get("content")))
         .find_map(|t| title(&t));
-    Some(Session { agent: "codex", id, cwd, title, at: ms(at), path: path.to_path_buf() })
+    Some(Session { agent: "codex", id, cwd, title, at: ms(at), path: path.to_path_buf(), auto, branch })
 }
 
 fn codex_logs(sessions: &Path) -> Vec<(PathBuf, SystemTime)> {
@@ -240,6 +331,13 @@ fn around(text: &str, at: usize) -> String {
     s
 }
 
+/// A line `around` gave as plain words (`entities`, `plain_line`), its "…" kept.
+pub fn snippet(line: &str) -> String {
+    let (head, body) = match line.strip_prefix('…') { Some(b) => ("…", b), None => ("", line) };
+    let (body, tail) = match body.strip_suffix('…') { Some(b) => (b, "…"), None => (body, "") };
+    format!("{head}{}{tail}", plain_line(&entities(body)))
+}
+
 /// Whether every word is in the session's title, folder, id or agent name, or in its messages. Some(None): the
 /// words are all in the first four; Some(Some(line)): the messages were needed, and `line` is where the first of
 /// those words is. None: some word is in neither.
@@ -288,7 +386,7 @@ fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> 
             Some(i) => {
                 // The offset in the lowercased text is the same in the text when lowercasing kept the lengths.
                 if first.is_none() {
-                    first = Some(if low.len() == text.len() && text.is_char_boundary(i) { around(&text, i) } else { around(&low, i) });
+                    first = Some(snippet(&if low.len() == text.len() && text.is_char_boundary(i) { around(&text, i) } else { around(&low, i) }));
                 }
                 false
             }
@@ -305,19 +403,39 @@ fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> 
 /// `limit`. `folder`: only those that ran in that folder. Only the newest logs are opened: three times `limit`
 /// with a folder (most are other folders'), else `limit` and a few more for the ones left out.
 pub fn list(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, limit: usize) -> Vec<Session> {
-    list_matching(claude_projects, codex_sessions, folder, limit, &[]).into_iter().map(|(s, _)| s).collect()
+    list_matching(claude_projects, codex_sessions, folder, None, limit, &[], None).sessions.into_iter().map(|(s, _)| s).collect()
+}
+
+/// Every log, newest first, with its agent and change time.
+fn all_logs(claude_projects: &Path, codex_sessions: &Path) -> Vec<(&'static str, PathBuf, SystemTime)> {
+    let mut files: Vec<(&'static str, PathBuf, SystemTime)> = dirs(claude_projects).iter().flat_map(|d| logs(d, |_| true)).map(|(p, t)| ("claude", p, t)).collect();
+    files.extend(codex_logs(codex_sessions).into_iter().map(|(p, t)| ("codex", p, t)));
+    files.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+    files
+}
+
+/// What `list_matching` found, and how far it read.
+pub struct Listing {
+    pub sessions: Vec<(Session, Option<String>)>,
+    /// The index of the first log not looked at (`total` when all were).
+    pub next: usize,
+    /// How many logs there are.
+    pub total: usize,
 }
 
 /// `list` with typed words (`words_of`): every log is looked at, not only the newest, and each session comes with
 /// the line of its messages that matched (None when the title, folder, id or agent name had all the words).
-pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, limit: usize, words: &[String]) -> Vec<(Session, Option<String>)> {
-    let mut files: Vec<(&'static str, PathBuf, SystemTime)> = dirs(claude_projects).iter().flat_map(|d| logs(d, |_| true)).map(|(p, t)| ("claude", p, t)).collect();
-    files.extend(codex_logs(codex_sessions).into_iter().map(|(p, t)| ("codex", p, t)));
-    files.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+/// `agent`: only that agent's ("claude" or "codex"). `part`: only the logs from that index on, at most that many (a long search in steps, each answered at once).
+pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, agent: Option<&str>, limit: usize, words: &[String], part: Option<(usize, usize)>) -> Listing {
+    let files: Vec<_> = all_logs(claude_projects, codex_sessions).into_iter().filter(|f| agent.is_none_or(|a| a == f.0)).collect();
+    let total = files.len();
     let folder = folder.map(|f| f.trim_end_matches('/'));
     let budget = if !words.is_empty() { usize::MAX } else if folder.is_some() { limit * 3 + 50 } else { limit + 50 };
+    let (from, count) = part.unwrap_or((0, budget));
     let mut out = vec![];
-    for (agent, path, at) in files.into_iter().take(budget) {
+    let mut next = from.min(total);
+    for (agent, path, at) in files.into_iter().skip(from).take(count) {
+        next += 1;
         let s = if agent == "claude" { claude_session(&path, at) } else { codex_session(&path, at) };
         let Some(s) = s else { continue };
         if folder.is_some_and(|f| s.cwd.as_deref().map(|c| c.trim_end_matches('/')) != Some(f)) {
@@ -336,7 +454,7 @@ pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Opti
             break;
         }
     }
-    out
+    Listing { sessions: out, next, total }
 }
 
 /// An id that is safe as one word of a command: letters, digits, `-` and `_`.
@@ -364,17 +482,27 @@ fn roots(env: &HashMap<String, String>) -> (PathBuf, PathBuf) {
 
 /// `query`: only the sessions with every word in their title, folder, id, agent name or messages (`search`),
 /// each with `match`, the line of its messages where a word is (null when the messages were not needed).
-pub fn run(env: &HashMap<String, String>, folder: Option<&str>, limit: usize, query: Option<&str>, out: &mut JsonLines) {
+/// `part` (`--from`, `--scan`): only that many logs from that index on; a `scanned` line says where the next part
+/// starts. Without a query, a `listed` line says whether older conversations were left out (`more`).
+pub fn run(env: &HashMap<String, String>, folder: Option<&str>, agent: Option<&str>, limit: usize, query: Option<&str>, part: Option<(usize, usize)>, out: &mut JsonLines) {
     let (claude, codex) = roots(env);
     let words = query.map(words_of).unwrap_or_default();
-    for (s, hit) in list_matching(&claude, &codex, folder, limit.clamp(1, MAX_LIMIT), &words) {
+    let limit = limit.clamp(1, MAX_LIMIT);
+    let found = list_matching(&claude, &codex, folder, agent, limit, &words, part);
+    let n = found.sessions.len();
+    for (s, hit) in found.sessions {
         let (resume, fork) = commands(&s);
         let mut line = json!({"type": "session", "agent": s.agent, "id": s.id, "cwd": s.cwd, "title": s.title, "at": s.at,
-            "path": s.path.to_str(), "resume": resume, "fork": fork});
+            "path": s.path.to_str(), "resume": resume, "fork": fork, "auto": s.auto, "branch": s.branch});
         if !words.is_empty() {
             line["match"] = json!(hit);
         }
         out.emit_value(line);
+    }
+    if part.is_some() {
+        out.emit_value(json!({"type": "scanned", "next": found.next, "total": found.total}));
+    } else if words.is_empty() {
+        out.emit_value(json!({"type": "listed", "more": n >= limit && found.next < found.total, "total": found.total}));
     }
 }
 
@@ -404,15 +532,12 @@ fn cut(s: &str) -> String {
     t
 }
 
-/// The last messages of a log, oldest first: what the person wrote and what the agent answered (its tool calls
-/// are counted, not shown). Err: why the log is not read.
-pub fn show(env: &HashMap<String, String>, path: &Path, out: &mut JsonLines) -> Result<(), &'static str> {
-    let (claude, codex) = roots(env);
-    let Some((agent, real)) = listed(path, &claude, &codex) else { return Err("Not a conversation log of Claude Code or Codex on this computer.") };
-    let Ok((_, items)) = tail::read_last(&real, tail::items_of) else { return Err("The log could not be read.") };
+/// The messages of some log lines, oldest first: what the person wrote and what the agent answered (its tool calls
+/// are counted on the answer after them, not shown).
+fn turns_of(items: &[herdr_core::model::ConversationItem]) -> Vec<Value> {
     let mut turns: Vec<Value> = vec![];
     let mut tools = 0usize;
-    for it in &items {
+    for it in items {
         let at = it.timestamp.map(|t| (t * 1000.0) as i64);
         match &it.kind {
             ItemKind::UserText(s) => turns.push(json!({"type": "turn", "role": "user", "text": cut(s), "at": at})),
@@ -421,9 +546,169 @@ pub fn show(env: &HashMap<String, String>, path: &Path, out: &mut JsonLines) -> 
             _ => {}
         }
     }
-    let skipped = turns.len().saturating_sub(SHOW_ITEMS);
-    out.emit_value(json!({"type": "shown", "agent": agent, "earlier": skipped > 0}));
-    for t in turns.into_iter().skip(skipped) {
+    turns
+}
+
+/// Whether a turn has one of the words (case ignored).
+fn has_word(turn: &Value, words: &[String]) -> bool {
+    let t = turn["text"].as_str().unwrap_or("").to_lowercase();
+    words.iter().any(|w| t.contains(w.as_str()))
+}
+
+/// The file offset of the first line, in the last `max` bytes of a log, whose message has one of the words.
+fn hit_offset(path: &Path, agent: &str, words: &[String], max: u64) -> Option<u64> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut at = len.saturating_sub(max);
+    f.seek(SeekFrom::Start(at)).ok()?;
+    let mut r = BufReader::new(f);
+    let mut b = Vec::new();
+    if at > 0 {
+        at += r.read_until(b'\n', &mut b).ok()? as u64;
+    }
+    let raw_ok = words.iter().all(|w| !w.contains(['"', '\\']));
+    loop {
+        b.clear();
+        let n = r.read_until(b'\n', &mut b).ok()?;
+        if n == 0 {
+            return None;
+        }
+        let line_at = at;
+        at += n as u64;
+        if raw_ok {
+            let low: Vec<u8> = b.iter().map(u8::to_ascii_lowercase).collect();
+            if !words.iter().any(|w| memchr::memmem::find(&low, w.as_bytes()).is_some()) {
+                continue;
+            }
+        }
+        let Ok(l) = std::str::from_utf8(&b) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(l.trim_end()) else { continue };
+        let Some(text) = message_text(agent, &v) else { continue };
+        let low = text.to_lowercase();
+        if words.iter().any(|w| low.contains(w.as_str())) {
+            return Some(line_at);
+        }
+    }
+}
+
+/// How many messages before a hit `history-show --query` shows, so the hit is read in its place.
+pub const BEFORE_HIT: usize = 4;
+/// Logs up to this size are read whole for `info`'s counts; a longer one gets none (null).
+pub const COUNT_BYTES: u64 = 32 << 20;
+
+/// When a timestamp ("2027-01-15T08:00:00.123Z") was, in ms.
+fn when(v: &Value) -> Option<i64> {
+    let t = v.get("timestamp")?.as_str()?;
+    chrono::DateTime::parse_from_rfc3339(t).ok().map(|d| d.timestamp_millis())
+}
+
+/// The files a Codex patch names ("*** Update File: src/a.rs").
+fn patch_files(text: &str, files: &mut std::collections::HashSet<String>) {
+    for l in text.lines() {
+        for mark in ["*** Update File: ", "*** Add File: ", "*** Delete File: "] {
+            if let Some(f) = l.trim().strip_prefix(mark) {
+                files.insert(f.trim().to_string());
+            }
+        }
+    }
+}
+
+/// What the History screen says about a conversation over its messages: when it started, its branch, the first
+/// thing the person wrote, and (for a log up to `COUNT_BYTES`) how many messages, files changed and commands run.
+pub fn info(agent: &str, path: &Path) -> Value {
+    let lines = head(path);
+    let started = lines.iter().find_map(when);
+    let s = if agent == "claude" { claude_session(path, SystemTime::UNIX_EPOCH) } else { codex_session(path, SystemTime::UNIX_EPOCH) };
+    let first = lines.iter().filter_map(|l| message_text(agent, l).filter(|_| {
+        if agent == "claude" { l.get("type").and_then(Value::as_str) == Some("user") } else { l.get("payload").and_then(|p| p.get("role")).and_then(Value::as_str) == Some("user") }
+    })).find_map(|t| title(&t));
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX);
+    let mut line = json!({"type": "info", "started": started, "branch": s.as_ref().and_then(|s| s.branch.clone()), "first": first,
+        "messages": null, "edited": null, "commands": null});
+    if size <= COUNT_BYTES {
+        let (mut messages, mut commands) = (0usize, 0usize);
+        let mut files = std::collections::HashSet::new();
+        if let Ok(f) = std::fs::File::open(path) {
+            for l in BufReader::new(f).lines().map_while(Result::ok) {
+                let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
+                if message_text(agent, &v).is_some() {
+                    messages += 1;
+                }
+                if agent == "claude" {
+                    let Some(parts) = v.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) else { continue };
+                    for p in parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("tool_use")) {
+                        match p.get("name").and_then(Value::as_str) {
+                            Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") => {
+                                if let Some(f) = p.get("input").and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path"))).and_then(Value::as_str) {
+                                    files.insert(f.to_string());
+                                }
+                            }
+                            Some("Bash") => commands += 1,
+                            _ => {}
+                        }
+                    }
+                } else if let Some(p) = v.get("payload") {
+                    let kind = p.get("type").and_then(Value::as_str);
+                    let name = p.get("name").and_then(Value::as_str);
+                    match (kind, name) {
+                        (Some("function_call" | "custom_tool_call"), Some("apply_patch")) => {
+                            patch_files(p.get("input").or_else(|| p.get("arguments")).and_then(Value::as_str).unwrap_or(""), &mut files)
+                        }
+                        (Some("function_call"), Some("shell" | "exec_command" | "shell_command" | "container.exec")) | (Some("local_shell_call"), _) => {
+                            let args = p.get("arguments").and_then(Value::as_str).unwrap_or("");
+                            // A patch sent through the shell is a change, not a command.
+                            if args.contains("apply_patch") { patch_files(&args.replace("\\n", "\n"), &mut files) } else { commands += 1 }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        line["messages"] = json!(messages);
+        line["edited"] = json!(files.len());
+        line["commands"] = json!(commands);
+    }
+    line
+}
+
+/// A log's messages, oldest first: what the person wrote and what the agent answered (its tool calls are counted,
+/// not shown); an `info` line first. Without `query`: the last `SHOW_ITEMS`. With it: `SHOW_ITEMS` from a few
+/// before the first message that has one of its words (read where it is in the log when the end has none), each
+/// such message marked `hit`, and `hits` on `shown`. `earlier`/`later`: messages were left out before/after.
+/// Err: why the log is not read.
+pub fn show(env: &HashMap<String, String>, path: &Path, query: Option<&str>, out: &mut JsonLines) -> Result<(), &'static str> {
+    let (claude, codex) = roots(env);
+    let Some((agent, real)) = listed(path, &claude, &codex) else { return Err("Not a conversation log of Claude Code or Codex on this computer.") };
+    let Ok((range, items)) = tail::read_last(&real, tail::items_of) else { return Err("The log could not be read.") };
+    let words = query.map(words_of).unwrap_or_default();
+    let mut turns = turns_of(&items);
+    let (mut before_read, mut after_left) = (range.start > 0, false);
+    if !words.is_empty() && !turns.iter().any(|t| has_word(t, &words)) {
+        if let Some(at) = hit_offset(&real, agent, &words, QUERY_BYTES) {
+            if let (Ok(before), Ok((after, next))) = (tail::read_before(&real, at, 256 * 1024), tail::read_after(&real, at, tail::BYTES, None)) {
+                let lines: Vec<String> = before.lines.into_iter().chain(after.lines).collect();
+                turns = turns_of(&tail::items(&lines));
+                before_read = before.start > 0;
+                after_left = next < after.size;
+            }
+        }
+    }
+    let n = turns.len();
+    let hit = if words.is_empty() { None } else { turns.iter().position(|t| has_word(t, &words)) };
+    let from = match hit { Some(h) => h.saturating_sub(BEFORE_HIT).min(n.saturating_sub(SHOW_ITEMS)), None => n.saturating_sub(SHOW_ITEMS) };
+    let to = (from + SHOW_ITEMS).min(n);
+    let mut shown: Vec<Value> = turns.into_iter().skip(from).take(to - from).collect();
+    let mut hits = 0;
+    if !words.is_empty() {
+        for t in &mut shown {
+            let h = has_word(t, &words);
+            hits += h as usize;
+            t["hit"] = json!(h);
+        }
+    }
+    out.emit_value(json!({"type": "shown", "agent": agent, "earlier": from > 0 || before_read, "later": to < n || after_left, "hits": hits}));
+    out.emit_value(info(agent, &real));
+    for t in shown {
         out.emit_value(t);
     }
     Ok(())
@@ -454,13 +739,27 @@ mod tests {
     }
 
     #[test]
+    fn plain_words() {
+        assert_eq!(entities("&lt;!-- reply 1 --&gt; &amp; &#39;x&#x27; &quot;y&quot; &unknown; a & b"), "<!-- reply 1 --> & 'x' \"y\" &unknown; a & b");
+        assert_eq!(title("&lt;!-- reply 1 --&gt;\nPlease look at the build"), Some("Please look at the build".into()), "an escaped tag is a tag");
+        assert_eq!(plain_line("- **分支**: 我把 `claude/pr-status` 放進 [the worktree](https://x.y/z)"), "分支: 我把 claude/pr-status 放進 the worktree");
+        assert_eq!(plain_line("## Log 檔"), "Log 檔");
+        assert_eq!(plain_line("#12 is merged"), "#12 is merged", "a pull request is not a heading");
+        assert_eq!(plain_line("1. 對，但   如果"), "對，但 如果");
+        assert_eq!(plain_line("> - [ ] __init__ stays"), "__init__ stays");
+        assert_eq!(title("**Fix** the `login`"), Some("Fix the login".into()));
+        assert_eq!(snippet("…- **分支**: x…"), "…分支: x…");
+        assert_eq!(snippet("- **What I left alone:** c9watch"), "What I left alone: c9watch");
+    }
+
+    #[test]
     fn a_search_that_starts_inside_a_character_still_reads_the_rest() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("s.jsonl");
         let first = serde_json::json!({"type": "user", "message": {"content": "日本語のテキスト"}}).to_string();
         let second = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "the ORM is slow"}]}}).to_string();
         std::fs::write(&path, format!("{first}\n{second}\n")).unwrap();
-        let s = Session { agent: "claude", id: "x".into(), cwd: None, title: None, at: 0, path: path.clone() };
+        let s = Session { agent: "claude", id: "x".into(), cwd: None, title: None, at: 0, path: path.clone(), auto: false, branch: None };
         // Start two bytes into the first line's last character: that line is skipped, the next one found.
         let max = (second.len() + 1 + "テキスト\"}}".len() - 1) as u64;
         assert_eq!(search_in(&s, &words_of("orm"), max), Some(Some("the ORM is slow".into())));
@@ -469,7 +768,7 @@ mod tests {
 
     #[test]
     fn the_commands() {
-        let s = |agent: &'static str, id: &str| Session { agent, id: id.into(), cwd: None, title: None, at: 0, path: PathBuf::new() };
+        let s = |agent: &'static str, id: &str| Session { agent, id: id.into(), cwd: None, title: None, at: 0, path: PathBuf::new(), auto: false, branch: None };
         let (r, f) = commands(&s("claude", "abc-123"));
         assert_eq!(r.map(|v| v.join(" ")), Some("claude --resume abc-123".into()));
         assert_eq!(f.map(|v| v.join(" ")), Some("claude --resume abc-123 --fork-session".into()));

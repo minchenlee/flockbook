@@ -57,9 +57,9 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `summary-models` | `--by <claude\|codex\|pi>` (Rust sidecar only) | `models` |
 | `summary-usage` | `--cache <file> [--since <ms>]…` (Rust sidecar only) | one `summary-usage` per `--since` |
 | `quota` | (Rust sidecar only; this machine) | one `quota` per agent program found here, only with the setting `quota` on |
-| `history` | `[--folder <cwd>] [--limit <n>] [--query <words>]` (Rust sidecar only; this machine) | one `session` per conversation, newest first, only with the setting `history` on |
+| `history` | `[--folder <cwd>] [--agent <claude\|codex>] [--limit <n>] [--query <words>] [--from <i> --scan <n>]` (Rust sidecar only; this machine) | one `session` per conversation, newest first, then `listed` (no query) or `scanned` (with `--scan`); only with the setting `history` on |
 | `statusline` | `state\|on\|off` (Rust sidecar only; this machine) | one `statusline`; `on`/`off` change Claude Code's settings, on the person's click only |
-| `history-show` | `--path <log>` (Rust sidecar only; this machine) | `shown`, then one `turn` per message |
+| `history-show` | `--path <log> [--query <words>]` (Rust sidecar only; this machine) | `shown`, `info`, then one `turn` per message |
 | `pr-status` | `--url <pull request>` `[--terminal <addr>]` (Rust sidecar only) | `pr`, only with the setting `pr_status` on |
 | `resources` | `--terminal <addr>` `[--since <cursor>]` `[--cache <file>]` (Rust sidecar only) | one `res` per resource; `end` has `cursor` and `full` |
 | `open-check` | `--path <file>` (Rust sidecar only; this machine) | `openable` |
@@ -461,7 +461,13 @@ the network. `--folder` keeps the conversations that ran in exactly that folder;
 messages the person wrote and the agent answered (not tool output, not an agent wrapper's own blocks; the last 32 MB
 of each log). Every log is looked at, not only the newest, and each line then has `match`: the line of the
 messages where the first word only they had is (at most 140 characters, `…` where it was cut), or `null` when the
-title, folder, id or agent name had all the words.
+title, folder, id or agent name had all the words. Titles and `match` are plain words: HTML's character references
+read (`&lt;` is `<`) and Markdown's marks taken out (`**`, backticks, a list's `-`, a heading's `#`, a link's address).
+`--agent` keeps one agent's conversations. `--from <i> --scan <n>`: only the `n` logs from index `i` on (newest
+first), so a long search can show what it found while it goes on; a last line `{"type":"scanned","next":j,"total":N}`
+says where the next part starts (`next` = `total` when every log was looked at). Without a query (and without
+`--scan`) a last line `{"type":"listed","more":true,"total":N}` says whether older conversations were left out and
+how many logs there are.
 
 ```json
 {"agent":"claude","at":1797000000000,"cwd":"/w/app","fork":["claude","--resume","1111-aaaa","--fork-session"],"id":"1111-aaaa","path":"/home/me/.claude/projects/-w-app/1111-aaaa.jsonl","resume":["claude","--resume","1111-aaaa"],"title":"Fix the login flow","type":"session"}
@@ -475,12 +481,22 @@ title, folder, id or agent name had all the words.
 | `title` | The start of the person's first message (one line), or `null`. |
 | `at` | When the log last changed (Unix milliseconds). |
 | `path` | The log; `history-show` takes it. |
+| `auto` | Run with no one at it: Claude Code's `entrypoint` starts with `sdk` (`claude -p`, the Agent SDK), Codex's `originator` has `exec` or its `source` is `exec`. The History screen folds these together. |
+| `branch` | The git branch it ran on (Claude Code's `gitBranch`, Codex's `git.branch`), or `null`. |
 | `resume`, `fork` | The agent's own command (argv) that goes on with the conversation, and the one that starts a new conversation from it; `null` when the agent has none (Codex: no `fork`). The mod runs it in a new tab in `cwd`. |
 
 `history-show` answers for a `.jsonl` file inside those two folders only (after links are followed); anything else
-is the error `read`. `shown` has `agent` and `earlier` (true when older messages were left out); then the last 60
-messages, oldest first: `turn` with `role` (`user` or `assistant`), `text` (at most 4000 characters), `at`
-(Unix milliseconds or `null`) and `tools` (how many tools that answer used, when any).
+is the error `read`. `shown` has `agent`, `earlier` and `later` (true when messages were left out before or after the
+ones given) and `hits`; then `info`; then up to 60 messages, oldest first: `turn` with `role` (`user` or
+`assistant`), `text` (at most 4000 characters), `at` (Unix milliseconds or `null`) and `tools` (how many tools that
+answer used, when any). Without `--query` they are the last 60. With it they start 4 messages before the first one
+that has one of the words (read where it is in the log when the end has none), each turn has `hit` (true when it has
+one of the words), and `hits` counts them.
+
+`info`: `started` (the log's first timestamp, Unix milliseconds, or `null`), `branch`, `first` (the start of the
+person's first message, as a title), and for a log up to 32 MB `messages`, `edited` (files changed: Claude Code's
+Edit, Write, MultiEdit and NotebookEdit; Codex's patches) and `commands` (Claude Code's Bash; Codex's shell calls);
+`null` for a longer log.
 
 Errors: `history-off`, `read`.
 

@@ -58,6 +58,7 @@ fn lists_both_agents_with_titles_folders_and_commands() {
     let only = run(t.path(), &["history", "--folder", "/w/docs/"]);
     assert_eq!(sessions(&only).iter().map(|l| l["agent"].as_str().unwrap()).collect::<Vec<_>>(), ["codex"]);
     assert_eq!(sessions(&run(t.path(), &["history", "--limit", "1"])).len(), 1);
+    assert_eq!(sessions(&run(t.path(), &["history", "--agent", "codex"])).iter().map(|l| l["agent"].as_str().unwrap()).collect::<Vec<_>>(), ["codex"]);
 }
 
 #[test]
@@ -130,4 +131,63 @@ fn query_searches_the_messages_too() {
     assert!(sessions(&q("Caveat")).is_empty(), "a meta line is not a message");
     // Without --query: no `match` key.
     assert!(sessions(&run(t.path(), &["history"]))[0].get("match").is_none());
+}
+
+#[test]
+fn automated_runs_and_branches_are_marked() {
+    let t = home();
+    write(&t.path().join(".claude/projects/-w-app/33333333-cccc.jsonl"), &[
+        json!({"type": "user", "cwd": "/w/app", "entrypoint": "sdk-cli", "gitBranch": "fix/orm", "message": {"role": "user", "content": "run the checks"}}),
+    ]);
+    write(&t.path().join(".codex/sessions/2027/01/14/rollout-2027-01-14T09-00-00-0199cccc.jsonl"), &[
+        json!({"timestamp": "2027-01-14T09:00:00Z", "type": "session_meta", "payload": {"id": "0199cccc", "cwd": "/w/docs", "originator": "codex_exec", "source": "exec", "git": {"branch": "main"}}}),
+        json!({"timestamp": "2027-01-14T09:00:02Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "PR298 GUI I3 ended"}]}}),
+    ]);
+    let v = run(t.path(), &["history"]);
+    let by = |id: &str| v.iter().find(|l| l["id"] == id).cloned().unwrap();
+    assert_eq!((by("33333333-cccc")["auto"].clone(), by("33333333-cccc")["branch"].clone()), (json!(true), json!("fix/orm")));
+    assert_eq!((by("0199cccc")["auto"].clone(), by("0199cccc")["branch"].clone()), (json!(true), json!("main")));
+    assert_eq!((by("11111111-aaaa")["auto"].clone(), by("11111111-aaaa")["branch"].clone()), (json!(false), Value::Null));
+    let listed = v.iter().find(|l| l["type"] == "listed").unwrap();
+    assert_eq!((listed["more"].clone(), listed["total"].clone()), (json!(false), json!(5)), "{v:?}");
+    let one = run(t.path(), &["history", "--limit", "1"]);
+    assert_eq!(one.iter().find(|l| l["type"] == "listed").unwrap()["more"], true);
+}
+
+#[test]
+fn a_search_in_parts_says_where_the_next_part_starts() {
+    let t = home();
+    let v = run(t.path(), &["history", "--query", "release", "--from", "0", "--scan", "1"]);
+    let scanned = v.iter().find(|l| l["type"] == "scanned").unwrap();
+    assert_eq!((scanned["next"].clone(), scanned["total"].clone()), (json!(1), json!(3)), "{v:?}");
+    let all: usize = (0..3).map(|i| sessions(&run(t.path(), &["history", "--query", "release", "--from", &i.to_string(), "--scan", "1"])).len()).sum();
+    assert_eq!(all, 1, "the parts together find what one search finds");
+}
+
+#[test]
+fn show_with_a_query_starts_a_few_messages_before_the_first_hit() {
+    let t = home();
+    let p = t.path().join(".claude/projects/-w-app/44444444-dddd.jsonl");
+    let mut lines = vec![json!({"type": "user", "cwd": "/w/app", "gitBranch": "main", "timestamp": "2027-01-15T08:00:00Z", "message": {"role": "user", "content": "start"}})];
+    for i in 0..100 {
+        let word = if i == 20 { " the worktree is ready" } else { "" };
+        lines.push(json!({"type": "assistant", "timestamp": "2027-01-15T08:01:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": format!("step {i}{word}")}]}}));
+        lines.push(json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": if i % 2 == 0 { "Bash" } else { "Edit" }, "input": {"command": "ls", "file_path": format!("/w/app/f{}.rs", i % 3)}}]}}));
+    }
+    write(&p, &lines);
+    let v = run(t.path(), &["history-show", "--path", p.to_str().unwrap(), "--query", "WORKTREE"]);
+    let shown = v.iter().find(|l| l["type"] == "shown").unwrap();
+    assert_eq!((shown["earlier"].clone(), shown["later"].clone(), shown["hits"].clone()), (json!(true), json!(true), json!(1)), "{shown:?}");
+    let turns: Vec<&Value> = v.iter().filter(|l| l["type"] == "turn").collect();
+    let at = turns.iter().position(|t| t["hit"] == true).unwrap();
+    assert_eq!(turns[at]["text"], "step 20 the worktree is ready");
+    assert_eq!(at, 4, "a few messages before it, for its place");
+    let info = v.iter().find(|l| l["type"] == "info").unwrap();
+    assert_eq!((info["branch"].clone(), info["first"].clone(), info["messages"].clone(), info["edited"].clone(), info["commands"].clone()),
+        (json!("main"), json!("start"), json!(101), json!(3), json!(50)), "{info:?}");
+    assert_eq!(info["started"], json!(1800000000000i64));
+    let plain = run(t.path(), &["history-show", "--path", p.to_str().unwrap()]);
+    let last: Vec<&Value> = plain.iter().filter(|l| l["type"] == "turn").collect();
+    assert_eq!(last.last().unwrap()["text"], "step 99", "no query: the end");
+    assert_eq!(last.last().unwrap().get("hit"), None);
 }

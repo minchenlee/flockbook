@@ -172,6 +172,8 @@ extension AppModel {
 
     /// ⌘F: the bar for the agent on screen.
     func openFind() {
+        // On History, ⌘F is its own search.
+        if screen == .history { historyFocus += 1; return }
         guard screen == .tab, let p = resourcesPane else { return }
         let remote = store.mirrorStart(for: p.agent?.sessionId) != nil || ResourcesModel.machine(p, remote: store.session.remote) != nil
         find.open(pane: p.id, remote: remote) { [weak self] in self?.runFind() }

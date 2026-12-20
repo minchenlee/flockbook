@@ -2,7 +2,7 @@ import Foundation
 
 /// One conversation Claude Code or Codex kept on this Mac (the History screen). The same reading as the helper's
 /// `history` command (xplat/flockbook-modfeed/src/history.rs).
-public struct HistorySession: Identifiable, Hashable, Sendable {
+public struct HistorySession: Identifiable, Hashable, Sendable, Codable {
     public var agent: String        // "claude" or "codex"
     public var sessionID: String
     public var cwd: String?
@@ -11,6 +11,10 @@ public struct HistorySession: Identifiable, Hashable, Sendable {
     public var path: String
     /// A search's hit in what was written: the line that has the first word (History's search; nil otherwise).
     public var match: String? = nil
+    /// Run with no one at it (`claude -p`, the Agent SDK, `codex exec`): the screen folds these together.
+    public var auto: Bool = false
+    /// The git branch it ran on, as the agent wrote it.
+    public var branch: String? = nil
     public var id: String { path }
     public init(agent: String, sessionID: String, cwd: String?, title: String?, at: Date, path: String) {
         self.agent = agent; self.sessionID = sessionID; self.cwd = cwd; self.title = title; self.at = at; self.path = path
@@ -23,7 +27,32 @@ public struct HistoryTurn: Identifiable, Hashable, Sendable {
     public var id: Int
     public var user: Bool
     public var text: String
-    public init(id: Int, user: Bool, text: String) { self.id = id; self.user = user; self.text = text }
+    /// It has one of the search's words.
+    public var hit: Bool = false
+    public init(id: Int, user: Bool, text: String, hit: Bool = false) { self.id = id; self.user = user; self.text = text; self.hit = hit }
+}
+
+/// What the screen says about a conversation over its messages (the helper's `info` line): when it started, its
+/// branch, the first thing the person wrote, and (for a log up to `History.countBytes`) how many messages, files
+/// changed and commands run (nil when not counted).
+public struct HistoryInfo: Hashable, Sendable {
+    public var started: Date?
+    public var branch: String?
+    public var first: String?
+    public var messages: Int?
+    public var edited: Int?
+    public var commands: Int?
+    public init(started: Date? = nil, branch: String? = nil, first: String? = nil, messages: Int? = nil, edited: Int? = nil, commands: Int? = nil) {
+        self.started = started; self.branch = branch; self.first = first; self.messages = messages; self.edited = edited; self.commands = commands
+    }
+}
+
+/// A conversation's messages for the preview. `earlier`/`later`: messages were left out before or after them.
+public struct HistoryPreview: Hashable, Sendable {
+    public var turns: [HistoryTurn]
+    public var earlier: Bool
+    public var later: Bool
+    public init(turns: [HistoryTurn], earlier: Bool, later: Bool) { self.turns = turns; self.earlier = earlier; self.later = later }
 }
 
 public enum History {
@@ -41,12 +70,77 @@ public enum History {
 
     /// One line for a title: the first line with text, without what an agent's own wrapper put in. Nil when nothing is left.
     public static func title(_ text: String) -> String? {
-        let cleaned = withoutNoise(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        // "&lt;!-- reply --&gt;": a message that was written escaped reads as the tags it stands for.
+        let cleaned = withoutNoise(entities(text)).trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.isEmpty || cleaned.hasPrefix("Caveat:") || cleaned.hasPrefix("[Request interrupted") || cleaned.hasPrefix("# AGENTS.md instructions") { return nil }
         // A message another program wrapped (a relayed message, a wake): the words inside its tags.
         let t = cleaned.hasPrefix("<") ? untagged(cleaned) : cleaned
-        guard let line = t.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty }) else { return nil }
+        guard let line = t.split(whereSeparator: \.isNewline).map({ plainLine(String($0)) }).first(where: { !$0.isEmpty }) else { return nil }
         return line.count > titleCharacters ? String(line.prefix(titleCharacters)) + "…" : line
+    }
+
+    /// `text` with HTML's character references read: `&lt;` is `<`, `&amp;` is `&`, `&#39;` and `&#x27;` are `'`.
+    /// One that is not known stays as it is. The same as the helper's `entities`.
+    public static func entities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        let named: [String: Character] = ["lt": "<", "gt": ">", "amp": "&", "quot": "\"", "apos": "'", "nbsp": " "]
+        var out = ""
+        var rest = Substring(text)
+        while let amp = rest.firstIndex(of: "&") {
+            out += rest[..<amp]
+            let after = rest[rest.index(after: amp)...]
+            let name = after.prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "#") }
+            var c: Character?
+            if name.endIndex < after.endIndex, after[name.endIndex] == ";" {
+                let n = String(name)
+                if let x = named[n] { c = x }
+                else if n.hasPrefix("#x") || n.hasPrefix("#X") { c = UInt32(n.dropFirst(2), radix: 16).flatMap(Unicode.Scalar.init).map(Character.init) }
+                else if n.hasPrefix("#") { c = UInt32(n.dropFirst()).flatMap(Unicode.Scalar.init).map(Character.init) }
+            }
+            if let c {
+                out.append(c)
+                rest = after[after.index(after: name.endIndex)...]
+            } else {
+                out.append("&")
+                rest = after
+            }
+        }
+        return out + rest
+    }
+
+    /// One line as plain words: Markdown's marks taken out (a heading's `#`, a quote's `>`, a list's `-` or `1.`,
+    /// `**`, `~~`, backticks, a link's address), spaces made single, trimmed. `_` stays. The same as the helper's.
+    public static func plainLine(_ line: String) -> String {
+        var t = Substring(line.trimmingCharacters(in: .whitespaces))
+        while true {
+            let before = t
+            // A heading's `#`s only with a space after them: "#12" is a pull request.
+            let hashes = t.prefix { $0 == "#" }.count
+            if hashes > 0, hashes <= 6, t.dropFirst(hashes).first == " " { t = t.dropFirst(hashes).drop { $0 == " " } }
+            for mark in ["- [ ] ", "- [x] ", "> ", "- ", "* ", "+ "] where t.hasPrefix(mark) {
+                t = t.dropFirst(mark.count).drop { $0 == " " }
+                break
+            }
+            if t == ">" || t == "-" || t == "*" { t = "" }
+            let digits = t.prefix { $0.isASCII && $0.isNumber }.count
+            if digits > 0, digits < 4, t.dropFirst(digits).hasPrefix(". ") { t = t.dropFirst(digits + 2).drop { $0 == " " } }
+            if t == before { break }
+        }
+        var s = String(t).replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "~~", with: "").replacingOccurrences(of: "`", with: "")
+        // [words](address): the words.
+        while let mid = s.range(of: "]("), let open = s[..<mid.lowerBound].lastIndex(of: "["),
+              let close = s[mid.upperBound...].firstIndex(of: ")") {
+            s = String(s[..<open]) + String(s[s.index(after: open)..<mid.lowerBound]) + String(s[s.index(after: close)...])
+        }
+        return s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// A match line as plain words (`entities`, `plainLine`), a "…" at either end kept.
+    public static func snippet(_ line: String) -> String {
+        var body = Substring(line), head = "", tail = ""
+        if body.hasPrefix("…") { head = "…"; body = body.dropFirst() }
+        if body.hasSuffix("…") { tail = "…"; body = body.dropLast() }
+        return head + plainLine(entities(String(body))) + tail
     }
 
     /// Blocks an agent's own wrapper puts in a message: never what the person wrote.
@@ -121,10 +215,15 @@ public enum History {
         if lines.isEmpty || lines.contains(where: { ($0["isSidechain"] as? Bool) == true }) { return nil }
         let cwd = lines.lazy.compactMap { $0["cwd"] as? String }.first
         var found: String? = claudeName(path: path, lines: lines)
+        // Claude Code writes `entrypoint` "cli" for a person at the terminal, "sdk-…" for `-p` and the Agent SDK.
+        let auto = lines.lazy.compactMap { $0["entrypoint"] as? String }.first?.hasPrefix("sdk") ?? false
+        let branch = lines.lazy.compactMap { $0["gitBranch"] as? String }.first(where: { !$0.isEmpty && $0 != "HEAD" })
         for l in lines where found == nil && (l["type"] as? String) == "user" && (l["isMeta"] as? Bool) != true {
             if let t = contentText((l["message"] as? [String: Any])?["content"]).lazy.compactMap({ title($0) }).first { found = t; break }
         }
-        return HistorySession(agent: "claude", sessionID: id, cwd: cwd, title: found, at: at, path: path)
+        var s = HistorySession(agent: "claude", sessionID: id, cwd: cwd, title: found, at: at, path: path)
+        s.auto = auto; s.branch = branch
+        return s
     }
 
     /// A Codex rollout's id and folder (`session_meta`) and first message.
@@ -137,7 +236,11 @@ public enum History {
             guard let p = l["payload"] as? [String: Any], (p["type"] as? String) == "message", (p["role"] as? String) == "user" else { continue }
             if let t = contentText(p["content"]).lazy.compactMap({ title($0) }).first { found = t; break }
         }
-        return HistorySession(agent: "codex", sessionID: id, cwd: meta["cwd"] as? String, title: found, at: at, path: path)
+        var s = HistorySession(agent: "codex", sessionID: id, cwd: meta["cwd"] as? String, title: found, at: at, path: path)
+        // `codex exec` writes `originator` "codex_exec" (or "codex-exec") and `source` "exec"; the TUI "codex-tui" and "cli".
+        s.auto = ((meta["originator"] as? String)?.contains("exec") ?? false) || (meta["source"] as? String) == "exec"
+        s.branch = ((meta["git"] as? [String: Any])?["branch"] as? String).flatMap { $0.isEmpty || $0 == "HEAD" ? nil : $0 }
+        return s
     }
 
     /// The entries right in `dir`, with what `keys` says about each (read with the listing, not one file at a time).
@@ -186,7 +289,7 @@ public enum History {
     }
 
     /// `list`, and how many logs there are in all (`more`: the list stopped at `limit` with older ones left).
-    public static func listing(claudeProjects: String, codexSessions: String, folder: String? = nil, agent: String? = nil, limit: Int = defaultLimit) -> (sessions: [HistorySession], more: Bool) {
+    public static func listing(claudeProjects: String, codexSessions: String, folder: String? = nil, agent: String? = nil, limit: Int = defaultLimit) -> (sessions: [HistorySession], more: Bool, total: Int) {
         let files = allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions).filter { agent == nil || $0.agent == agent }
         let want = trimmed(folder)
         let budget = want != nil ? limit * 3 + 50 : limit + 50
@@ -199,7 +302,7 @@ public enum History {
             out.append(s)
             if out.count >= limit { break }
         }
-        return (out, out.count >= limit && used < files.count)
+        return (out, out.count >= limit && used < files.count, files.count)
     }
 
     /// The words of a search, lowercased.
@@ -245,8 +348,14 @@ public enum History {
     /// The line of `text` that has `word` (case ignored), trimmed and cut to `matchCharacters`.
     static func matchLine(_ text: String, with word: String) -> String? {
         guard let l = text.split(whereSeparator: \.isNewline).first(where: { $0.lowercased().contains(word) }) else { return nil }
-        let t = l.trimmingCharacters(in: .whitespaces)
-        return t.count > matchCharacters ? String(t.prefix(matchCharacters - 1)) + "…" : t
+        let t = plainLine(entities(String(l)))
+        // The word near the start, so it shows in the row.
+        var cut = Substring(t)
+        if let r = t.lowercased().range(of: word), t.lowercased().count == t.count {
+            let at = t.lowercased().distance(from: t.lowercased().startIndex, to: r.lowerBound)
+            if at > matchCharacters / 3 { cut = "…" + t.dropFirst(at - matchCharacters / 3) }
+        }
+        return cut.count > matchCharacters ? String(cut.prefix(matchCharacters - 1)) + "…" : String(cut)
     }
 
     /// `bytes` with A–Z made a–z (other bytes kept, so a word with no capital letter outside ASCII is found in it
@@ -334,10 +443,10 @@ public enum History {
 
     /// The conversations, newest first, that have every typed word in their title, folder, id, agent name or what
     /// was written in them, searched in all logs (not only the newest `limit`); at most `limit`. The same rule as the
-    /// helper's `history --query`. Logs are read a few at a time, side by side; `progress` gets the hits so far after
-    /// each few. Stops early when `cancelled` says so.
+    /// helper's `history --query`. Logs are read a few at a time, side by side; `progress` gets the hits so far, how
+    /// many logs were read and how many there are, after each few. Stops early when `cancelled` says so.
     public static func search(claudeProjects: String, codexSessions: String, folder: String? = nil, agent: String? = nil, typed: String, limit: Int = defaultLimit,
-                              cancelled: () -> Bool = { false }, progress: ([HistorySession]) -> Void = { _ in }) -> [HistorySession] {
+                              cancelled: () -> Bool = { false }, progress: (_ hits: [HistorySession], _ read: Int, _ total: Int) -> Void = { _, _, _ in }) -> [HistorySession] {
         let w = words(typed)
         if w.isEmpty { return listing(claudeProjects: claudeProjects, codexSessions: codexSessions, folder: folder, agent: agent, limit: limit).sessions }
         let want = trimmed(folder)
@@ -354,9 +463,8 @@ public enum History {
                 if let want, s.cwd != want { return }
                 hits.p[k] = found(s, words: w)
             }
-            let before = out.count
             out += hits.p.compactMap { $0 }.prefix(limit - out.count)
-            if out.count > before { progress(out) }
+            progress(out, i, files.count)
         }
         return out
     }
@@ -416,6 +524,47 @@ public enum History {
         return out
     }
 
+    /// The folder's own name ("app" for ~/w/app), "~" for the home folder: what tells projects apart. Empty for none.
+    public static func projectName(_ path: String?, home: String = NSHomeDirectory()) -> String {
+        guard var p = path, !p.isEmpty else { return "" }
+        while p.count > 1, p.hasSuffix("/") { p.removeLast() }
+        if p == home { return "~" }
+        return (p as NSString).lastPathComponent
+    }
+
+    /// UserDefaults key of the pinned conversations (JSON of `[HistorySession]`, as they were when pinned).
+    public static let pinsKey = "historyPins"
+    public static func pins(_ data: Data) -> [HistorySession] { (try? JSONDecoder().decode([HistorySession].self, from: data)) ?? [] }
+    public static func pinsData(_ pins: [HistorySession]) -> Data {
+        (try? JSONEncoder().encode(pins.map { var s = $0; s.match = nil; return s })) ?? Data()
+    }
+
+    /// "42 min", "3 h 5 min", "2 days": how long a conversation went on; nil under a minute.
+    public static func length(_ seconds: TimeInterval) -> String? {
+        let m = Int(seconds / 60)
+        if m < 1 { return nil }
+        if m < 60 { return "\(m) min" }
+        if m < 24 * 60 { return m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min" }
+        let d = Int((Double(m) / (24 * 60)).rounded())
+        return d == 1 ? "1 day" : "\(d) days"
+    }
+
+    /// Where the words are in `text`: UTF-16 [start, end) ranges, case ignored (for the preview's marks).
+    public static func hitRanges(_ text: String, words: [String]) -> [(start: Int, end: Int)] {
+        let ns = text as NSString
+        var out: [(start: Int, end: Int)] = []
+        for w in words where !w.isEmpty {
+            var from = 0
+            while from < ns.length {
+                let r = ns.range(of: w, options: [.caseInsensitive], range: NSRange(location: from, length: ns.length - from))
+                if r.location == NSNotFound { break }
+                out.append((r.location, r.location + r.length))
+                from = r.location + max(1, r.length)
+            }
+        }
+        return out.sorted { $0.start < $1.start }
+    }
+
     /// "~/w/app" for a path under the home folder, and only its end when long.
     public static func shortFolder(_ path: String?, home: String = NSHomeDirectory()) -> String {
         guard var p = path, !p.isEmpty else { return "no folder" }
@@ -423,19 +572,15 @@ public enum History {
         return p.count > 40 ? "…" + p.suffix(39) : p
     }
 
-    /// The last messages of a log, oldest first: what the person wrote and what the agent answered. Only the end of a
-    /// long log is read. `earlier`: older messages were left out.
-    public static func turns(path: String, agent: String) -> (turns: [HistoryTurn], earlier: Bool) {
-        guard let f = FileHandle(forReadingAtPath: path) else { return ([], false) }
-        defer { try? f.close() }
-        let size = (try? f.seekToEnd()) ?? 0
-        let from = size > UInt64(tailBytes) ? size - UInt64(tailBytes) : 0
-        try? f.seek(toOffset: from)
-        guard let data = try? f.readToEnd() else { return ([], false) }
-        var lines = data.split(separator: UInt8(ascii: "\n"))
-        if from > 0, !lines.isEmpty { lines.removeFirst() }   // a cut line
+    /// How many messages before a hit the preview shows, so the hit is read in its place.
+    public static let beforeHit = 4
+    /// Logs up to this size are read whole for `info`'s counts; a longer one gets none.
+    public static let countBytes = 32 * 1024 * 1024
+
+    /// The messages of some log lines, oldest first.
+    static func turns(of data: Data) -> [HistoryTurn] {
         var parser = ConversationParser()
-        for l in lines { parser.feed(line: String(decoding: l, as: UTF8.self)) }
+        for l in data.split(separator: UInt8(ascii: "\n")) { parser.feed(line: String(decoding: l, as: UTF8.self)) }
         var all: [HistoryTurn] = []
         for item in parser.items() {
             switch item.kind {
@@ -444,8 +589,152 @@ public enum History {
             default: break
             }
         }
-        let skipped = max(0, all.count - showItems)
-        return (Array(all.dropFirst(skipped)), skipped > 0 || from > 0)
+        return all
+    }
+
+    static func hasWord(_ text: String, _ words: [String]) -> Bool {
+        let l = text.lowercased()
+        return words.contains { l.contains($0) }
+    }
+
+    /// The file offset of the first line, in the last `searchBytes` of a log, whose message has one of the words.
+    static func hitOffset(path: String, words: [String]) -> UInt64? {
+        guard let f = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? f.close() }
+        let size = (try? f.seekToEnd()) ?? 0
+        let from = size > UInt64(searchBytes) ? size - UInt64(searchBytes) : 0
+        try? f.seek(toOffset: from)
+        guard let data = try? f.readToEnd() else { return nil }
+        let nl = UInt8(ascii: "\n")
+        var start = data.startIndex
+        if from > 0, let first = data.firstIndex(of: nl) { start = data.index(after: first) }
+        while start < data.endIndex {
+            let end = data[start...].firstIndex(of: nl) ?? data.endIndex
+            let line = data[start..<end]
+            let low = String(decoding: asciiLowered(Data(line)), as: UTF8.self)
+            if words.contains(where: { low.contains($0) }), messageTexts(Data(line)).contains(where: { hasWord($0, words) }) {
+                return from + UInt64(data.distance(from: data.startIndex, to: start))
+            }
+            start = end < data.endIndex ? data.index(after: end) : end
+        }
+        return nil
+    }
+
+    /// The bytes of a file from `from` to `to`.
+    static func span(_ path: String, from: UInt64, to: UInt64) -> Data? {
+        guard to > from, let f = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? f.close() }
+        try? f.seek(toOffset: from)
+        return try? f.read(upToCount: Int(to - from))
+    }
+
+    /// A log's messages for the preview, oldest first: what the person wrote and what the agent answered. Without
+    /// `query`: the last `showItems` (only the end of a long log is read). With it: `showItems` from a few before the
+    /// first message that has one of its words (read where it is in the log when the end has none), each such message
+    /// marked `hit`. The same as the helper's `history-show`.
+    public static func preview(path: String, agent: String, query: String? = nil) -> HistoryPreview {
+        guard let f = FileHandle(forReadingAtPath: path) else { return HistoryPreview(turns: [], earlier: false, later: false) }
+        let size = (try? f.seekToEnd()) ?? 0
+        let from = size > UInt64(tailBytes) ? size - UInt64(tailBytes) : 0
+        try? f.seek(toOffset: from)
+        var data = (try? f.readToEnd()) ?? Data()
+        try? f.close()
+        if from > 0, let nl = data.firstIndex(of: UInt8(ascii: "\n")) { data = data[data.index(after: nl)...] }   // a cut line
+        let w = query.map { Self.words($0) } ?? []
+        var all = turns(of: data)
+        var beforeRead = from > 0, afterLeft = false
+        if !w.isEmpty, !all.contains(where: { hasWord($0.text, w) }), let at = hitOffset(path: path, words: w) {
+            let lo = at > 256 * 1024 ? at - 256 * 1024 : 0, hi = min(size, at + UInt64(tailBytes))
+            if var d = span(path, from: lo, to: hi) {
+                if lo > 0, let nl = d.firstIndex(of: UInt8(ascii: "\n")) { d = d[d.index(after: nl)...] }
+                if hi < size, let nl = d.lastIndex(of: UInt8(ascii: "\n")) { d = d[..<nl] }
+                all = turns(of: Data(d))
+                beforeRead = lo > 0; afterLeft = hi < size
+            }
+        }
+        let n = all.count
+        let hit = w.isEmpty ? nil : all.firstIndex { hasWord($0.text, w) }
+        let start = hit.map { min(max(0, $0 - beforeHit), max(0, n - showItems)) } ?? max(0, n - showItems)
+        let end = min(n, start + showItems)
+        var shown = Array(all[start..<end])
+        if !w.isEmpty { for i in shown.indices { shown[i].hit = hasWord(shown[i].text, w) } }
+        return HistoryPreview(turns: shown, earlier: start > 0 || beforeRead, later: end < n || afterLeft)
+    }
+
+    /// The last messages of a log, oldest first (`preview` with no search).
+    public static func turns(path: String, agent: String) -> (turns: [HistoryTurn], earlier: Bool) {
+        let p = preview(path: path, agent: agent)
+        return (p.turns, p.earlier)
+    }
+
+    /// The files a Codex patch names ("*** Update File: src/a.rs").
+    static func patchFiles(_ text: String, into files: inout Set<String>) {
+        for l in text.split(whereSeparator: \.isNewline) {
+            let t = l.trimmingCharacters(in: .whitespaces)
+            for mark in ["*** Update File: ", "*** Add File: ", "*** Delete File: "] where t.hasPrefix(mark) {
+                files.insert(String(t.dropFirst(mark.count)).trimmingCharacters(in: .whitespaces))
+            }
+        }
+    }
+
+    static func when(_ line: [String: Any]) -> Date? {
+        guard let t = line["timestamp"] as? String else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: t) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: t)
+    }
+
+    /// What the screen says about a conversation over its messages. The same as the helper's `info`.
+    public static func info(path: String, agent: String) -> HistoryInfo {
+        let lines = head(path)
+        var out = HistoryInfo()
+        out.started = lines.lazy.compactMap { when($0) }.first
+        let s = agent == "claude" ? claudeSession(path: path, at: Date()) : codexSession(path: path, at: Date())
+        out.branch = s?.branch
+        for l in lines where out.first == nil {
+            let user = agent == "claude" ? (l["type"] as? String) == "user" && (l["isMeta"] as? Bool) != true
+                : ((l["payload"] as? [String: Any])?["type"] as? String) == "message" && ((l["payload"] as? [String: Any])?["role"] as? String) == "user"
+            guard user else { continue }
+            let c = agent == "claude" ? (l["message"] as? [String: Any])?["content"] : (l["payload"] as? [String: Any])?["content"]
+            out.first = contentText(c).lazy.compactMap { title($0) }.first
+        }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.intValue ?? Int.max
+        guard size <= countBytes, let data = FileManager.default.contents(atPath: path) else { return out }
+        var messages = 0, commands = 0
+        var files = Set<String>()
+        for raw in data.split(separator: UInt8(ascii: "\n")) {
+            guard let v = (try? JSONSerialization.jsonObject(with: Data(raw))) as? [String: Any] else { continue }
+            if agent == "claude" {
+                let kind = v["type"] as? String
+                let content = (v["message"] as? [String: Any])?["content"]
+                if (kind == "user" || kind == "assistant"), (v["isMeta"] as? Bool) != true,
+                   contentText(content).contains(where: { !withoutNoise($0).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { messages += 1 }
+                for part in (content as? [[String: Any]]) ?? [] where (part["type"] as? String) == "tool_use" {
+                    let input = part["input"] as? [String: Any]
+                    switch part["name"] as? String {
+                    case "Edit", "Write", "MultiEdit", "NotebookEdit":
+                        if let f = (input?["file_path"] ?? input?["notebook_path"]) as? String { files.insert(f) }
+                    case "Bash": commands += 1
+                    default: break
+                    }
+                }
+            } else if let p = v["payload"] as? [String: Any] {
+                let kind = p["type"] as? String, name = p["name"] as? String
+                if kind == "message", ["user", "assistant"].contains(p["role"] as? String ?? ""),
+                   contentText(p["content"]).contains(where: { !withoutNoise($0).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { messages += 1 }
+                if (kind == "function_call" || kind == "custom_tool_call"), name == "apply_patch" {
+                    patchFiles((p["input"] ?? p["arguments"]) as? String ?? "", into: &files)
+                } else if (kind == "function_call" && ["shell", "exec_command", "shell_command", "container.exec"].contains(name ?? "")) || kind == "local_shell_call" {
+                    let args = p["arguments"] as? String ?? ""
+                    // A patch sent through the shell is a change, not a command.
+                    if args.contains("apply_patch") { patchFiles(args.replacingOccurrences(of: "\\n", with: "\n"), into: &files) } else { commands += 1 }
+                }
+            }
+        }
+        out.messages = messages; out.edited = files.count; out.commands = commands
+        return out
     }
 
     static func cut(_ s: String) -> String { s.count <= showCharacters ? s : String(s.prefix(showCharacters)) + "…" }

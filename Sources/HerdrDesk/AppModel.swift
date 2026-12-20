@@ -76,6 +76,8 @@ final class AppModel {
     var paletteOpen = false
     /// A conversation chosen in the palette for the History screen to show (its id: the log's path). The screen takes it.
     var historyPick: String?
+    /// ⌘F on the History screen: its search field takes the keyboard (each change).
+    var historyFocus = 0
     /// Width of the tab row toolbar item. Follows the detail column, never the tab count (see `setDetailWidth`).
     var tabRowWidth: CGFloat = 420
     @ObservationIgnored var toolbarNudge: (() -> Void)?
