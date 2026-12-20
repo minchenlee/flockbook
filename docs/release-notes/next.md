@@ -5,7 +5,6 @@ One short line: what this release is about.
 
 ### ✨ New
 
-- Herdr mod: the Chat and Resources screens can go into a layout of your own as single blocks (`{"mod": "flockbook", "props": {"view": "chat"}}` or `"resources"`); each has a card folder for the Herdr gallery. They follow the tab you show; Resources says when the helper is missing.
 - Mac app: a tab whose agent finished while you looked at another tab gets a blue dot, in the tab bar and the Overview, until you open it.
 - Mac app: Needs you shows the question an agent asks, with its options and Answer in Tab, instead of "The request text is not available".
 - Mac app: the Dock icon shows how many agents wait for you.
