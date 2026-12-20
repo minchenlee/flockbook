@@ -140,20 +140,27 @@ public enum History {
         return HistorySession(agent: "codex", sessionID: id, cwd: meta["cwd"] as? String, title: found, at: at, path: path)
     }
 
+    /// The entries right in `dir`, with what `keys` says about each (read with the listing, not one file at a time).
+    static func entries(_ dir: String, _ keys: [URLResourceKey]) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir, isDirectory: true), includingPropertiesForKeys: keys)) ?? []
+    }
+
     /// Folders right in `dir` (links are not followed).
     static func folders(_ dir: String) -> [String] {
-        let fm = FileManager.default
-        return ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).map { dir + "/" + $0 }
-            .filter { ((try? fm.attributesOfItem(atPath: $0))?[.type] as? FileAttributeType) == .typeDirectory }
+        entries(dir, [.isDirectoryKey, .isSymbolicLinkKey]).filter {
+            let v = try? $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            return v?.isDirectory == true && v?.isSymbolicLink != true
+        }.map { dir + "/" + $0.lastPathComponent }
     }
 
     /// Regular `.jsonl` files right in `dir` (links are not followed) whose name starts with `prefix`, with their change time.
     static func logs(_ dir: String, prefix: String = "") -> [(String, Date)] {
-        let fm = FileManager.default
-        return ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") && $0.hasPrefix(prefix) }.compactMap { name in
-            let p = dir + "/" + name
-            guard let a = try? fm.attributesOfItem(atPath: p), (a[.type] as? FileAttributeType) == .typeRegular, let m = a[.modificationDate] as? Date else { return nil }
-            return (p, m)
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        return entries(dir, keys).compactMap { u in
+            let name = u.lastPathComponent
+            guard name.hasSuffix(".jsonl"), name.hasPrefix(prefix), let v = try? u.resourceValues(forKeys: Set(keys)),
+                  v.isRegularFile == true, v.isSymbolicLink != true, let m = v.contentModificationDate else { return nil }
+            return (dir + "/" + name, m)
         }
     }
 
@@ -221,8 +228,8 @@ public enum History {
         return data
     }
 
-    /// What the person wrote and what the agent answered in a log's last `searchBytes`: no tool output, and none of
-    /// the blocks an agent's own wrapper puts in a message.
+    /// What the person wrote and what the agent answered in some lines of a log: no tool output, and none of the
+    /// blocks an agent's own wrapper puts in a message.
     static func messageTexts(_ data: Data) -> [String] {
         var parser = ConversationParser()
         for l in data.split(separator: UInt8(ascii: "\n")) { parser.feed(line: String(decoding: l, as: UTF8.self)) }
@@ -242,41 +249,123 @@ public enum History {
         return t.count > matchCharacters ? String(t.prefix(matchCharacters - 1)) + "…" : t
     }
 
+    /// `bytes` with A–Z made a–z (other bytes kept, so a word with no capital letter outside ASCII is found in it
+    /// whatever its case was).
+    static func asciiLowered(_ bytes: Data) -> [UInt8] {
+        var out = [UInt8](bytes)
+        out.withUnsafeMutableBufferPointer { b in
+            for i in b.indices where b[i] &- 65 < 26 { b[i] |= 0x20 }
+        }
+        return out
+    }
+
+    /// Where `needle` is in `hay` from `from` on, nil when it is not.
+    static func index(of needle: [UInt8], in hay: UnsafeBufferPointer<UInt8>, from: Int) -> Int? {
+        guard let first = needle.first, needle.count <= hay.count - from else { return nil }
+        var i = from
+        let last = hay.count - needle.count
+        while i <= last {
+            guard let hit = UnsafeBufferPointer(rebasing: hay[i...last]).firstIndex(of: first) else { return nil }
+            let at = i + hit
+            var k = 1
+            while k < needle.count, hay[at + k] == needle[k] { k += 1 }
+            if k == needle.count { return at }
+            i = at + 1
+        }
+        return nil
+    }
+
     /// Whether `s` has every word in its title, folder, id or agent name, or in what was written in the conversation
     /// (the end of its log); nil when it does not. A hit found in the text carries `match`, the line that has it.
+    /// Only the lines that have a word (case ignored, looked for in the raw bytes) are read as JSON.
     static func found(_ s: HistorySession, words: [String]) -> HistorySession? {
         let info = "\(s.title ?? "") \(s.cwd ?? "") \(s.sessionID) \(name(s.agent))".lowercased()
-        let rest = words.filter { !info.contains($0) }
-        if rest.isEmpty { return s }
+        var left = words.filter { !info.contains($0) }
+        if left.isEmpty { return s }
         guard let data = tailData(s.path, bytes: searchBytes) else { return nil }
-        // A quick look at the raw log first (JSON: a quote or a backslash stands there with a backslash before it).
-        let raw = String(decoding: data, as: UTF8.self).lowercased()
-        guard rest.allSatisfy({ w in raw.contains(w) || raw.contains(w.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")) })
-        else { return nil }
-        let texts = messageTexts(data).map { ($0, $0.lowercased()) }
-        guard rest.allSatisfy({ w in texts.contains { $0.1.contains(w) } }) else { return nil }
-        var hit = s
-        hit.match = texts.first { $0.1.contains(rest[0]) }.flatMap { matchLine($0.0, with: rest[0]) }
-        return hit
+        let low = asciiLowered(data)
+        // How a word stands in the log: JSON puts a backslash before a quote or a backslash.
+        let needles = left.map { [Array($0.utf8), Array($0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").utf8)] }
+        // The lines that have some word, in log order: the start of each.
+        var starts = Set<Int>()
+        let nl = UInt8(ascii: "\n")
+        let ok: Bool = low.withUnsafeBufferPointer { hay in
+            var all = true
+            for forms in needles {
+                var any = false
+                for n in Set(forms) {
+                    var from = 0
+                    while let at = index(of: n, in: hay, from: from) {
+                        any = true
+                        var st = at
+                        while st > 0, hay[st - 1] != nl { st -= 1 }
+                        starts.insert(st)
+                        var end = at + n.count
+                        while end < hay.count, hay[end] != nl { end += 1 }
+                        from = end + 1
+                        if from >= hay.count { break }
+                    }
+                }
+                if !any { all = false; break }
+            }
+            return all
+        }
+        guard ok else { return nil }
+        var match: String?
+        let base = data.startIndex
+        for st in starts.sorted() {
+            // With the record after it: Claude Code's words logged as thinking show as text only once the tool call
+            // of the same message follows.
+            let end = low[st...].firstIndex(of: nl) ?? low.count
+            let next = end < low.count ? low[(end + 1)...].firstIndex(of: nl) ?? low.count : end
+            let texts = messageTexts(data[(base + st)..<(base + next)])
+            for t in texts {
+                let l = t.lowercased()
+                left.removeAll { w in
+                    guard l.contains(w) else { return false }
+                    if match == nil { match = matchLine(t, with: w) }
+                    return true
+                }
+            }
+            if left.isEmpty { var hit = s; hit.match = match; return hit }
+        }
+        return nil
     }
 
     /// The conversations, newest first, that have every typed word in their title, folder, id, agent name or what
     /// was written in them, searched in all logs (not only the newest `limit`); at most `limit`. The same rule as the
-    /// helper's `history --query`. Stops early when `cancelled` says so.
+    /// helper's `history --query`. Logs are read a few at a time, side by side; `progress` gets the hits so far after
+    /// each few. Stops early when `cancelled` says so.
     public static func search(claudeProjects: String, codexSessions: String, folder: String? = nil, agent: String? = nil, typed: String, limit: Int = defaultLimit,
-                              cancelled: () -> Bool = { false }) -> [HistorySession] {
+                              cancelled: () -> Bool = { false }, progress: ([HistorySession]) -> Void = { _ in }) -> [HistorySession] {
         let w = words(typed)
         if w.isEmpty { return listing(claudeProjects: claudeProjects, codexSessions: codexSessions, folder: folder, agent: agent, limit: limit).sessions }
         let want = trimmed(folder)
+        let files = allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions).filter { agent == nil || $0.agent == agent }
         var out: [HistorySession] = []
-        for f in allLogs(claudeProjects: claudeProjects, codexSessions: codexSessions) where agent == nil || f.agent == agent {
-            if cancelled() { break }
-            guard let s = session(f) else { continue }
-            if let want, s.cwd != want { continue }
-            if let hit = found(s, words: w) { out.append(hit) }
-            if out.count >= limit { break }
+        let side = max(2, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
+        var i = 0
+        while i < files.count, out.count < limit, !cancelled() {
+            let chunk = Array(files[i..<min(i + side, files.count)])
+            i += chunk.count
+            let hits = Slots(chunk.count)
+            DispatchQueue.concurrentPerform(iterations: chunk.count) { k in
+                guard let s = session(chunk[k]) else { return }
+                if let want, s.cwd != want { return }
+                hits.p[k] = found(s, words: w)
+            }
+            let before = out.count
+            out += hits.p.compactMap { $0 }.prefix(limit - out.count)
+            if out.count > before { progress(out) }
         }
         return out
+    }
+
+    /// One place for each log read side by side; each is written by one worker only.
+    final class Slots: @unchecked Sendable {
+        let p: UnsafeMutableBufferPointer<HistorySession?>
+        init(_ n: Int) { p = .allocate(capacity: n); p.initialize(repeating: nil) }
+        deinit { p.deinitialize(); p.deallocate() }
     }
 
     /// An id that is safe as one word of a command (letters, digits, `-`, `_`).

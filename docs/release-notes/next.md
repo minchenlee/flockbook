@@ -22,7 +22,10 @@ One short line: what this release is about.
 - Mac app: with the Herdr app closed and no herdr installed, the first screen says to open the Herdr app, not only to install herdr.
 - Mac app: no notification banner or sound for the tab you are looking at.
 - Mac app: a shell pane names your own shell, not always zsh.
+- Flockbook for Mac: ⌘K takes your typing as soon as it opens, also from a terminal pane, and holding Up or Down keeps moving through the list.
 - Herdr mod: the + button in the reply box opens the file dialog again, in front of the Herdr window (#60, #61).
+- History (Herdr mod and Flockbook for Mac): searching what was said is fast with many or large conversation logs, and the Mac app shows what it found while it is still looking.
+- Usage (Herdr mod and Flockbook for Mac): Codex's limits no longer disappear after a few newer Codex sessions that have no reading of their own (a short `codex exec`, a session closed before its first answer).
 
 ### ⚙️ Changes
 - Mac app: Needs you names each row by its tab, with the agent and workspace under it ("claude" five times said nothing).

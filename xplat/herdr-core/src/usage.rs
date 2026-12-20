@@ -226,6 +226,9 @@ pub fn claude_latest(folder: &Path, now: SystemTime) -> Option<UsageReading> {
 /// than the last few days are looked at; a log changed longer ago than `CODEX_MAX_AGE` is still not read.
 pub const CODEX_DAYS: usize = 60;
 pub const CODEX_FILES: usize = 6;
+/// The most logs opened while looking for `CODEX_FILES` that have a reading: logs without one (a short `codex exec`,
+/// a session that ended before its first answer) do not use up the `CODEX_FILES`.
+pub const CODEX_OPENED: usize = 60;
 pub const CODEX_TAIL: u64 = 512 * 1024;
 pub const CODEX_MAX_AGE: i64 = 7 * 86_400;
 
@@ -275,12 +278,14 @@ pub fn codex_latest(sessions: &Path, now: SystemTime) -> Option<UsageReading> {
         codex_days(sessions, CODEX_DAYS).iter().flat_map(|d| newest(d, |f| f.starts_with("rollout-") && f.ends_with(".jsonl"))).collect();
     files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut best: Option<UsageReading> = None;
-    for (path, t, len) in files.into_iter().take(CODEX_FILES) {
-        if n - secs(t) > CODEX_MAX_AGE {
+    let mut read = 0;
+    for (path, t, len) in files.into_iter().take(CODEX_OPENED) {
+        if n - secs(t) > CODEX_MAX_AGE || read >= CODEX_FILES {
             break;
         }
         let Some(text) = tail(&path, len, CODEX_TAIL) else { continue };
         let Some((windows, at)) = text.lines().rev().find_map(|l| codex_windows(l, n)) else { continue };
+        read += 1;
         let at = at.unwrap_or_else(|| secs(t)).min(n);
         if best.as_ref().is_none_or(|b| at > b.at) {
             best = Some(UsageReading { agent: "codex".into(), source: "rollout".into(), windows, at });
@@ -306,11 +311,15 @@ pub fn codex_models(sessions: &Path, now: SystemTime) -> Vec<ModelUsage> {
         codex_days(sessions, CODEX_DAYS).iter().flat_map(|d| newest(d, |f| f.starts_with("rollout-") && f.ends_with(".jsonl"))).collect();
     files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut out: Vec<ModelUsage> = vec![];
-    for (path, t, len) in files.into_iter().take(CODEX_FILES) {
-        if n - secs(t) > CODEX_MAX_AGE {
+    let mut read = 0;
+    for (path, t, len) in files.into_iter().take(CODEX_OPENED) {
+        if n - secs(t) > CODEX_MAX_AGE || read >= CODEX_FILES {
             break;
         }
         let Some(text) = tail(&path, len, CODEX_TAIL) else { continue };
+        if text.lines().any(|l| codex_limit(l, n).is_some()) {
+            read += 1;
+        }
         let mut seen: Vec<String> = vec![];
         for l in text.lines().rev().filter_map(|l| codex_limit(l, n)) {
             let Some(id) = l.id.filter(|id| id != "codex") else { continue };
@@ -455,6 +464,18 @@ mod tests {
         touch(&d.path().join("2026/12/20/rollout-old.jsonl"), &format!("{}\n", line(61.0, "2027-01-15T07:59:00Z")), NOW - 60);
         let r = codex_latest(d.path(), now).unwrap();
         assert_eq!((r.windows[0].used, r.at), (61.0, NOW - 60));
+    }
+
+    #[test]
+    fn newer_logs_without_limits_do_not_hide_the_reading() {
+        let d = tempfile::tempdir().unwrap();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(NOW as u64);
+        let line = rollout(Some("codex"), (33.0, 300, NOW + 600), None);
+        touch(&d.path().join("2027/01/15/rollout-real.jsonl"), &format!("{line}\n"), NOW - 3600);
+        for i in 0..(CODEX_FILES + 4) {
+            touch(&d.path().join(format!("2027/01/15/rollout-empty{i}.jsonl")), "{\"type\":\"session_meta\"}\n", NOW - 10);
+        }
+        assert_eq!(codex_latest(d.path(), now).map(|r| r.windows[0].used), Some(33.0));
     }
 
     #[test]

@@ -103,6 +103,9 @@ func checksUsage() {
         put("2027/01/15/rollout-b.jsonl", codex(60, 25) + "\n", age: TimeInterval(Usage.codexMaxAge + 60))
         put("2027/01/14/rollout-a.jsonl", codex(10, 20) + "\n", age: TimeInterval(Usage.codexMaxAge + 90))
         check(Usage.codexLatest(sessions: d, now: date) == nil, "usage codex folder: logs older than a week are not read")
+        put("2027/01/15/rollout-real.jsonl", codex(33, 20) + "\n", age: 3600)
+        for i in 0..<(Usage.codexFiles + 4) { put("2027/01/15/rollout-empty\(i).jsonl", "{\"type\":\"session_meta\"}\n", age: 10) }
+        check(Usage.codexLatest(sessions: d, now: date)?.windows.first?.left == 67, "usage codex folder: newer logs without limits do not hide the reading")
     }
 
     // A model's own limit is kept apart from the account's; the pin.

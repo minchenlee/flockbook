@@ -269,14 +269,18 @@ fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> 
     // Words with a quote or a backslash are written escaped in the log: no quick look at the raw line for them.
     let raw_ok = left.iter().all(|w| !w.contains(['"', '\\']));
     let mut first: Option<String> = None;
+    let mut low: Vec<u8> = Vec::new();
     // A line that is not UTF-8 is skipped and the rest are still searched; a read error ends the search.
-    for l in r.split(b'\n').map_while(Result::ok).filter_map(|b| String::from_utf8(b).ok()) {
+    for b in r.split(b'\n').map_while(Result::ok) {
+        // A quick look at the raw bytes, A-Z made a-z (no copy of the line as text, so a long log is read fast).
         if raw_ok {
-            let low = l.to_lowercase();
-            if !left.iter().any(|w| low.contains(w.as_str())) {
+            low.clear();
+            low.extend(b.iter().map(u8::to_ascii_lowercase));
+            if !left.iter().any(|w| memchr::memmem::find(&low, w.as_bytes()).is_some()) {
                 continue;
             }
         }
+        let Ok(l) = String::from_utf8(b) else { continue };
         let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
         let Some(text) = message_text(s.agent, &v) else { continue };
         let low = text.to_lowercase();

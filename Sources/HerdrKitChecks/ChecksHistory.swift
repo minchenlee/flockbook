@@ -58,6 +58,12 @@ func checksHistory() {
     check(found("login works") == ["1111-aaaa"], "history search: words of the agent's answer, not only the title (\(found("login works")))")
     check(History.search(claudeProjects: claude, codexSessions: codex, typed: "works").first?.match == "Done. The login works.",
           "history search: a hit in the text carries the line that has it")
+    _ = write("claude/projects/-w-tool/3333-cccc.jsonl", [
+        #"{"type":"user","cwd":"/w/tool","sessionId":"3333-cccc","message":{"role":"user","content":"List it"}}"#,
+        #"{"type":"assistant","cwd":"/w/tool","sessionId":"3333-cccc","uuid":"k1","message":{"id":"m1","content":[{"type":"thinking","thinking":"Looking at the zebrafolder now"}]}}"#,
+        #"{"type":"assistant","cwd":"/w/tool","sessionId":"3333-cccc","uuid":"k2","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#,
+    ], age: 200_000)
+    check(found("zebrafolder") == ["3333-cccc"], "history search: words shown before a tool call (logged as thinking) count")
     check(found("environment_context").isEmpty, "history search: the wrapper's own blocks are not what was written")
     check(found("RELEASE notes") == ["0199-bbbb"] && found("codex release") == ["0199-bbbb"] && found("claude code login") == ["1111-aaaa"],
           "history search: case ignored; the agent's name counts")
