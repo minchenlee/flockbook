@@ -578,14 +578,14 @@ public enum History {
     public static let countBytes = 32 * 1024 * 1024
 
     /// The messages of some log lines, oldest first.
-    static func turns(of data: Data) -> [HistoryTurn] {
+    static func turns(of data: Data, words: [String] = []) -> [HistoryTurn] {
         var parser = ConversationParser()
         for l in data.split(separator: UInt8(ascii: "\n")) { parser.feed(line: String(decoding: l, as: UTF8.self)) }
         var all: [HistoryTurn] = []
         for item in parser.items() {
             switch item.kind {
-            case .userText(let t): all.append(HistoryTurn(id: all.count, user: true, text: cut(t)))
-            case .assistantText(let t): all.append(HistoryTurn(id: all.count, user: false, text: cut(t)))
+            case .userText(let t): all.append(HistoryTurn(id: all.count, user: true, text: cut(t, words: words)))
+            case .assistantText(let t): all.append(HistoryTurn(id: all.count, user: false, text: cut(t, words: words)))
             default: break
             }
         }
@@ -641,14 +641,14 @@ public enum History {
         try? f.close()
         if from > 0, let nl = data.firstIndex(of: UInt8(ascii: "\n")) { data = data[data.index(after: nl)...] }   // a cut line
         let w = query.map { Self.words($0) } ?? []
-        var all = turns(of: data)
+        var all = turns(of: data, words: w)
         var beforeRead = from > 0, afterLeft = false
         if !w.isEmpty, !all.contains(where: { hasWord($0.text, w) }), let at = hitOffset(path: path, words: w) {
             let lo = at > 256 * 1024 ? at - 256 * 1024 : 0, hi = min(size, at + UInt64(tailBytes))
             if var d = span(path, from: lo, to: hi) {
                 if lo > 0, let nl = d.firstIndex(of: UInt8(ascii: "\n")) { d = d[d.index(after: nl)...] }
                 if hi < size, let nl = d.lastIndex(of: UInt8(ascii: "\n")) { d = d[..<nl] }
-                all = turns(of: Data(d))
+                all = turns(of: Data(d), words: w)
                 beforeRead = lo > 0; afterLeft = hi < size
             }
         }
@@ -737,5 +737,19 @@ public enum History {
         return out
     }
 
-    static func cut(_ s: String) -> String { s.count <= showCharacters ? s : String(s.prefix(showCharacters)) + "…" }
+    /// Characters shown before a found word when a long message is cut around it.
+    static let cutBefore = 200
+    /// A message cut to `showCharacters`: from its start, or, when the first of `words` is further in, from a little
+    /// before it, so the word stays in what is shown.
+    static func cut(_ s: String, words: [String] = []) -> String {
+        let n = s.count
+        if n <= showCharacters { return s }
+        let hit = words.filter { !$0.isEmpty }
+            .compactMap { s.range(of: $0, options: .caseInsensitive) }
+            .map { s.distance(from: s.startIndex, to: $0.lowerBound) }.min()
+        var start = 0
+        if let h = hit, h + cutBefore > showCharacters { start = min(max(0, h - cutBefore), n - showCharacters) }
+        let a = s.index(s.startIndex, offsetBy: start), b = s.index(a, offsetBy: showCharacters)
+        return (start > 0 ? "…" : "") + String(s[a..<b]) + (start + showCharacters < n ? "…" : "")
+    }
 }

@@ -98,6 +98,11 @@ func checksHistory() {
           "history: a folder's own name")
     check(History.length(42 * 60) == "42 min" && History.length(185 * 60) == "3 h 5 min" && History.length(30) == nil, "history: how long it went on")
     check(History.hitRanges("A worktree, two Worktrees", words: ["worktree"]).map(\.start) == [2, 16], "history: where the words are")
+    let longText = String(repeating: "a", count: 5000) + "Worktree" + String(repeating: "b", count: 5000)
+    let cutAround = History.cut(longText, words: ["worktree"])
+    check(cutAround.contains("Worktree") && cutAround.hasPrefix("…") && cutAround.hasSuffix("…") && cutAround.count == History.showCharacters + 2,
+          "history: a long message is cut around the found word")
+    check(History.cut(longText).hasPrefix("aaa"), "history: no words: a long message is cut from its start")
     check(History.pins(History.pinsData(all)).map(\.sessionID) == all.map(\.sessionID) && History.pins(Data()).isEmpty, "history: pins are kept and read back")
 
     // Runs no one sat at, branches, the listing's total, the search's progress.

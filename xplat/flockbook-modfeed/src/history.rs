@@ -523,25 +523,43 @@ pub fn listed(path: &Path, claude_projects: &Path, codex_sessions: &Path) -> Opt
     }
 }
 
-fn cut(s: &str) -> String {
-    if s.chars().count() <= SHOW_CHARS {
+/// Characters shown before a found word when a long message is cut around it.
+const CUT_BEFORE: usize = 200;
+
+/// A message cut to `SHOW_CHARS`: from its start, or, when the first of `words` is further in, from a little before
+/// it, so the word stays in what is shown.
+fn cut(s: &str, words: &[String]) -> String {
+    let n = s.chars().count();
+    if n <= SHOW_CHARS {
         return s.to_string();
     }
-    let mut t: String = s.chars().take(SHOW_CHARS).collect();
-    t.push('…');
+    let low = s.to_lowercase();
+    let hit = words.iter().filter(|w| !w.is_empty()).filter_map(|w| low.find(w.as_str())).min().map(|b| low[..b].chars().count());
+    let start = match hit {
+        Some(h) if h + CUT_BEFORE > SHOW_CHARS => h.saturating_sub(CUT_BEFORE).min(n - SHOW_CHARS),
+        _ => 0,
+    };
+    let mut t = String::new();
+    if start > 0 {
+        t.push('…');
+    }
+    t.extend(s.chars().skip(start).take(SHOW_CHARS));
+    if start + SHOW_CHARS < n {
+        t.push('…');
+    }
     t
 }
 
 /// The messages of some log lines, oldest first: what the person wrote and what the agent answered (its tool calls
 /// are counted on the answer after them, not shown).
-fn turns_of(items: &[herdr_core::model::ConversationItem]) -> Vec<Value> {
+fn turns_of(items: &[herdr_core::model::ConversationItem], words: &[String]) -> Vec<Value> {
     let mut turns: Vec<Value> = vec![];
     let mut tools = 0usize;
     for it in items {
         let at = it.timestamp.map(|t| (t * 1000.0) as i64);
         match &it.kind {
-            ItemKind::UserText(s) => turns.push(json!({"type": "turn", "role": "user", "text": cut(s), "at": at})),
-            ItemKind::AssistantText(s) => turns.push(json!({"type": "turn", "role": "assistant", "text": cut(s), "at": at, "tools": std::mem::take(&mut tools)})),
+            ItemKind::UserText(s) => turns.push(json!({"type": "turn", "role": "user", "text": cut(s, words), "at": at})),
+            ItemKind::AssistantText(s) => turns.push(json!({"type": "turn", "role": "assistant", "text": cut(s, words), "at": at, "tools": std::mem::take(&mut tools)})),
             ItemKind::ToolChips(chips) => tools += chips.iter().map(|c| c.calls.len()).sum::<usize>(),
             _ => {}
         }
@@ -681,13 +699,13 @@ pub fn show(env: &HashMap<String, String>, path: &Path, query: Option<&str>, out
     let Some((agent, real)) = listed(path, &claude, &codex) else { return Err("Not a conversation log of Claude Code or Codex on this computer.") };
     let Ok((range, items)) = tail::read_last(&real, tail::items_of) else { return Err("The log could not be read.") };
     let words = query.map(words_of).unwrap_or_default();
-    let mut turns = turns_of(&items);
+    let mut turns = turns_of(&items, &words);
     let (mut before_read, mut after_left) = (range.start > 0, false);
     if !words.is_empty() && !turns.iter().any(|t| has_word(t, &words)) {
         if let Some(at) = hit_offset(&real, agent, &words, QUERY_BYTES) {
             if let (Ok(before), Ok((after, next))) = (tail::read_before(&real, at, 256 * 1024), tail::read_after(&real, at, tail::BYTES, None)) {
                 let lines: Vec<String> = before.lines.into_iter().chain(after.lines).collect();
-                turns = turns_of(&tail::items(&lines));
+                turns = turns_of(&tail::items(&lines), &words);
                 before_read = before.start > 0;
                 after_left = next < after.size;
             }
@@ -736,6 +754,19 @@ mod tests {
         assert_eq!(title("if a < b then"), Some("if a < b then".into()));
         let long = "x".repeat(300);
         assert_eq!(title(&long).map(|t| t.chars().count()), Some(TITLE_CHARS + 1));
+    }
+
+    #[test]
+    fn a_long_message_is_cut_around_the_found_word() {
+        let long = format!("{}worktree{}", "a".repeat(5000), "b".repeat(5000));
+        let words = vec!["worktree".to_string()];
+        let t = cut(&long, &words);
+        assert!(t.contains("worktree"), "the word stays");
+        assert!(t.starts_with('…') && t.ends_with('…'));
+        assert_eq!(t.chars().count(), SHOW_CHARS + 2);
+        assert!(cut(&long, &[]).starts_with("aaa"), "no words: from the start");
+        let near = format!("worktree{}", "b".repeat(5000));
+        assert!(cut(&near, &words).starts_with("worktree"));
     }
 
     #[test]

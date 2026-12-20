@@ -309,9 +309,10 @@ export class HistoryView {
     if (q && this.foundFor(q) && this.found.sessions) return this.found.sessions;
     return filtered(this.sessions, q);
   }
+  // The pins in the list: none while searching, only the chosen agent's.
+  shownPins() { return this.input.value().trim() ? [] : this.pins.filter((p) => !this.agent || p.agent === this.agent); }
   rows() {
-    const searching = Boolean(this.input.value().trim());
-    const pins = searching ? [] : this.pins.filter((p) => !this.agent || p.agent === this.agent);
+    const searching = Boolean(this.input.value().trim()), pins = this.shownPins();
     return listRows(this.shown(), { pins, open: this.folds, fold: !searching, more: !searching && this.more && this.limit < MAX_LIMIT });
   }
   // Back to the chat (Esc, or the button): a search typed is cleared first.
@@ -320,7 +321,7 @@ export class HistoryView {
     showScreen("chat");
   }
   current() {
-    const list = this.shown(), pins = this.input.value().trim() ? [] : this.pins;
+    const list = this.shown(), pins = this.shownPins();
     return pins.find((s) => s.path === this.picked) ?? list.find((s) => s.path === this.picked) ?? pins[0] ?? list[0] ?? null;
   }
   pick(path, cx) { if (this.picked !== path) { this.picked = path; this.hitAt = 0; this.from = null; } cx?.notify?.(); }
