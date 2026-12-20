@@ -6,7 +6,7 @@ import { textOf, byId, calls as uiCalls } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import * as H from "../mods/flockbook/history.js";
-import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS, listRows, projectName, snippetParts, hitMarks, lengthOf, pinsPath, COPIED_MS } from "../mods/flockbook/history.js";
+import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS, listRows, projectName, snippetParts, hitMarks, imagesOut, lengthOf, pinsPath, COPIED_MS } from "../mods/flockbook/history.js";
 import { SideView } from "../mods/flockbook/side.js";
 import { command } from "../mods/flockbook/top.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
@@ -213,6 +213,8 @@ test("plain helpers: project names, snippets, marks, lengths", () => {
   assert.equal(snippetParts("I put it in a new worktree", ["worktree"]).pre, "I put it in a new\u00a0");
   assert.deepEqual(snippetParts("no hit", ["zz"]), { pre: "", hit: "", post: "no hit" });
   assert.deepEqual(hitMarks("A worktree, two Worktrees", ["worktree"], true), [{ start: 2, end: 10, current: true }, { start: 16, end: 24, current: true }]);
+  assert.deepEqual(imagesOut("[Image #4] [Image #5] this padding looks bad"), { text: "this padding looks bad", images: 2 });
+  assert.deepEqual(imagesOut("no pictures"), { text: "no pictures", images: 0 });
   assert.equal(lengthOf(42 * 60_000), "42 min");
   assert.equal(lengthOf(185 * 60_000), "3 h 5 min");
   assert.equal(lengthOf(30_000), null);
@@ -299,7 +301,7 @@ test("a search's hit: the preview opens at it, marks the words, steps between hi
       return jl(header("history-show"), { type: "shown", agent: "claude", earlier: true, later: true, hits: 2 },
         { type: "info", started: NOW - 3 * 3600_000 - 42 * 60_000, branch: "main", first: "Keep main clean", messages: 34, edited: 6, commands: 14 },
         { type: "turn", role: "user", text: "Don't touch main", hit: false }, { type: "turn", role: "assistant", text: "One step", hit: false },
-        { type: "turn", role: "assistant", text: "I made a worktree.", hit: true }, { type: "turn", role: "assistant", text: "Tests pass in the worktree", hit: true }, end);
+        { type: "turn", role: "assistant", text: "I made a worktree.", hit: true }, { type: "turn", role: "assistant", text: "Tests pass in the worktree; the worktree stays", hit: true }, end);
     }
     return exec(c, args);
   };
@@ -311,7 +313,7 @@ test("a search's hit: the preview opens at it, marks the words, steps between hi
   await new Promise((r) => setTimeout(r, 20));
   let el = v.render(fakeCx());
   assert.deepEqual(asked, ["worktree"]);
-  assert.match(textOf(byId(el, "hist-hits")), /1 of 2 matches for “worktree”.*Jump to end/);
+  assert.match(textOf(byId(el, "hist-hits")), /1 of 3 matches for “worktree”.*Jump to end/);
   assert.match(textOf(byId(el, "hist-meta")), /Claude Code · \/w\/app · main · .* · 2 h 42 min · 34 messages/);
   assert.match(textOf(byId(el, "hist-chips")), /Edited 6 files.*Ran 14 commands/);
   assert.match(textOf(byId(el, "hist-first")), /Started with: “Keep main clean”/);
@@ -321,8 +323,12 @@ test("a search's hit: the preview opens at it, marks the words, steps between hi
   assert.deepEqual(byId(el, "md-hist-1111-aaa-2-0")._a.marks?.length ?? 1, 1);
   byId(el, "hist-hit-next")._h.on_click({}, fakeCx());
   el = v.render(fakeCx());
-  assert.match(textOf(byId(el, "hist-hits")), /2 of 2/);
+  assert.match(textOf(byId(el, "hist-hits")), /2 of 3/, "each word found counts, not each message");
   assert.equal(byId(el, "hist-turn-1"), null);
+  assert.deepEqual(byId(el, "md-hist-1111-aaa-3-0")._a.marks.map((m) => m[2]), ["#facc1566", "#f97316b3"], "only the word shown is the current colour");
+  byId(el, "hist-hit-next")._h.on_click({}, fakeCx());
+  el = v.render(fakeCx());
+  assert.match(textOf(byId(el, "hist-hits")), /3 of 3/);
   byId(el, "hist-end")._h.on_click({}, fakeCx());
   v.render(fakeCx());
   await new Promise((r) => setTimeout(r, 20));

@@ -140,7 +140,42 @@ public enum History {
         var body = Substring(line), head = "", tail = ""
         if body.hasPrefix("…") { head = "…"; body = body.dropFirst() }
         if body.hasSuffix("…") { tail = "…"; body = body.dropLast() }
-        return head + plainLine(entities(String(body))) + tail
+        return head + plainLine(withoutTags(entities(String(body)))) + tail
+    }
+
+    /// What you typed, as the preview shows it: the "[Image #4]" stand-ins Claude Code writes for pasted pictures left
+    /// out, and how many there were (the bubble says "2 images", as the chat does when it shows no pictures).
+    public static func imagesOut(_ text: String) -> (text: String, images: Int) {
+        guard let re = try? NSRegularExpression(pattern: #"\[Image #\d+\][ \t]*"#) else { return (text, 0) }
+        let ns = text as NSString
+        let n = re.numberOfMatches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard n > 0 else { return (text, 0) }
+        var t = re.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+        while t.contains("\n\n\n") { t = t.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
+        return (t.trimmingCharacters(in: .whitespacesAndNewlines), n)
+    }
+
+    /// A line's text without the tags another program wrapped it in (a relayed message: `<message … ts="1">words`):
+    /// whole tags, and the end of one the cut started inside (`ts="1">words`) or the start of one it ended inside.
+    /// A `<` or `>` that is not a tag (`a > b`, `x < 3`) stays.
+    public static func withoutTags(_ line: String) -> String {
+        var t = Substring(line)
+        if let gt = t.firstIndex(of: ">") {
+            let before = t[..<gt]
+            if !before.contains("<"), before.contains("=\"") { t = t[t.index(after: gt)...] }
+        }
+        var out = ""
+        var rest = t
+        while let lt = rest.firstIndex(of: "<") {
+            let after = rest[rest.index(after: lt)...]
+            guard let c = after.first, c.isASCII && c.isLetter || c == "/" || c == "!" else {
+                out += rest[...lt]; rest = after; continue
+            }
+            out += rest[..<lt]
+            if let gt = after.firstIndex(of: ">") { rest = after[after.index(after: gt)...] } else { rest = ""; break }
+        }
+        out += rest
+        return out.trimmingCharacters(in: .whitespaces)
     }
 
     /// Blocks an agent's own wrapper puts in a message: never what the person wrote.

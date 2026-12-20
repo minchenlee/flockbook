@@ -12,7 +12,7 @@ import { setting } from "./config.js";
 import { icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp, showScreen, openTab, tabLabel } from "./state.js";
 import { startTop, BAR_H } from "./top.js";
 import { markdownView, MARK } from "./mdblocks.js";
-import { bubbleWidth, bubbleTextWidth, BUBBLE_PAD_X, BUBBLE_PAD_Y, CHIP_H } from "./metrics.js";
+import { bubbleWidth, bubbleTextWidth, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, CHIP_H, IMAGES_FS } from "./metrics.js";
 
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 // Each agent's mark in the list: a letter on its own colour.
@@ -75,6 +75,12 @@ export function hitMarks(text, words, current = false) {
     for (let i = low.indexOf(w); i >= 0 && w; i = low.indexOf(w, i + w.length)) out.push({ start: i, end: i + w.length, current });
   }
   return out.sort((a, b) => a.start - b.start);
+}
+// What you typed, as the preview shows it: the "[Image #4]" stand-ins Claude Code writes for pasted pictures left
+// out (counted under the bubble, as the chat does when it shows no pictures).
+export function imagesOut(text) {
+  const t = String(text ?? ""), n = (t.match(/\[Image #\d+\]/g) ?? []).length;
+  return { text: n ? t.replace(/\[Image #\d+\][ \t]*/g, "").replace(/\n{3,}/g, "\n\n").trim() : t, images: n };
 }
 // A match line cut around the first word found: { pre, hit, post }, `pre` at most PRE characters so the word shows.
 export function snippetParts(text, words, PRE = 24) {
@@ -481,9 +487,13 @@ export class HistoryView {
       .hover((x) => x.opacity(0.85)).on_click((_e, cx) => act(cx)).child(label);
     const textWidth = Math.min(TEXT_W, Math.max(240, (this.width || 1100) - LIST_W - 48));
     const turns = p?.turns ?? [];
-    const hits = q ? turns.map((m, i) => (m.hit ? i : -1)).filter((i) => i >= 0) : [];
+    // Every place a word is, [message, which one in it], in order: "n of m" counts these, ▲▼ step through them.
+    const textOf = (m) => (m.role === "user" ? imagesOut(m.text).text : m.text ?? "");
+    const hits = q ? turns.flatMap((m, i) => { if (!m.hit) return []; const ms = hitMarks(textOf(m), words); return ms.length ? ms.map((_, j) => [i, j]) : [[i, -1]]; }) : [];
     const hitAt = Math.min(this.hitAt, Math.max(0, hits.length - 1));
-    const cur = hits.length ? hits[hitAt] : -1;
+    const cur = hits.length ? hits[hitAt][0] : -1, curMark = hits.length ? hits[hitAt][1] : -1;
+    // A message's marks; only the one shown is the current colour.
+    const marksOf = (m, i) => (q ? hitMarks(textOf(m), words).map((x, j) => ({ ...x, current: i === cur && j === curMark })) : null);
     // With a hit: drawn from the message before it, so the hit is near the top; "Show earlier" draws them all.
     const from = this.from ?? (cur > 0 ? cur - 1 : 0);
     // Drawn as the chat draws them: what you typed in the gray bubble on the right, the agent's reply as plain
@@ -493,10 +503,12 @@ export class HistoryView {
     const turn = (m, i) => div().id(`hist-turn-${i}`).w_full().max_w(TEXT_W).py(8)
       .when(i === cur && m.role !== "user", (el) => el.px(8).mx(-8).rounded(12).border(1).border_color(t.accent))
       .child(m.role === "user"
-        ? h_flex().w_full().justify_end().child(v_flex().max_w(bubbleWidth(textWidth)).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).rounded(16).bg(t.raised).text_color(t.foreground)
+        ? h_flex().w_full().justify_end().child(v_flex().max_w(bubbleWidth(textWidth)).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).gap(BUBBLE_GAP).rounded(16).bg(t.raised).text_color(t.foreground)
           .when(i === cur, (el) => el.border(1).border_color(t.accent))
-          .child(markdownView(`${mdKey}u${i}`, m.text ?? "", t, bubbleTextWidth(textWidth), PREVIEW_K, null, q ? hitMarks(m.text, words, i === cur) : null)))
-        : div().w_full().text_color(t.foreground).child(markdownView(`${mdKey}${i}`, m.text ?? "", t, textWidth, PREVIEW_K, null, q ? hitMarks(m.text, words, i === cur) : null)));
+          .when(Boolean(textOf(m)), (el) => el.child(markdownView(`${mdKey}u${i}`, textOf(m), t, bubbleTextWidth(textWidth), PREVIEW_K, null, marksOf(m, i))))
+          .when(imagesOut(m.text).images > 0, (el) => el.child(div().text_size(IMAGES_FS).text_color(t.muted)
+            .child(imagesOut(m.text).images === 1 ? "1 image" : `${imagesOut(m.text).images} images`))))
+        : div().w_full().text_color(t.foreground).child(markdownView(`${mdKey}${i}`, m.text ?? "", t, textWidth, PREVIEW_K, null, marksOf(m, i))));
     const started = info?.started, span = started ? lengthOf(s.at - started) : null;
     const meta = [NAMES[s.agent] ?? s.agent, shortFolder(s.cwd) || "no folder", info?.branch ?? s.branch,
       started && dayOf(started) !== dayOf(s.at) ? `${dayOf(started)} ${timeOf(started)} – ${dayOf(s.at)} ${timeOf(s.at)}` : started ? `${dayOf(s.at)} ${timeOf(started)}–${timeOf(s.at)}` : `${dayOf(s.at)} ${timeOf(s.at)}`,

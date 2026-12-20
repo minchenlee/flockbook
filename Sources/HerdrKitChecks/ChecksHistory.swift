@@ -103,6 +103,10 @@ func checksHistory() {
     check(cutAround.contains("Worktree") && cutAround.hasPrefix("…") && cutAround.hasSuffix("…") && cutAround.count == History.showCharacters + 2,
           "history: a long message is cut around the found word")
     check(History.cut(longText).hasPrefix("aaa"), "history: no words: a long message is cut from its start")
+    check(History.snippet("…ts=\"true\"&gt;這邊 padding 也蠻醜&lt;/message&gt;…") == "…這邊 padding 也蠻醜…", "history: tags around a relayed message are left out of a match line")
+    check(History.withoutTags("if a > b and x < 3") == "if a > b and x < 3", "history: a < or > that is not a tag stays")
+    let pictures = History.imagesOut("[Image #4] [Image #5] this padding looks bad")
+    check(pictures.text == "this padding looks bad" && pictures.images == 2, "history: picture stand-ins are left out and counted")
     check(History.pins(History.pinsData(all)).map(\.sessionID) == all.map(\.sessionID) && History.pins(Data()).isEmpty, "history: pins are kept and read back")
 
     // Runs no one sat at, branches, the listing's total, the search's progress.

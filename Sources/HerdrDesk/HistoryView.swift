@@ -499,9 +499,17 @@ struct HistoryView: View {
             let words = previewWords.map { History.words($0) } ?? []
             let p = previewOf == "\(s.id)|\(previewWords ?? "")" ? preview : nil
             let turns = p?.turns ?? []
-            let hits = turns.indices.filter { turns[$0].hit }
+            // What each message shows: what you typed without the picture stand-ins.
+            let shownText = { (t: HistoryTurn) in t.user ? History.imagesOut(t.text).text : t.text }
+            // Every place a word is, (message, which one in it), in order: "n of m" counts these, ▲▼ step through them.
+            let hits: [(turn: Int, mark: Int)] = words.isEmpty ? [] : turns.indices.flatMap { i -> [(turn: Int, mark: Int)] in
+                guard turns[i].hit else { return [] }
+                let n = History.hitRanges(shownText(turns[i]), words: words).count
+                return n == 0 ? [(turn: i, mark: -1)] : (0..<n).map { (turn: i, mark: $0) }
+            }
             let at = hits.isEmpty ? 0 : min(hitAt, hits.count - 1)
-            let cur = hits.isEmpty ? -1 : hits[at]
+            let cur = hits.isEmpty ? -1 : hits[at].turn
+            let curMark = hits.isEmpty ? -1 : hits[at].mark
             // With a hit: drawn from the message before it, so the hit is near the top; "Show earlier" draws them all.
             let from = showEarlier || cur <= 0 ? 0 : cur - 1
             VStack(alignment: .leading, spacing: 0) {
@@ -583,15 +591,18 @@ struct HistoryView: View {
                         }
                         ForEach(turns.indices.filter { $0 >= from }, id: \.self) { i in
                             let t = turns[i]
-                            let marks = words.isEmpty ? [] : History.hitRanges(t.text, words: words).map {
-                                FindMark(start: $0.start, end: $0.end, current: i == cur)
+                            let text = shownText(t)
+                            let marks = words.isEmpty ? [] : History.hitRanges(text, words: words).enumerated().map { j, r in
+                                FindMark(start: r.start, end: r.end, current: i == cur && j == curMark)
                             }
                             // Drawn as the chat draws them: what you typed in the gray bubble on the right, the agent's
                             // reply as plain prose (Markdown), the words marked in the find colours.
                             // The match shown: a ring around it (around the bubble itself, not the row's width).
                             Group {
                                 if t.user {
-                                    UserBubble(text: t.text, size: readingSize, marks: marks)
+                                    let pictures = History.imagesOut(t.text).images
+                                    UserBubble(text: text, size: readingSize, marks: marks,
+                                               caption: pictures == 0 ? nil : pictures == 1 ? "1 image" : "\(pictures) images")
                                         .overlay {
                                             if i == cur { RoundedRectangle(cornerRadius: Radius.bubble + 4).strokeBorder(Color.accentColor.opacity(0.6)).padding(-4) }
                                         }

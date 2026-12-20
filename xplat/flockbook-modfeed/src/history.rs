@@ -335,7 +335,38 @@ fn around(text: &str, at: usize) -> String {
 pub fn snippet(line: &str) -> String {
     let (head, body) = match line.strip_prefix('…') { Some(b) => ("…", b), None => ("", line) };
     let (body, tail) = match body.strip_suffix('…') { Some(b) => (b, "…"), None => (body, "") };
-    format!("{head}{}{tail}", plain_line(&entities(body)))
+    format!("{head}{}{tail}", plain_line(&without_tags(&entities(body))))
+}
+
+/// A line's text without the tags another program wrapped it in (a relayed message: `<message … ts="1">words`):
+/// whole tags, and the end of one the cut started inside (`ts="1">words`) or the start of one it ended inside.
+/// A `<` or `>` that is not a tag (`a > b`, `x < 3`) stays.
+pub fn without_tags(line: &str) -> String {
+    let mut t = line;
+    if let Some(gt) = t.find('>') {
+        let before = &t[..gt];
+        if !before.contains('<') && before.contains("=\"") {
+            t = &t[gt + 1..];
+        }
+    }
+    let mut out = String::with_capacity(t.len());
+    let mut rest = t;
+    while let Some(lt) = rest.find('<') {
+        let after = &rest[lt + 1..];
+        let tag = after.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '/' || c == '!');
+        if !tag {
+            out.push_str(&rest[..=lt]);
+            rest = after;
+            continue;
+        }
+        out.push_str(&rest[..lt]);
+        match after.find('>') {
+            Some(gt) => rest = &after[gt + 1..],
+            None => { rest = ""; break; }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
 }
 
 /// Whether every word is in the session's title, folder, id or agent name, or in its messages. Some(None): the
@@ -754,6 +785,14 @@ mod tests {
         assert_eq!(title("if a < b then"), Some("if a < b then".into()));
         let long = "x".repeat(300);
         assert_eq!(title(&long).map(|t| t.chars().count()), Some(TITLE_CHARS + 1));
+    }
+
+    #[test]
+    fn tags_around_a_relayed_message_are_left_out() {
+        assert_eq!(snippet("…ts=\"true\"&gt;這邊 padding 也蠻醜&lt;/message&gt;…"), "…這邊 padding 也蠻醜…");
+        assert_eq!(without_tags("<message from=\"human\">fix the bar</message>"), "fix the bar");
+        assert_eq!(without_tags("if a > b and x < 3"), "if a > b and x < 3");
+        assert_eq!(without_tags("words then <message id=\"1"), "words then");
     }
 
     #[test]
