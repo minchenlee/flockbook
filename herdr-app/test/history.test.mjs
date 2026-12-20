@@ -6,7 +6,7 @@ import { textOf, byId, calls as uiCalls } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import * as H from "../mods/flockbook/history.js";
-import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS, listRows, projectName, snippetParts, hitMarks, lengthOf, pinsPath, COPIED_MS } from "../mods/flockbook/history.js";
+import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS, listRows, projectName, snippetParts, hitMarks, markedWords, lengthOf, pinsPath, COPIED_MS } from "../mods/flockbook/history.js";
 import { SideView } from "../mods/flockbook/side.js";
 import { command } from "../mods/flockbook/top.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
@@ -213,6 +213,12 @@ test("plain helpers: project names, snippets, marks, lengths", () => {
   assert.equal(snippetParts("I put it in a new worktree", ["worktree"]).pre, "I put it in a new\u00a0");
   assert.deepEqual(snippetParts("no hit", ["zz"]), { pre: "", hit: "", post: "no hit" });
   assert.deepEqual(hitMarks("A worktree, two Worktrees", ["worktree"], true), [{ start: 2, end: 10, current: true }, { start: 16, end: 24, current: true }]);
+  assert.deepEqual(markedWords("Do it in its own worktree.\nok", ["worktree"]), [
+    [[{ text: "Do", hit: false }, { text: "\u00a0", hit: false }], [{ text: "it", hit: false }, { text: "\u00a0", hit: false }],
+      [{ text: "in", hit: false }, { text: "\u00a0", hit: false }], [{ text: "its", hit: false }, { text: "\u00a0", hit: false }],
+      [{ text: "own", hit: false }, { text: "\u00a0", hit: false }], [{ text: "worktree", hit: true }, { text: ".", hit: false }]],
+    [[{ text: "ok", hit: false }]],
+  ]);
   assert.equal(lengthOf(42 * 60_000), "42 min");
   assert.equal(lengthOf(185 * 60_000), "3 h 5 min");
   assert.equal(lengthOf(30_000), null);

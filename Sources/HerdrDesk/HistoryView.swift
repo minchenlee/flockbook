@@ -50,6 +50,17 @@ struct HistoryView: View {
     @FocusState private var searchFocused: Bool
 
     static let listWidth: CGFloat = 340
+    /// What you typed, with the found words marked in the chat's find colours.
+    static func marked(_ text: String, words: [String], current: Bool) -> AttributedString {
+        var a = AttributedString(text)
+        guard !words.isEmpty else { return a }
+        for r in History.hitRanges(text, words: words) {
+            guard let sr = Range(NSRange(location: r.start, length: r.end - r.start), in: text),
+                  let ar = Range(sr, in: a) else { continue }
+            a[ar].backgroundColor = Color(nsColor: current ? FindColor.current : FindColor.mark)
+        }
+        return a
+    }
     static let textWidth: CGFloat = 720
     static let page = History.defaultLimit, maxLimit = 1000
 
@@ -557,7 +568,7 @@ struct HistoryView: View {
                                 Text(t.user ? "You" : History.name(s.agent)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 // The agent's reply as Markdown (the chat's own view), the words marked; what you typed stays as typed.
                                 if t.user {
-                                    Text(t.text).textSelection(.enabled)
+                                    Text(Self.marked(t.text, words: words, current: i == cur)).textSelection(.enabled)
                                         .padding(.horizontal, 10).padding(.vertical, 6)
                                         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                                 } else {

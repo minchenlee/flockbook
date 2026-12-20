@@ -11,7 +11,7 @@ import * as sidecar from "./sidecar.js";
 import { setting } from "./config.js";
 import { icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp, showScreen, openTab, tabLabel } from "./state.js";
 import { startTop, BAR_H } from "./top.js";
-import { markdownView } from "./mdblocks.js";
+import { markdownView, MARK, MARK_CURRENT } from "./mdblocks.js";
 
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 // Each agent's mark in the list: a letter on its own colour.
@@ -75,6 +75,29 @@ export function hitMarks(text, words, current = false) {
     for (let i = low.indexOf(w); i >= 0 && w; i = low.indexOf(w, i + w.length)) out.push({ start: i, end: i + w.length, current });
   }
   return out.sort((a, b) => a.start - b.start);
+}
+// What you typed, with the found words marked: [[{ text, hit }]] per line, a piece per word (the space after a word
+// kept on it as a space that does not collapse), so the line can wrap between words.
+export function markedWords(text, words) {
+  const t = String(text ?? ""), marks = hitMarks(t, words);
+  const inMark = (i) => marks.some((m) => i >= m.start && i < m.end);
+  const lines = [];
+  let at = 0;
+  for (const line of t.split("\n")) {
+    const pieces = [];
+    for (const m of line.matchAll(/\S+\s*/g)) {
+      const start = at + m.index, word = m[0].replace(/\s+$/, ""), parts = [];
+      for (let j = 0; j < word.length; j++) {
+        const hit = inMark(start + j), last = parts[parts.length - 1];
+        if (last && last.hit === hit) last.text += word[j]; else parts.push({ text: word[j], hit });
+      }
+      if (m[0].length > word.length) parts.push({ text: "\u00a0", hit: false });
+      pieces.push(parts);
+    }
+    lines.push(pieces);
+    at += line.length + 1;
+  }
+  return lines;
 }
 // A match line cut around the first word found: { pre, hit, post }, `pre` at most PRE characters so the word shows.
 export function snippetParts(text, words, PRE = 24) {
@@ -475,13 +498,18 @@ export class HistoryView {
     const cur = hits.length ? hits[hitAt] : -1;
     // With a hit: drawn from the message before it, so the hit is near the top; "Show earlier" draws them all.
     const from = this.from ?? (cur > 0 ? cur - 1 : 0);
+    // The words marked in what you typed (the colours of the chat's find marks).
+    const bubbleMarked = (text, ws, current) => v_flex().children(markedWords(text, ws).map((pieces) =>
+      h_flex().flex_wrap().children(pieces.map((parts) => h_flex().children(parts.map((x) => x.hit
+        ? div().rounded(3).bg(current ? MARK_CURRENT : MARK).child(x.text) : div().child(x.text)))))));
     const turn = (m, i) => v_flex().id(`hist-turn-${i}`).w_full().max_w(TEXT_W).gap(3).py(8)
       .when(i === cur, (el) => el.px(8).mx(-8).rounded(8).border(1).border_color(t.accent))
       .child(div().text_size(11).font_semibold().text_color(t.muted).child(m.role === "user" ? "You" : NAMES[s.agent] ?? s.agent))
       // The agent's reply as Markdown (headings, lists, code boxes, tables: the chat's own drawing), the words marked;
       // what you typed stays as typed, in a box as wide as its words.
       .child(m.role === "user"
-        ? h_flex().child(div().max_w(TEXT_W).text_size(13.5).text_color(t.foreground).px(10).py(6).rounded(10).bg(t.raised).child(m.text ?? ""))
+        ? h_flex().child(div().max_w(TEXT_W).text_size(13.5).text_color(t.foreground).px(10).py(6).rounded(10).bg(t.raised)
+          .child(q && hitMarks(m.text, words).length ? bubbleMarked(m.text, words, i === cur) : m.text ?? ""))
         : div().w_full().text_color(t.foreground).child(markdownView(`hist-${String(s.id).slice(0, 8)}-${i}`, m.text ?? "", t, textWidth, PREVIEW_K, null, q ? hitMarks(m.text, words, i === cur) : null)));
     const started = info?.started, span = started ? lengthOf(s.at - started) : null;
     const meta = [NAMES[s.agent] ?? s.agent, shortFolder(s.cwd) || "no folder", info?.branch ?? s.branch,
