@@ -431,11 +431,6 @@ export class HistoryView {
             .when(this.more && !searching && this.total != null, (el) => el.tooltip(`${this.total.toLocaleString("en-US")} logs on this computer. A search looks in all of them.`))
             .child(count)))
         .child(searchBox)
-        .when(Boolean(this.searching), (el) => el.child(v_flex().id("hist-progress").gap(4)
-          .child(div().h(3).w_full().rounded(2).bg(t.border).child(div().h_full().rounded(2).bg(t.accent).w(Math.round((LIST_W - 24) * (p ? p.done / Math.max(1, p.total) : 0.04)))))
-          .child(h_flex().text_size(11.5).text_color(t.muted)
-            .child(div().flex_1().child(p ? `Searched ${p.done.toLocaleString("en-US")} of ${p.total.toLocaleString("en-US")} logs…` : "Searching messages…"))
-            .child(div().id("hist-stop").text_color(t.accent).hover((x) => x.underline()).on_click((_e, cx) => this.stopSearch(cx)).child("Stop")))))
         .child(h_flex().gap(4)
           .child(seg("hist-scope-all", "All folders", this.scope === "all", "Every folder on this computer", (cx) => this.setScope("all", cx)))
           .child(seg("hist-scope-folder", here ? projectName(here) : "This folder", this.scope === "folder",
@@ -443,7 +438,13 @@ export class HistoryView {
         .child(h_flex().gap(4)
           .child(seg("hist-agent-all", "All agents", !this.agent, "Claude Code and Codex", (cx) => this.setAgent(null, cx)))
           .child(seg("hist-agent-claude", "Claude Code", this.agent === "claude", "Only Claude Code", (cx) => this.setAgent("claude", cx)))
-          .child(seg("hist-agent-codex", "Codex", this.agent === "codex", "Only Codex", (cx) => this.setAgent("codex", cx)))))
+          .child(seg("hist-agent-codex", "Codex", this.agent === "codex", "Only Codex", (cx) => this.setAgent("codex", cx))))
+        // Under the filters, so they stay where they are while a search runs.
+        .when(Boolean(this.searching), (el) => el.child(v_flex().id("hist-progress").gap(4)
+          .child(div().h(3).w_full().rounded(2).bg(t.border).child(div().h_full().rounded(2).bg(t.accent).w(Math.round((LIST_W - 24) * (p ? p.done / Math.max(1, p.total) : 0.04)))))
+          .child(h_flex().text_size(11.5).text_color(t.muted)
+            .child(div().flex_1().child(p ? `Searched ${p.done.toLocaleString("en-US")} of ${p.total.toLocaleString("en-US")} logs…` : "Searching messages…"))
+            .child(div().id("hist-stop").text_color(t.accent).hover((x) => x.underline()).on_click((_e, cx) => this.stopSearch(cx)).child("Stop"))))))
       .child(rows.length
         ? v_flex().id("hist-rows-box").relative().flex_1().min_h(0).px(8)
           .child(v_virtual_list("hist-rows", rows.length, rows.map(rowHeight), (i) => (rows[i].s ? `r-${rows[i].s.path}` : `${rows[i].kind}-${rows[i].day ?? ""}`), (range) => {
@@ -488,10 +489,12 @@ export class HistoryView {
     // Drawn as the chat draws them: what you typed in the gray bubble on the right, the agent's reply as plain
     // prose (Markdown); the words marked in the find colours.
     const mdKey = `hist-${String(s.id).slice(0, 8)}-`;
+    // The match shown: a ring around it (around the bubble itself, not the row's width).
     const turn = (m, i) => div().id(`hist-turn-${i}`).w_full().max_w(TEXT_W).py(8)
-      .when(i === cur, (el) => el.px(8).mx(-8).rounded(12).border(1).border_color(t.accent))
+      .when(i === cur && m.role !== "user", (el) => el.px(8).mx(-8).rounded(12).border(1).border_color(t.accent))
       .child(m.role === "user"
         ? h_flex().w_full().justify_end().child(v_flex().max_w(bubbleWidth(textWidth)).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).rounded(16).bg(t.raised).text_color(t.foreground)
+          .when(i === cur, (el) => el.border(1).border_color(t.accent))
           .child(markdownView(`${mdKey}u${i}`, m.text ?? "", t, bubbleTextWidth(textWidth), PREVIEW_K, null, q ? hitMarks(m.text, words, i === cur) : null)))
         : div().w_full().text_color(t.foreground).child(markdownView(`${mdKey}${i}`, m.text ?? "", t, textWidth, PREVIEW_K, null, q ? hitMarks(m.text, words, i === cur) : null)));
     const started = info?.started, span = started ? lengthOf(s.at - started) : null;
@@ -523,7 +526,7 @@ export class HistoryView {
           .child(div().id("hist-hit-next").tooltip("The match after").size(20).flex().items_center().justify_center().rounded(4).hover((y) => y.bg(t.hover)).on_click((_e, cx) => step(1, cx)).child(svg(icon("chevron-down")).size(13).text_color(t.muted))))
         .child(div().flex_1())
         .child(div().id("hist-end").text_color(t.accent).hover((x) => x.underline()).on_click((_e, cx) => { this.endOf = s.path; cx.notify?.(); }).child("Jump to end"))))
-      .child(v_flex().id("hist-turns").flex_1().min_h(0).px(24).py(8).overflow_y_scrollbar()
+      .child(v_flex().id("hist-turns").flex_1().min_h(0).px(24).pt(16).pb(8).overflow_y_scrollbar()
         .when(Boolean(p?.earlier) || from > 0, (el) => el.child(v_flex().py(6).gap(4)
           .when(Boolean(info?.first) && info.first !== titleOf(s), (x) => x.child(div().id("hist-first").max_w(TEXT_W).truncate().text_size(12).text_color(t.muted).child(`Started with: “${info.first}”`)))
           .when(from > 0, (x) => x.child(div().id("hist-earlier").text_size(12).text_color(t.accent).hover((y) => y.underline()).on_click((_e, cx) => { this.from = 0; cx.notify?.(); })

@@ -318,17 +318,6 @@ struct HistoryView: View {
                 }
                 .padding(.horizontal, 8).frame(height: 28)
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.control))
-                if searching {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ProgressView(value: Double(progress?.read ?? 0), total: Double(max(1, progress?.total ?? 1))).progressViewStyle(.linear).controlSize(.small)
-                        HStack {
-                            Text(progress.map { "Searched \($0.read.formatted()) of \($0.total.formatted()) logs…" } ?? "Searching messages…")
-                            Spacer()
-                            Button("Stop") { stopSearch() }.buttonStyle(.link)
-                        }
-                        .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
                 // The filters as small gray pills (the mod's own), one row each: a segmented control and a pop-up
                 // button at full size were heavier than everything else in the column.
                 VStack(alignment: .leading, spacing: 4) {
@@ -340,6 +329,18 @@ struct HistoryView: View {
                         pill("All agents", on: agentOnly == nil, tip: "Claude Code and Codex") { agentOnly = nil }
                         pill("Claude Code", on: agentOnly == "claude", tip: "Only Claude Code") { agentOnly = "claude" }
                         pill("Codex", on: agentOnly == "codex", tip: "Only Codex") { agentOnly = "codex" }
+                    }
+                }
+                // Under the filters, so they stay where they are while a search runs.
+                if searching {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ProgressView(value: Double(progress?.read ?? 0), total: Double(max(1, progress?.total ?? 1))).progressViewStyle(.linear).controlSize(.small)
+                        HStack {
+                            Text(progress.map { "Searched \($0.read.formatted()) of \($0.total.formatted()) logs…" } ?? "Searching messages…")
+                            Spacer()
+                            Button("Stop") { stopSearch() }.buttonStyle(.link)
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 let all = rows
@@ -587,16 +588,21 @@ struct HistoryView: View {
                             }
                             // Drawn as the chat draws them: what you typed in the gray bubble on the right, the agent's
                             // reply as plain prose (Markdown), the words marked in the find colours.
+                            // The match shown: a ring around it (around the bubble itself, not the row's width).
                             Group {
                                 if t.user {
-                                    UserBubble(text: t.text, size: readingSize, marks: marks).frame(maxWidth: .infinity, alignment: .trailing)
+                                    UserBubble(text: t.text, size: readingSize, marks: marks)
+                                        .overlay {
+                                            if i == cur { RoundedRectangle(cornerRadius: Radius.bubble + 4).strokeBorder(Color.accentColor.opacity(0.6)).padding(-4) }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
                                 } else {
                                     MarkdownView(text: t.text, marks: marks)
+                                        .padding(i == cur ? 8 : 0)
+                                        .overlay {
+                                            if i == cur { RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.accentColor.opacity(0.6)) }
+                                        }
                                 }
-                            }
-                            .padding(i == cur ? 8 : 0)
-                            .overlay {
-                                if i == cur { RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.accentColor.opacity(0.6)) }
                             }
                             .frame(maxWidth: Self.textWidth, alignment: .leading)
                             .id(t.id)
@@ -605,7 +611,7 @@ struct HistoryView: View {
                             Button("Later messages: jump to the end") { endOf = s.id }.buttonStyle(.link)
                         }
                     }
-                    .padding(.horizontal, 24).padding(.vertical, 12)
+                    .padding(.horizontal, 24).padding(.vertical, 16)
                 }
                 // A hit: in view at the top. Else the newest message, as in a chat; older ones are above it.
                 .onChange(of: "\(previewOf ?? "")|\(cur)") { _, _ in
