@@ -84,6 +84,9 @@ public enum Usage {
     /// How many day folders are listed: a resumed session keeps writing the log in its first day's folder.
     public static let codexDayFolders = 60
     public static let codexFiles = 6
+    /// The most logs opened while looking for `codexFiles` that have a reading: logs without one (a short `codex exec`,
+    /// a session that ended before its first answer) do not use up the `codexFiles`.
+    public static let codexOpened = 60
     public static let codexTail = 512 * 1024
     public static let codexMaxAge = 7 * 86_400
     /// The defaults keys of the two switches (Settings > General > Usage); both on unless stored off.
@@ -274,14 +277,16 @@ public enum Usage {
         let files = codexDays(sessions, count: codexDayFolders).flatMap { newest($0, keep: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }) }
             .sorted { $0.time != $1.time ? $0.time > $1.time : $0.url.path < $1.url.path }
         var best: UsageReading?
-        for f in files.prefix(codexFiles) {
-            if n - f.time > codexMaxAge { break }
+        var read = 0
+        for f in files.prefix(codexOpened) {
+            if n - f.time > codexMaxAge || read >= codexFiles { break }
             guard let text = tail(f.url, bytes: codexTail) else { continue }
             var found: (windows: [UsageWindow], at: Int?)?
             for line in text.split(separator: "\n", omittingEmptySubsequences: true).reversed() {
                 if let w = codexWindows(line: String(line), now: n) { found = w; break }
             }
             guard let found else { continue }
+            read += 1
             let at = min(found.at ?? f.time, n)
             if best == nil || at > best!.at { best = UsageReading(agent: "codex", source: "rollout", windows: found.windows, at: at) }
         }
@@ -305,12 +310,17 @@ extension Usage {
         let files = codexDays(sessions, count: codexDayFolders).flatMap { newest($0, keep: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }) }
             .sorted { $0.time != $1.time ? $0.time > $1.time : $0.url.path < $1.url.path }
         var out: [String: ModelUsage] = [:]
-        for f in files.prefix(codexFiles) {
-            if n - f.time > codexMaxAge { break }
+        var read = 0
+        for f in files.prefix(codexOpened) {
+            if n - f.time > codexMaxAge || read >= codexFiles { break }
             guard let text = tail(f.url, bytes: codexTail) else { continue }
             var seen = Set<String>()
+            var any = false
+            defer { if any { read += 1 } }
             for line in text.split(separator: "\n", omittingEmptySubsequences: true).reversed() {
-                guard let l = codexLimit(line: String(line), now: n), let id = l.id, id != "codex", seen.insert(id).inserted else { continue }
+                guard let l = codexLimit(line: String(line), now: n) else { continue }
+                any = true
+                guard let id = l.id, id != "codex", seen.insert(id).inserted else { continue }
                 let at = min(l.at ?? f.time, n)
                 if let had = out[id], had.at >= at { continue }
                 out[id] = ModelUsage(id: id, name: l.name, windows: l.windows, at: at)
