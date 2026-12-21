@@ -522,6 +522,7 @@ pub fn run(args: &[String]) -> i32 {
 
 /// `--helper-only`: the helper and the helpers for other machines, nothing else. install.json is not
 /// written: it lists the layout, mod and theme files an install put there, and this puts none.
+#[allow(clippy::print_stdout, reason = "the install command reports what it wrote to the person on stdout, as install does")]
 fn install_helper_only(home: &Path, helper: Option<&str>, remote: Option<&str>, dry: bool) -> i32 {
     let Some(helper) = helper else {
         return stop(&["STOP: --helper-only needs --helper <flockbook-modfeed>. Nothing was written.".into()]);
