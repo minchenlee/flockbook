@@ -16,6 +16,7 @@ export const PACKAGES = [
   { name: "flockbook-resources", views: ["resources.js"] },
   { name: "flockbook-needs", views: ["needs.js"] },
   { name: "flockbook-usage", views: ["quota.js"] },
+  { name: "flockbook-chat", views: ["chat.js"] },
 ];
 const OWN = new Set(["main.js", "mod.json"]);
 

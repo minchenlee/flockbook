@@ -51,7 +51,7 @@ test("Flockbook Resources: the window draws with no agent", async () => {
 });
 
 import { agent, space } from "./fixtures.mjs";
-import { textOf } from "./stub/ui.mjs";
+import { textOf, byId } from "./stub/ui.mjs";
 
 test("Flockbook Needs you: the palette's popup opens a Needs you tab with this mod, then closes itself", async () => {
   const { default: Main } = await import("../../packages/flockbook-needs/mods/flockbook-needs/main.js");
@@ -161,4 +161,67 @@ test("Flockbook Usage: with no helper the window says how to install it alone", 
   const m = new Main(); m.init({}, cx);
   await cx.settle();
   assert.match(textOf(m.render(cx)), /Install the Flockbook helper.*--helper-only/);
+});
+
+const CHAT = "../../packages/flockbook-chat/mods/flockbook-chat/";
+
+test("Flockbook Chat: from an agent's tab, the palette opens a chat tab bound to that agent, then closes itself", async () => {
+  const { default: Main } = await import(`${CHAT}main.js`);
+  fake.spaces = [space("sp1", { tabs: [{ id: "tb-a1", active: true, name: "api" }] })];
+  fake.agents = [agent("a1", "working", { tab_name: "api" })];
+  fake.props = { overlay: "launcher" };
+  new Main().init({}, fakeCx());
+  assert.deepEqual(log.run.at(-1), ["tab.new", { space: "sp1", name: "Chat · api", mod: "flockbook-chat", props: { view: "chat", agent: "a1" }, focus: true }]);
+  assert.deepEqual(log.closed, ["launcher"]);
+});
+
+test("Flockbook Chat: that agent's chat tab already there: the palette shows it", async () => {
+  const { default: Main } = await import(`${CHAT}main.js`);
+  fake.spaces = [space("sp1", { tabs: [{ id: "tb-a1", active: true, name: "api" }, { id: "t9", active: false, name: "Chat · api" }] })];
+  fake.panes = [{ id: "p9", tab: "t9", mod: "flockbook-chat" }];
+  fake.agents = [agent("a1", "working", { tab_name: "api" })];
+  fake.props = { overlay: "launcher" };
+  new Main().init({}, fakeCx());
+  assert.deepEqual(log.run.at(-1), ["tab.select", { id: "t9" }]);
+});
+
+test("Flockbook Chat: built once with no overlay (herdr-app check), it opens nothing", async () => {
+  const { default: Main } = await import(`${CHAT}main.js`);
+  fake.props = {};
+  const m = new Main(); m.init({}, fakeCx()); m.render(fakeCx());
+  assert.equal(log.run.filter(([n]) => n === "tab.new").length, 0);
+});
+
+test("Flockbook Chat: the tab reads its own agent (not the shown tab's), with no top bar", async () => {
+  const jl = (...l) => ({ code: 0, stdout: l.map((x) => JSON.stringify(x)).join("\n") + "\n", stderr: "" });
+  fake.exec = (_c, args) => args[0] === "feed"
+    ? jl({ type: "header", protocol: 1, sidecar: "0.1.0", cmd: "feed" }, { type: "log", path: "/l.jsonl", agent: "claude", cursor: "c1" },
+      { type: "splice", at: 0, count: 0 }, { type: "row", id: "u1", k: "user", text: "Fix the login bug" }, { type: "row", id: "a1r", k: "assistant", text: "Looking at it." }, { type: "end", ok: true })
+    : jl({ type: "header", protocol: 1, sidecar: "0.1.0", cmd: args[0] }, { type: "end", ok: true });
+  const { default: Main } = await import(`${CHAT}main.js`);
+  fake.spaces = [space("sp1", { tabs: [{ id: "tb-a1", active: false, name: "api" }, { id: "t9", active: true, name: "Chat · api" }] })];
+  fake.panes = [{ id: "p9", tab: "t9", mod: "flockbook-chat" }];
+  fake.agents = [agent("a1", "working"), agent("a2", "working", { tab: "t9" })];
+  fake.props = { view: "chat", agent: "a1" };
+  const cx = fakeCx();
+  const m = new Main(); m.init({}, cx); await cx.settle();
+  const feeds = log.exec.filter(([, a]) => a[0] === "feed");
+  assert.ok(feeds.length >= 1);
+  assert.deepEqual(feeds[0][1].slice(0, 3), ["feed", "--terminal", "a1"]);
+  assert.equal(log.run.filter(([n]) => n === "layout.select").length, 0, "no top bar");
+});
+
+test("Flockbook Chat: with no agent, the tab lists the agents; a click shows that one", async () => {
+  fake.exec = () => ({ code: 0, stdout: "", stderr: "" });
+  const { default: Main } = await import(`${CHAT}main.js`);
+  fake.spaces = [space("sp1", { tabs: [{ id: "t9", active: true, name: "Chat" }] })];
+  fake.panes = [{ id: "p9", tab: "t9", mod: "flockbook-chat" }];
+  fake.agents = [agent("a1", "working", { tab_name: "api" }), agent("a2", "blocked", { tab_name: "web" })];
+  fake.props = { view: "chat" };
+  const cx = fakeCx();
+  const m = new Main(); m.init({}, cx); await cx.settle();
+  const el = m.render(cx);
+  assert.match(textOf(el), /Pick an agent to read.*api.*web/s);
+  byId(el, "pick-a2")._h.on_click({}, cx);
+  assert.equal(m.view.address, "a2");
 });

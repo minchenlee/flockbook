@@ -6,6 +6,7 @@ import { theme, props, run, openOverlay, closeOverlay, agents, shared, setShared
 import { openTerminal, showScreen, shownScreen, showAgent, openTab, showSettings, KEY_SCREEN, KEY_REMOVE, machineOf } from "./state.js";
 import { setting } from "./config.js";
 import { openPicture } from "./sidecar.js";
+import { MOD } from "./modname.js";
 import { notify } from "herdr";
 
 const ROW_H = 28, PAD = 6, WIDTH = 220;
@@ -17,7 +18,7 @@ export function openMenu(items, at = "pointer") {
   const list = items.filter(Boolean);
   if (!list.length) return null;
   const seps = list.filter((i) => i.sep).length;
-  return openOverlay({ mod: "flockbook", props: { view: "menu", items: list }, kind: "popup", at,
+  return openOverlay({ mod: MOD, props: { view: "menu", items: list }, kind: "popup", at,
     width: WIDTH, height: PAD * 2 + list.length * ROW_H + seps * 9 + 2 });
 }
 
