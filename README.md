@@ -105,7 +105,7 @@ The paths below are in the herdr-app home: `~/.config/herdr-app` by default, els
 
 A native macOS app (macOS 15 or later) with the same reading view, outside the Herdr app. It also has remote access from your phone over Tailscale, phone notifications, queued messages and an embedded terminal. It has the "Since you left" card, Summaries and the Resources panel too.
 
-**[Download for macOS](https://github.com/minchenlee/flockbook/releases/tag/v0.16.0)** · [Website](https://flockbook.mclee.dev) · [Features, remote access and build](docs/mac-app.md) · [Uninstall](docs/mac-app.md#uninstall)
+**[Download for macOS](https://github.com/minchenlee/flockbook/releases/tag/v0.17.0)** · [Website](https://flockbook.mclee.dev) · [Features, remote access and build](docs/mac-app.md) · [Uninstall](docs/mac-app.md#uninstall)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/conversation-dark.png">
