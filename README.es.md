@@ -93,6 +93,8 @@ Una app nativa de macOS (macOS 15 o posterior) con la misma vista de lectura, fu
 
 Flockbook funciona en tu ordenador y lee los registros de sesión locales de los agentes. No tiene telemetría. Solo sale a la red para buscar actualizaciones (se puede desactivar) y cuando activas el acceso remoto o las notificaciones. Los detalles están en la sección [Privacy del README en inglés](README.md#privacy).
 
+Los **Summaries** (resúmenes) están desactivados por defecto. Si los activas, el helper ejecuta una vez el programa de un agente de programación (Claude Code, Codex o pi) por cada turno terminado de un agente de este equipo. Le pasa tu último mensaje y el final de la respuesta del agente, y ese programa los envía a su proveedor de modelos con tu cuenta.
+
 ## Licencia
 
 MIT. Consulta [LICENSE](LICENSE) y [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -93,6 +93,8 @@ Une app macOS native (macOS 15 ou plus récent) avec la même vue de lecture, en
 
 Flockbook tourne sur votre ordinateur et lit les journaux de session locaux des agents. Il n'a aucune télémétrie. Il ne va sur le réseau que pour vérifier les mises à jour (désactivable) et quand vous activez l'accès à distance ou les notifications. Les détails sont dans la section [Privacy du README en anglais](README.md#privacy).
 
+Les **Summaries** (résumés) sont désactivés par défaut. Une fois activés, l'assistant lance le programme d'un agent de code (Claude Code, Codex ou pi) à chaque tour terminé d'un agent de cette machine. Il lui passe votre dernier message et la fin de la réponse de l'agent, que ce programme envoie à son fournisseur de modèle, sous votre compte.
+
 ## Licence
 
 MIT. Voir [LICENSE](LICENSE) et [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

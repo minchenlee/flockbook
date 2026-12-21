@@ -93,6 +93,8 @@ curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/inst
 
 Flockbook 在你的電腦上執行，讀取本機的 agent 對話紀錄，沒有任何遙測。它只在檢查更新時連網（可關閉），以及在你打開遠端存取或手機通知時連網。細節見[英文 README 的 Privacy](README.md#privacy)。
 
+**Summaries**（摘要）預設關閉。打開後，helper 會在本機 agent 每完成一輪時執行一次 coding agent 的程式（Claude Code、Codex 或 pi），把你的最後一則訊息和 agent 回覆的結尾交給它，由它以你的帳號送到它的模型供應商。
+
 ## 授權
 
 MIT。見 [LICENSE](LICENSE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

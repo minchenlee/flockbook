@@ -93,6 +93,8 @@ curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/inst
 
 Flockbook はあなたのコンピューターの上で動き、ローカルにあるエージェントのセッションログを読みます。テレメトリーはありません。ネットワークに出るのは、更新の確認（オフにできます）と、リモートアクセスや通知をオンにしたときだけです。詳しくは[英語の README の Privacy](README.md#privacy) を見てください。
 
+**Summaries**（要約）は初期設定ではオフです。オンにすると、このマシンのエージェントがターンを終えるたびに、ヘルパーがコーディングエージェントのプログラム（Claude Code、Codex または pi）を一度実行し、あなたの最後のメッセージとエージェントの返信の末尾を渡します。そのプログラムが、あなたのアカウントでモデルの提供元に送ります。
+
 ## ライセンス
 
 MIT。[LICENSE](LICENSE) と [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を見てください。

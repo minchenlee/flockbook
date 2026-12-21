@@ -93,6 +93,8 @@ curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/inst
 
 Flockbook은 당신의 컴퓨터에서 실행되며 로컬 에이전트 세션 로그를 읽습니다. 원격 측정은 없습니다. 네트워크에는 업데이트 확인(끌 수 있음)과, 원격 접속이나 알림을 켰을 때만 접속합니다. 자세한 내용은 [영어 README의 Privacy](README.md#privacy)를 보세요.
 
+**Summaries**(요약)는 기본값이 꺼짐입니다. 켜면 이 컴퓨터의 에이전트가 한 턴을 마칠 때마다 헬퍼가 코딩 에이전트 프로그램(Claude Code, Codex 또는 pi)을 한 번 실행해 당신의 마지막 메시지와 에이전트 답변의 끝부분을 넘깁니다. 그 프로그램은 당신의 계정으로 이를 모델 제공자에게 보냅니다.
+
 ## 라이선스
 
 MIT. [LICENSE](LICENSE)와 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)를 보세요.

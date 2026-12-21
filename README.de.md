@@ -93,6 +93,8 @@ Eine native macOS-App (macOS 15 oder neuer) mit derselben Leseansicht außerhalb
 
 Flockbook läuft auf deinem Rechner und liest die lokalen Session-Logs der Agents. Es hat keine Telemetrie. Ins Netz geht es nur für die Update-Prüfung (abschaltbar) und wenn du Fernzugriff oder Benachrichtigungen einschaltest. Details im Abschnitt [Privacy des englischen README](README.md#privacy).
 
+**Summaries** (Zusammenfassungen) sind standardmäßig aus. Eingeschaltet startet der Helper nach jeder abgeschlossenen Runde eines Agents auf diesem Rechner einmal das Programm eines Coding-Agents (Claude Code, Codex oder pi) und gibt ihm deine letzte Nachricht und das Ende der Antwort des Agents. Dieses Programm schickt den Text unter deinem Konto an seinen Modellanbieter.
+
 ## Lizenz
 
 MIT. Siehe [LICENSE](LICENSE) und [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
