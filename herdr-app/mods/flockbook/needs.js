@@ -2,16 +2,19 @@
 // The right side shows what the picked agent waits for (an approval or a question card) and opens its chat.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme } from "herdr";
+import { theme, run } from "herdr";
 import { needing, agentName, showAgent, icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp } from "./state.js";
 import { Cards } from "./cards.js";
 import { startTop, BAR_H } from "./top.js";
 
 export class NeedsView {
-  constructor(cx) {
+  // `alone`: the Flockbook Needs you mod in a tab of any layout (packages/flockbook-needs): no top bar, `onScreen()`
+  // says whether its tab is shown, and the button goes to the agent's own terminal (there is no chat).
+  constructor(cx, alone = null) {
     this.picked = null;
-    this.cards = new Cards(cx);
-    this.top = {}; startTop(cx, this.top, "needs");
+    this.alone = alone;
+    this.cards = new Cards(cx, alone ? (address) => run("agent.focus", { terminal: address }) : null);
+    this.top = {}; if (!alone) startTop(cx, this.top, "needs");
     this.shown = null;   // the agent on the right, from the last render
     cx.timer.every(500, (cx) => this.tick(cx));
   }
@@ -21,7 +24,7 @@ export class NeedsView {
     const cur = list.find((a) => a.address === this.picked) ?? list[0] ?? null;
     this.shown = cur?.address ?? null;
     // Asked only while Needs you is on screen (state.js viewOnScreen); shown again, at once.
-    const on = viewOnScreen("needs") !== false && windowUp(), back = on && this.on === false;
+    const on = (this.alone ? this.alone.onScreen() : viewOnScreen("needs") !== false) && windowUp(), back = on && this.on === false;
     this.on = on;
     if (cur && on) cx.spawn((cx) => this.cards.poll(cx, cur.address, true, back));
   }
@@ -64,9 +67,10 @@ export class NeedsView {
         .child(div().text_size(18).font_semibold().text_color(t.foreground).child(agentName(cur)))
         .child(div().text_size(13).text_color(t.muted).child(cur.title || `${cur.space_name} · ${cur.tab_name}`))
         .child(this.cards.view(cur.address, t, "needs-card") ?? div().text_size(13).text_color(t.muted)
-          .child(this.cards.byAgent.get(cur.address)?.read ? "It waits for you in its terminal. Open the chat to see why." : "Reading what it waits for…"))
+          .child(this.cards.byAgent.get(cur.address)?.read ? (this.alone ? "It waits for you in its terminal. Go to its terminal to see why." : "It waits for you in its terminal. Open the chat to see why.") : "Reading what it waits for…"))
         .child(div().id("needs-open").self_start().px(14).h(32).flex().items_center().rounded(8).text_size(13)
           .bg(t.accent).text_color(t.background).hover((s) => s.opacity(0.9))
-          .on_click(() => showAgent(cur.address)).child("Open chat")));
+          .on_click(() => (this.alone ? run("agent.focus", { terminal: cur.address }) : showAgent(cur.address)))
+          .child(this.alone ? "Go to its terminal" : "Open chat")));
   }
 }

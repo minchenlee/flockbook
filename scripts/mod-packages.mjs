@@ -14,6 +14,7 @@ const SRC = join(ROOT, "herdr-app", "mods", "flockbook");
 // name: the folder in packages/ and the mod's name. views: the Flockbook files whose views it shows.
 export const PACKAGES = [
   { name: "flockbook-resources", views: ["resources.js"] },
+  { name: "flockbook-needs", views: ["needs.js"] },
 ];
 const OWN = new Set(["main.js", "mod.json"]);
 
