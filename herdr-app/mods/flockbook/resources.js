@@ -24,6 +24,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, shared, setShared, openOverlay, closeOverlay, exec, window } from "herdr";
+import { MOD } from "./modname.js";
 import { currentAgent, machineOf, icon, showScreen, sidebarShown, viewOnScreen, SPIN_MS } from "./state.js";
 import * as sidecar from "./sidecar.js";
 import { GUTTER, columnWidth } from "./estimate.js";
@@ -440,7 +441,7 @@ export function placeNow(expanded = []) {
 function openPanel(p, extra = {}, old = null) {
   if (shared(KEY_RUN) !== RUN) setShared(KEY_RUN, RUN);
   setShared(KEY_FRAME, p);
-  const id = openOverlay({ mod: "flockbook", props: { view: "resources", drawer: p.drawer, ...extra }, kind: "window", frame: "none",
+  const id = openOverlay({ mod: MOD, props: { view: "resources", drawer: p.drawer, ...extra }, kind: "window", frame: "none",
     at: p.at, width: p.width, height: p.height });
   setShared(KEY_OPEN, id);
   if (old && old !== id) closeOverlay(old);
@@ -463,7 +464,8 @@ export function emptyText(address, error = null, d = undefined) {
   const m = machineOf(address) ?? "this machine";
   if (!address) return ["No agent here", "Open an agent's tab to see what it pointed you to."];
   if (error === "old") return ["Helper too old", `The Flockbook helper on ${m} is too old to list resources. Update it to see them here.`];
-  if (error === "nohelper") return ["No Flockbook helper", "Install the Flockbook helper to see resources here: curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh"];
+  // On its own (a gallery mod, not the Flockbook layout), the install puts in the helper alone.
+  if (error === "nohelper") return ["No Flockbook helper", `Install the Flockbook helper to see resources here: curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh${MOD === "flockbook" ? "" : " -s -- --helper-only"}`];
   if (error === "missing") return ["No helper there", `${m} has no Flockbook helper yet. Install it from the chat to see resources here.`];
   if (error === "nolog") return ["Can't find this chat's log", "Resources show up here once the agent's conversation has a log."];
   if (error === "unreadable") return ["Can't read this chat's log", "Flockbook could not open the agent's log. It tries again in a moment."];

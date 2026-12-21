@@ -2,6 +2,7 @@
 // Kept in shared() so the copies of this mod (one per layout block) see the same value.
 import { agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile, layout, window } from "herdr";
 import { loadConfig, updateSeen, setting } from "./config.js";
+import { MOD as MOD_NAME } from "./modname.js";
 
 export const KEY_AGENT = "flockbook.agent";
 // The screen in the stack, as this mod last selected it.
@@ -47,7 +48,7 @@ export function viewOnScreen(view) {
 }
 // The window is up (not minimized or hidden): see window().visible.
 export const windowUp = () => window()?.visible !== false;
-const MOD = "mods/flockbook";
+const MOD = `mods/${MOD_NAME}`;
 export const icon = (name) => `${MOD}/icons/${name}.svg`;
 
 // One spinner speed everywhere (ms per turn). Herdr draws a spin at about 30 frames a second: at 900 ms
