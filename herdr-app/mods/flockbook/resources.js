@@ -438,11 +438,19 @@ export function placeNow(expanded = []) {
 // Opens the window at `p`, then closes `old` (a refit): the new one is open before the old one goes, and the old
 // one's close() sees that it is no longer the open one. No `key`: Herdr opens a keyed window where that key's
 // window was (dropped there, or the one it replaces), not at `p.at`.
+// On its own (the Flockbook Resources mod in another layout) there is no chat to place it beside, and Herdr gives
+// mods no window size: it opens centered, PANEL_W wide and most of the window's height, and stays where you drag it
+// (its `key`). It is not opened again to fit.
+export const ALONE = MOD !== "flockbook";
+const ALONE_H = 0.8;   // a share of the window
 function openPanel(p, extra = {}, old = null) {
   if (shared(KEY_RUN) !== RUN) setShared(KEY_RUN, RUN);
   setShared(KEY_FRAME, p);
-  const id = openOverlay({ mod: MOD, props: { view: "resources", drawer: p.drawer, ...extra }, kind: "window", frame: "none",
-    at: p.at, width: p.width, height: p.height });
+  const id = ALONE
+    ? openOverlay({ mod: MOD, props: { view: "resources", drawer: false, ...extra }, kind: "window", frame: "none", key: MOD,
+      width: PANEL_W, height: ALONE_H })
+    : openOverlay({ mod: MOD, props: { view: "resources", drawer: p.drawer, ...extra }, kind: "window", frame: "none",
+      at: p.at, width: p.width, height: p.height });
   setShared(KEY_OPEN, id);
   if (old && old !== id) closeOverlay(old);
 }
@@ -455,7 +463,7 @@ export function toggleResources() {
   if (open && panelOpen()) { setShared(KEY_OPEN, null); closeOverlay(open); return; }
   if (open) closeOverlay(open);   // left from before a restart
   setShared(KEY_SCOPE, shared(KEY_SCOPE) ?? "agent");
-  openPanel(placeNow());
+  openPanel(ALONE ? null : placeNow());
 }
 
 // The empty window's title and line: no agent, the helper there cannot list them (`error`), or nothing yet.
@@ -519,7 +527,7 @@ export class ResourcesView {
   // The window's size changed (the list does not change it: one height): open it again at its new size (no way to
   // resize an open window). At most once a tick.
   refit() {
-    if (!isWindow() || !panelOpen()) return;
+    if (ALONE || !isWindow() || !panelOpen()) return;
     const p = placeNow([...this.expanded]);
     if (!needsRefit(shared(KEY_FRAME), p, this.inside || this.hover !== null)) return;
     openPanel(p, { refit: true, focus: Boolean(this.h?.is_focused?.()), seenAtOpen: this.seenAtOpen, expanded: [...this.expanded], openPrs: [...this.openPrs] }, props()?.overlay ?? shared(KEY_OPEN));
