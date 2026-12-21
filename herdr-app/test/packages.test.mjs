@@ -27,6 +27,12 @@ test("Flockbook Resources: the palette's popup opens the Resources window of thi
   const opened = log.overlays.at(-1);
   assert.equal(opened.mod, "flockbook-resources");
   assert.equal(opened.props.view, "resources");
+  // No chat to sit beside and no window size: a centered window that stays where it is dragged.
+  assert.equal(opened.kind, "window");
+  assert.equal(opened.key, "flockbook-resources");
+  assert.equal(opened.at, undefined);
+  assert.equal(opened.width, 320);
+  assert.ok(opened.height > 0 && opened.height <= 1);
   assert.deepEqual(log.closed, ["launcher"]);
 });
 

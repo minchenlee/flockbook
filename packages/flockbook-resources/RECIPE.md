@@ -10,8 +10,8 @@ command palette. It reads the agents' session logs with Flockbook's helper, `flo
 
 ## What you see
 
-A frameless window down the right side of the Herdr window (320 px wide; under 720 px, a drawer down the right
-edge). Colors come from the theme. Inside:
+A frameless window, 320 px wide and 80% of the Herdr window's height (`height: 0.8`), centered the first time;
+drag it anywhere and it opens there next time (`key: "flockbook-resources"`). Colors come from the theme. Inside:
 
 - A 46 px header: "Resources" (13 px, 600), a "This agent" chip, and ×.
 - Groups, each with its count, in this order: **Markdown**, **Web pages**, **PDFs**, **Images**, **Other docs**,
@@ -40,7 +40,8 @@ edge). Colors come from the theme. Inside:
 - **Mod** (`mod.json`: `"place": "none"`, `"focusable": true`, an `overlay` of kind `popup` sized 2×2 px, and the
   palette entry `{ "title": "Flockbook: Resources", "command": "mod.open", "args": { "name": "flockbook-resources" } }`).
   `main.js`: opened by `mod.open`, it sees `props().overlay`, opens the Resources window (`openOverlay` of this mod with
-  `props.view: "resources"`, kind `window`, frame `none`) or closes it when it is open, then closes itself. Any copy
+  `props.view: "resources"`, kind `window`, frame `none`, key `flockbook-resources`, width 320, height 0.8) or closes it
+  when it is open, then closes itself. Any copy
   with `props.view === "resources"` draws the window (`resources.js`).
 - **Copies:** every other file is a copy of the Flockbook mod's (`herdr-app/mods/flockbook/` in that repo), made by
   `scripts/mod-packages.mjs`, except `modname.js`, which names this mod. Change them there, not here.
@@ -77,8 +78,9 @@ edge). Colors come from the theme. Inside:
 ## Watch out
 
 - The window needs the helper. Without it, it says so and shows the install command.
-- Herdr's `window()` has no size, so the window is placed from the size the Flockbook layout notes when it is
-  installed, else from 1200 × 800.
+- Herdr gives a mod no window size, so the window does not follow the window's width as the Flockbook layout's
+  does; drag it where you want it.
+- A layout switch closes it (Herdr closes overlay windows then); open it again from the palette.
 - Built and tried on macOS. The helper needs herdr-core running.
 
 ## Done when
