@@ -18,6 +18,7 @@ One short line: what this release is about.
 - Herdr mod: History searches the messages too, not only titles, and a conversation already open in a tab shows "Go to tab" instead of Resume. ⌘K finds a pull request by "#12", its repository, "pr" or "pull request". In Resources, a pull request's status words wrap instead of being cut off, and a failing check opens its CI page.
 - Flockbook Resources, a mod of its own in the Herdr gallery: the Resources window in any layout, from the command palette ("Flockbook: Resources"). `install.sh -s -- --helper-only` installs the helper it needs without the Flockbook layout.
 - Flockbook Needs you, a mod of its own in the Herdr gallery: from the command palette ("Flockbook: Needs you"), a tab in any layout lists every agent that waits for you, with its approval or question, answered from there.
+- Flockbook Usage, a mod of its own in the Herdr gallery: from the command palette ("Flockbook: Usage"), a small window in any layout shows how much of each Claude Code and Codex limit is left, as the provider reports it, with a notice at 20, 10 and 5% left.
 
 ### 🔒 Security
 

@@ -7,6 +7,7 @@ import { shared, setShared, notify, theme, props, openOverlay, closeOverlay } fr
 import * as sidecar from "./sidecar.js";
 import { setting, setSetting } from "./config.js";
 import { icon } from "./state.js";
+import { MOD } from "./modname.js";
 
 export const KEY_QUOTA = "flockbook.quota";        // { on, by: { agent: quota line }, got }: `got` is when it came (ms)
 const KEY_AT = "flockbook.quota.at";               // when a copy of this mod last asked (ms): the copies take turns
@@ -51,7 +52,7 @@ export async function pollQuota(cx, force = false, now = Date.now()) {
   if (busy || (!force && now - (shared(KEY_AT) ?? 0) < QUOTA_MS)) return;
   busy = true; setShared(KEY_AT, now);
   try {
-    if (!(await sidecar.hasCommand("quota"))) { if (shared(KEY_QUOTA)?.on) { setShared(KEY_QUOTA, { on: false, by: {}, got: now }); cx?.notify?.(); } return; }
+    if (!(await sidecar.hasCommand("quota"))) { if (shared(KEY_QUOTA)?.on !== false) { setShared(KEY_QUOTA, { on: false, by: {}, got: now }); cx?.notify?.(); } return; }
     const r = await sidecar.quota();
     if (r.error) return;
     const by = Object.fromEntries(r.lines.filter((l) => l.type === "quota" && l.agent).map((l) => [l.agent, l]));
@@ -173,7 +174,7 @@ export function pinnedLine(agent) {
 }
 
 // The bar's width in px: what the card's width leaves beside the label, the number and the time (a mod sets widths in px).
-const CARD_W = 300, BAR_W = 118, LEGEND_H = 18, TURN_ON_H = 52;
+const CARD_W = 300, BAR_W = 118, LEGEND_H = 18, TURN_ON_H = 52, EMPTY_H = 64;
 // Claude Code without Flockbook's status line: the card offers to turn it on (the helper's `statusline on`).
 export const canTurnOn = (l) => l?.agent === "claude" && l.why === "statusline-off" && !l.windows?.length;
 const KEY_TURNING = "flockbook.quota.turning";      // { busy, error, done }: the card's Turn on
@@ -197,12 +198,33 @@ export async function turnOnStatusLine(cx) {
 export function cardHeight(lines = quotaLines()) {
   const rows = (l) => (l.windows?.length ? l.windows.length : 1) + (l.models ?? []).reduce((n, m) => n + 1 + (m.windows?.length ?? 0), 0);
   const fix = (l) => (canTurnOn(l) ? TURN_ON_H : 0);
-  return 12 + 30 + LEGEND_H + lines.reduce((h, l) => h + 34 + rows(l) * 22 + fix(l) + 12, 0) + 9 + 30 + 8;
+  const body = lines.length ? lines.reduce((h, l) => h + 34 + rows(l) * 22 + fix(l) + 12, 0) : EMPTY_H;
+  return 12 + 30 + LEGEND_H + body + (ALONE ? 0 : 9 + 30) + 8;
+}
+
+// The Flockbook Usage mod (packages/flockbook-usage) on its own: no top bar to pin a mark to, so the card is a
+// window that stays open (dragged anywhere, kept where it was dropped) and asks the helper every minute while it is
+// open, so the low-quota notices still come. Its palette entry opens it, and closes it when it is open.
+export const ALONE = MOD !== "flockbook";
+const KEY_CARD = "flockbook.quota.card";            // the open card window's overlay id (the Usage mod only)
+export function toggleUsage() {
+  const open = shared(KEY_CARD);
+  if (open) { setShared(KEY_CARD, null); closeOverlay(open); return null; }
+  return openUsage();
+}
+// Opens the window as tall as what it lists (`h` tells the copy its height). The same key replaces an open one
+// where it stands, so a card that now lists more opens again, taller, in the same place.
+function openUsage() {
+  const h = cardHeight();
+  const id = openOverlay({ mod: MOD, props: { view: "quota", h }, kind: "window", frame: "none", key: MOD, width: CARD_W, height: h });
+  setShared(KEY_CARD, id);
+  return id;
 }
 // Opens the card: every account and every model's own limit, and which one is pinned. From the top bar's mark
 // (`pos`, the click in the window): under the bar, its right edge just past the click, as the mark is the bar's
 // last control, so it hangs below the mark like a menu and covers none of the bar. Else (the palette) at the pointer.
 export function openQuotaCard(pos = null) {
+  if (ALONE) return toggleUsage();
   const at = pos && Number.isFinite(pos.x) ? { x: Math.max(8, Math.round(pos.x) + CARD_PAST - CARD_W), y: CARD_TOP } : "pointer";
   return openOverlay({ mod: "flockbook", props: { view: "quota" }, kind: "popup", at, width: CARD_W, height: cardHeight() });
 }
@@ -230,7 +252,24 @@ export function quotaMark(t, agent, now = Date.now()) {
 export class QuotaCard {
   constructor(cx) {
     this.overlay = props()?.overlay ?? null;
-    cx?.spawn?.(async (cx) => { await pollQuota(cx); cx.notify?.(); });
+    cx?.spawn?.(async (cx) => { await pollQuota(cx); this.fit(); cx.notify?.(); });
+    // On its own the card is the only copy that asks: every minute while it is open (pollQuota keeps the pace).
+    if (ALONE) cx?.timer?.every?.(QUOTA_MS, (cx) => cx?.spawn?.(async (cx) => { await pollQuota(cx); this.fit(); }));
+  }
+
+  // The Usage window: open again when what it lists needs another height (it opened before the first reading).
+  fit() {
+    if (!ALONE || this.overlay == null || shared(KEY_CARD) !== this.overlay) return;
+    if (props()?.h !== cardHeight()) openUsage();
+  }
+
+  close() {
+    if (ALONE && this.overlay != null && shared(KEY_CARD) === this.overlay) setShared(KEY_CARD, null);
+  }
+
+  shut() {
+    if (shared(KEY_CARD) === this.overlay) setShared(KEY_CARD, null);
+    if (this.overlay != null) closeOverlay(this.overlay);
   }
 
   pin(value, cx) {
@@ -258,7 +297,7 @@ export class QuotaCard {
           .child(rings(t, l, 18, now))
           .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground)
             .child((NAMES[l.agent] ?? l.agent) + oldText(l, now)))
-          .child(pinButton(`pin-${l.agent}`, pin === l.agent, l.agent)));
+          .when(!ALONE, (r) => r.child(pinButton(`pin-${l.agent}`, pin === l.agent, l.agent))));
       if (l.windows?.length) el.children([...l.windows].sort((a, b) => a.minutes - b.minutes).map((w) => bar(`bar-${l.agent}-${w.minutes}`, w, old)));
       else el.child(div().h(22).text_size(11.5).text_color(t.muted).truncate().child(l.why === "statusline-off" ? "Off: Claude Code tells its limits to a status line only" : "No reading yet"));
       if (canTurnOn(l)) {
@@ -283,15 +322,28 @@ export class QuotaCard {
     return v_flex().id("quota-card").size_full().px(12).pt(12).pb(8)
       .child(h_flex().h(30).items_center()
         .child(div().flex_1().text_size(13.5).font_semibold().text_color(t.foreground).child("Usage left"))
-        .child(div().text_size(11).text_color(t.muted).child("as each provider reports it")))
+        .child(div().text_size(11).text_color(t.muted).child("as each provider reports it"))
+        .when(ALONE, (r) => r.child(div().id("quota-close").ml(8).w(22).h(22).flex().items_center().justify_center().rounded(11)
+          .text_size(13).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation?.())
+          .on_click(() => this.shut()).child("×"))))
       .child(div().id("quota-legend").h(LEGEND_H).truncate().text_size(11).text_color(t.muted).child("Bar: what is left · time: until it starts again"))
       .children(lines.map(block))
-      .when(!lines.length, (el) => el.child(div().py(8).text_size(12).text_color(t.muted).child("No Claude Code or Codex account was found on this computer.")))
-      .child(div().h(1).my(4).bg(t.border))
-      .child(h_flex().id("pin-auto-row").h(30).gap(8).items_center()
+      .when(!lines.length, (el) => el.child(div().id("quota-empty").py(8).text_size(12).text_color(t.muted).child(emptyText())))
+      .when(!ALONE, (el) => el.child(div().h(1).my(4).bg(t.border)))
+      .when(!ALONE, (el) => el.child(h_flex().id("pin-auto-row").h(30).gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child("Top bar: the agent on screen").tooltip("The top bar shows the account of the agent on screen"))
-        .child(pinButton("pin-auto", pin === "auto", "auto")));
+        .child(pinButton("pin-auto", pin === "auto", "auto"))));
   }
+}
+
+// The card with no account: the helper has no `quota` (none there, or one too old), or it found no account.
+const INSTALL = "curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh";
+export function emptyText() {
+  const p = sidecar.helperProblem();
+  if (p && p !== "protocol") return `Install the Flockbook helper to see usage here: ${INSTALL}${ALONE ? " -s -- --helper-only" : ""}`;
+  if (p === "protocol" || shared(KEY_QUOTA)?.on === false) return "The Flockbook helper is too old to read usage. Update it to see it here.";
+  return "No Claude Code or Codex account was found on this computer.";
 }
 
 // For the settings: a line for each account the helper found, "" when it found none or was not asked.

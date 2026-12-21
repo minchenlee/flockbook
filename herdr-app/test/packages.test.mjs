@@ -91,3 +91,74 @@ test("Flockbook Needs you: the tab lists the waiting agents, asks nothing while 
   // No top bar: nothing waits on Herdr's key commands.
   assert.equal(log.run.filter(([n]) => n === "layout.select").length, 0);
 });
+
+const USAGE = "../../packages/flockbook-usage/mods/flockbook-usage/";
+const jl = (...lines) => ({ code: 0, stdout: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
+const quotaHelper = (commands = ["quota"]) => (_c, args) => {
+  const head = { type: "header", protocol: 1, sidecar: "0.1.0", cmd: args[0] }, end = { type: "end", ok: true };
+  if (args[0] === "version") return jl(head, { type: "version", commands }, end);
+  if (args[0] === "quota") return jl(head, { type: "quota", agent: "claude", source: "statusline", at: 1, age: 4, windows: [
+    { minutes: 300, label: "5h", used: 85, left: 15, level: 20, resets_at: 1300, resets_in: "2h" },
+    { minutes: 10080, label: "7d", used: 19, left: 81, level: null, resets_at: 11080, resets_in: "4d" }] }, end);
+  return jl(head, end);
+};
+const forgetHelper = async () => (await import(`${USAGE}sidecar.js`)).forgetCommands();
+
+test("Flockbook Usage: the palette's popup opens the Usage window, and running it again closes that window", async () => {
+  const { default: Main } = await import(`${USAGE}main.js`);
+  fake.props = { overlay: "launcher" };
+  new Main().init({}, fakeCx());
+  const opened = log.overlays.at(-1);
+  assert.equal(opened.mod, "flockbook-usage");
+  assert.equal(opened.props.view, "quota");
+  assert.equal(opened.kind, "window");
+  assert.equal(opened.key, "flockbook-usage");
+  assert.equal(opened.at, undefined);
+  assert.equal(opened.width, 300);
+  assert.equal(opened.height, opened.props.h);
+  assert.deepEqual(log.closed, ["launcher"]);
+  fake.props = { overlay: "launcher2" };
+  new Main().init({}, fakeCx());
+  assert.equal(log.overlays.length, 1, "nothing new opened");
+  assert.equal(log.closed.length, 3, "the window and both launchers closed");
+});
+
+test("Flockbook Usage: built once with no overlay (herdr-app check), it opens nothing", async () => {
+  const { default: Main } = await import(`${USAGE}main.js`);
+  fake.props = {};
+  const m = new Main(); m.init({}, fakeCx()); m.render(fakeCx());
+  assert.equal(log.overlays.length, 0);
+});
+
+test("Flockbook Usage: the window shows the bars with no Pin (no top bar), asks every minute, and grows to fit", async () => {
+  await forgetHelper();
+  fake.exec = quotaHelper();
+  const { default: Main } = await import(`${USAGE}main.js`);
+  const { cardHeight } = await import(`${USAGE}quota.js`);
+  const h0 = cardHeight();
+  fake.shared["flockbook.quota.card"] = "o1";
+  fake.props = { view: "quota", overlay: "o1", h: h0 };
+  const cx = fakeCx();
+  const m = new Main(); m.init({}, cx);
+  await cx.settle();
+  const text = textOf(m.render(cx));
+  assert.match(text, /Claude Code.*5h.*15% left.*7d.*81% left/s);
+  assert.doesNotMatch(text, /Pin|Follow|Top bar/);
+  assert.match(text, /×/);
+  // The first reading needs another height: the window opens again under the same key, taller.
+  const again = log.overlays.at(-1);
+  assert.equal(again.key, "flockbook-usage");
+  assert.ok(again.height > h0);
+  assert.ok(cx.timers.some((t) => t.ms === 60_000), "asks every minute while open");
+});
+
+test("Flockbook Usage: with no helper the window says how to install it alone", async () => {
+  await forgetHelper();
+  fake.exec = () => ({ code: 127, stdout: "", stderr: "not found" });
+  const { default: Main } = await import(`${USAGE}main.js`);
+  fake.props = { view: "quota", overlay: "o1", h: 1 };
+  const cx = fakeCx();
+  const m = new Main(); m.init({}, cx);
+  await cx.settle();
+  assert.match(textOf(m.render(cx)), /Install the Flockbook helper.*--helper-only/);
+});
