@@ -1,5 +1,7 @@
 # Flockbook
 
+**English** · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Русский](README.ru.md)
+
 > **Unofficial.** Flockbook is not affiliated with, endorsed by, or supported by Herdr, Inc. It uses only Herdr's public APIs.
 
 Agent terminals are full of noise. Flockbook cuts the noise, so you read your [Herdr](https://herdr.dev) agents with ease and find what they touched fast. Read what each agent did, see which one needs you, and reply in one place.
