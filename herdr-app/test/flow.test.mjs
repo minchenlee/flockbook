@@ -222,6 +222,21 @@ test("a draft comes back after a restart, to its conversation only", async () =>
   b.c.input.set_value(""); b.c.files = []; b.c.kept.at = 0; await b.c.tick(b.cx);
   assert.doesNotMatch(disk, /half a thought/, "sent or cleared: gone from the file");
 });
+test("a message sent while you go to another agent leaves no draft of it; text typed after it stays", async () => {
+  for (const after of ["", "and then this"]) {
+    let disk = null; fake.readText = (p) => (p === draftsPath() ? disk : null); fake.writeText = (_p, t) => { disk = t; };
+    const { c, cx } = await composerRig();
+    c.seen = (address) => ({ agent: "claude", path: `/l/${address}.jsonl` });
+    c.input.set_value("ship it"); await c.tick(cx); await c.tick(cx);
+    assert.match(disk, /ship it/);
+    const sent = c.submit(cx);
+    c.input.set_value(after);
+    c.box(agent("t9", "idle")); await sent;
+    c.kept.at = 0; await c.tick(cx);
+    assert.doesNotMatch(disk, /ship it/);
+    if (after) assert.match(disk, /and then this/);
+  }
+});
 test("a restart never overwrites what you already typed; a broken or old file is no draft", async () => {
   fake.readText = () => JSON.stringify([{ path: "/l/a.jsonl", text: "old", files: [], at: Date.now() }]);
   const { c, cx } = await composerRig(); c.input.set_value("new"); await c.tick(cx);

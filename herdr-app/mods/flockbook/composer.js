@@ -519,6 +519,9 @@ export class Composer {
         if (fresh) this.onNewConversation?.(a, cx);
       } else {
         if (out) this.outbox.sent(out);
+        // Another agent came into the box meanwhile: the draft on file is the sent text, or what was typed after it.
+        const path = this.address !== a ? this.keptPath.get(a) : null;
+        if (path) { const d = this.drafts.get(a); this.kept.set(path, d?.text ?? "", d?.files ?? []); }
         if (done.result === "unconfirmed") this.note = { text: "Sent. The agent did not confirm it yet.", bad: false };
         this.onSent?.(a);
       }
