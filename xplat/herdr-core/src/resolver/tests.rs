@@ -561,6 +561,53 @@ fn omp_session() {
 }
 
 #[test]
+fn omp_open_log() {
+    // omp keeps its session's log open, and its advisor's and subagents' logs (in a folder named after it).
+    let h = "/home/u";
+    let main = format!("{h}/.omp/agent/sessions/-w/2026-11-10T07-35-44-761Z_a.jsonl");
+    let side = |n: &str| format!("{h}/.omp/agent/sessions/-w/2026-11-10T07-35-44-761Z_a/{n}.jsonl");
+    let open = vec![main.clone(), side("__advisor"), side("Scout"), format!("{h}/.omp/agent/history.db")];
+    assert_eq!(log_path(&open, "omp", None, h), Some(main.clone()), "the session's own log, not its advisor's or a subagent's");
+    assert_eq!(log_path(&open[1..], "omp", None, h), None, "a side log alone names no session");
+    let two = vec![main, format!("{h}/.omp/agent/sessions/-w/2026-11-11T07-35-44-761Z_b.jsonl")];
+    assert_eq!(log_path(&two, "omp", None, h), None, "two sessions' logs: no guess");
+}
+
+#[test]
+fn omp_resumed_from_a_moved_folder() {
+    // `omp --resume` of a session recorded under another path: its log stays in the old folder, and the cwd's own
+    // folder has another conversation, written since. Then /resume changes the session in the same process.
+    let (_t, home) = tmp();
+    let start = Utc::now() - Duration::seconds(600);
+    let root = home.clone() + "/.omp/agent/sessions";
+    let write = |folder: &str, name: &str, cwd: &str| {
+        fs::create_dir_all(format!("{root}/{folder}")).unwrap();
+        let p = format!("{root}/{folder}/{name}.jsonl");
+        fs::write(&p, pi_head(name, start - Duration::seconds(9000), cwd) + "\n").unwrap();
+        set_mtime(&p, start + Duration::seconds(60));
+        p
+    };
+    let old = write("--w-old--", "a", "/w/old");
+    let other = write("--w-new--", "b", "/w/new");
+    let procs = vec![proc_(940_010, 1, start, "omp HC_TERMINAL_ID=t8")];
+    let need = Need::new("hc:t8", "omp", "/w/new", vec![940_010]);
+    let open = std::rc::Rc::new(std::cell::RefCell::new(vec![old.clone()]));
+    let seen = open.clone();
+    let mut r = resolver(|r| {
+        r.home = home.clone();
+        r.omp_sessions_dir = root.clone();
+        r.recheck = 0.0;
+        r.open_files = Box::new(move |_| seen.borrow().clone());
+    });
+    let mut ask = || r.resolve_with(std::slice::from_ref(&need), &set(&[]), &HashMap::new(), Some(&procs)).remove("hc:t8");
+    assert_eq!(ask(), Some(old.clone()), "the open log, not the newest one in the cwd's folder");
+    *open.borrow_mut() = vec![];
+    assert_eq!(ask(), Some(old), "nothing open for a moment: the same conversation");
+    *open.borrow_mut() = vec![other.clone()];
+    assert_eq!(ask(), Some(other), "another session in the same process");
+}
+
+#[test]
 fn omp_env_values_with_spaces() {
     let line = "omp --x PI_CODING_AGENT_DIR=/data/omp profiles/work TMPDIR=/t/my tmp HC_TERMINAL_ID=t1";
     assert_eq!(env_value(line, "PI_CODING_AGENT_DIR").as_deref(), Some("/data/omp profiles/work"), "a value runs to the next NAME=");
