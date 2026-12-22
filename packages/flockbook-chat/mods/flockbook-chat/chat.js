@@ -8,6 +8,7 @@ import { togglePalette, currentAgent, currentTerminal, openTerminal, bindAgent, 
 import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
 import * as sidecar from "./sidecar.js";
+import { installCommand } from "./install.js";
 import { emptyFeed, applyFeed, applyOlder, olderFrom, newerFrom, applyNewer, closeWindow, liveRows } from "./feedstate.js";
 import { FindBar } from "./findbar.js";
 import { notify } from "herdr";
@@ -90,9 +91,6 @@ function noteInputHeight(size) {
   const h = Math.round(size?.height ?? 0);
   if (h > 0 && shared(KEY_INPUT_H) !== h) setShared(KEY_INPUT_H, h);
 }
-
-// The one-line install (xplat/flockbook-modfeed/src/update.rs ONE_LINE): a missing helper or another version.
-export const INSTALL_COMMAND = "curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh";
 
 export class ChatView {
   // `alone`: the Flockbook Chat mod on its own, in a tab of its own (packages/flockbook-chat): { onScreen() } says
@@ -607,7 +605,7 @@ export class ChatView {
     const details = [err.code, err.message].filter(Boolean).join(": ");
     const copy = (what, text) => (cx) => { cx.write_to_clipboard?.(text); this.copied = what; cx.notify?.(); };
     const here = currentTerminal();
-    const command = this.alone ? `${INSTALL_COMMAND} -s -- --helper-only` : INSTALL_COMMAND;
+    const command = installCommand(Boolean(this.alone));
     const actions = [
       install && button(t, "problem-copy-install", this.copied === "install" ? "Copied" : "Copy install command", copy("install", command), { kind: "primary" }),
       !install && err.code !== "not-agent" && err.code !== "no-terminal" && button(t, "problem-retry", "Try again", (cx) => this.refresh(cx), { kind: "primary" }),

@@ -2,15 +2,16 @@ name: Release
 
 # Tag push (git tag vX.Y.Z && git push origin vX.Y.Z) runs, in order:
 #  1. helpers (helpers.yml): the Rust flockbook-modfeed, stripped, for universal-apple-darwin,
-#     x86_64-unknown-linux-musl and aarch64-unknown-linux-musl. Each runs `version`; the protocols must match;
-#     the mod zip is packaged and both installs are tried on macOS, Linux x86_64 and Linux arm64.
+#     x86_64-unknown-linux-musl, aarch64-unknown-linux-musl and x86_64-pc-windows-msvc. Each runs `version`; the
+#     protocols must match; the mod zip is packaged and the installs are tried on macOS, Linux and Windows.
 #  2. build (macOS): the app (signed, notarized when the secrets are there; only with the Mac app on, see
 #     below), then scripts/package-mod.sh with
-#     those helpers: Flockbook-herdr-mod-<version>.zip (bin/ = the macOS helper, signed; remote/<target>/ = all
-#     three, remote/SHA256SUMS), and the one-line install's assets dist/install.sh and
-#     dist/flockbook-modfeed-<target>. dist/SHA256SUMS covers the app, the zip, the helpers and install.sh.
-#  3. publish: one GitHub release with Flockbook-herdr-mod-<version>.zip, install.sh, flockbook-modfeed-<target>
-#     (x3), SHA256SUMS and, with the Mac app on, Flockbook-<version>.zip/.dmg and appcast.xml (notarized only).
+#     those helpers: Flockbook-herdr-mod-<version>.zip (bin/ = the macOS helper, signed; remote/<target>/ = the
+#     macOS and Linux ones, remote/SHA256SUMS), and the one-line installs' assets dist/install.sh, dist/install.ps1
+#     and dist/flockbook-modfeed-<target>. dist/SHA256SUMS covers the app, the zip, the helpers and both scripts.
+#  3. publish: one GitHub release with Flockbook-herdr-mod-<version>.zip, install.sh, install.ps1,
+#     flockbook-modfeed-<target> (x4), SHA256SUMS and, with the Mac app on, Flockbook-<version>.zip/.dmg and
+#     appcast.xml (notarized only).
 # The Mac app is off by default: releases ship the Herdr app mod only. Turn it on for every release with the
 # repository variable RELEASE_MAC_APP=true, or for one run with workflow_dispatch mac_app=true. When it is on
 # again, point site/static/_redirects (appcast) and the download links back to releases/latest.
@@ -160,7 +161,7 @@ jobs:
           # plus the one-line install's assets (install.sh, flockbook-modfeed-<target>).
           rm -f helpers/*/version.txt
           NOTARIZE="$NOTARIZED" HELPERS=helpers scripts/package-mod.sh
-          (cd dist && shasum -a 256 Flockbook-* flockbook-modfeed-* install.sh > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && shasum -a 256 Flockbook-* flockbook-modfeed-* install.sh install.ps1 > SHA256SUMS && cat SHA256SUMS)
           {
             if [ "$MAC_APP" != true ]; then
               echo "Flockbook for the Herdr app (preview). No new Flockbook for Mac build in this release."
@@ -235,13 +236,13 @@ jobs:
           path: dist
 
       # The .dmg and the app's .zip exist only with the Mac app on; appcast.xml only for builds that auto-update
-      # (see the Appcast step). The mod zip, install.sh, the helpers and SHA256SUMS are always there.
+      # (see the Appcast step). The mod zip, the install scripts, the helpers and SHA256SUMS are always there.
       - name: List assets
         id: assets
         run: |
           {
             echo 'files<<EOF'
-            ls dist/Flockbook-herdr-mod-*.zip dist/SHA256SUMS dist/install.sh dist/flockbook-modfeed-*
+            ls dist/Flockbook-herdr-mod-*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1 dist/flockbook-modfeed-*
             for f in dist/*.zip dist/*.dmg dist/appcast.xml; do
               case "$f" in dist/Flockbook-herdr-mod-*) ;; *) if [ -f "$f" ]; then echo "$f"; fi ;; esac
             done

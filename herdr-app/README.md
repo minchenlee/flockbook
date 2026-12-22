@@ -13,6 +13,12 @@ Agent terminals are full of noise. Flockbook cuts the noise, so you read your ag
 curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh
 ```
 
+On Windows, in PowerShell or cmd:
+
+```powershell
+powershell -c "irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex"
+```
+
 Then, in the Herdr app, run `layout.switch {"name": "flockbook"}`. `ctrl-shift-l` switches back to your own layout.
 
 ## What you get
@@ -100,6 +106,15 @@ stops if a sum does not match, and runs `flockbook-modfeed install` (add `-s -- 
 ```sh
 curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh
 ```
+
+On Windows, `install.ps1` does the same with the helper for Windows (`flockbook-modfeed-x86_64-pc-windows-msvc.exe`,
+not signed). With arguments:
+
+```powershell
+powershell -c "& ([scriptblock]::Create((irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1))) --dry-run"
+```
+
+The release zip has no Windows helper.
 
 From a release zip: download `Flockbook-herdr-mod-<version>.zip` from
 <https://github.com/minchenlee/flockbook/releases>. It has this folder's layout, mod, themes, keys

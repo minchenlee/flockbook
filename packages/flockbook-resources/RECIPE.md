@@ -72,6 +72,12 @@ drag it anywhere and it opens there next time (`key: "flockbook-resources"`). Co
    curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh -s -- --helper-only
    ```
 
+   On Windows, in PowerShell or cmd:
+
+   ```powershell
+   powershell -c "& ([scriptblock]::Create((irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1))) --helper-only"
+   ```
+
    With the Flockbook layout already installed, the helper is there: skip this step.
 3. `herdr-app check <herdr-app home>/mods/flockbook-resources`.
 

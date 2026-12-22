@@ -1,8 +1,8 @@
 name: helpers
 
 # The Rust flockbook-modfeed (the Herdr app mod's helper) for every platform the release ships, stripped:
-# universal-apple-darwin, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl. Each one runs `version` on
-# its own kind of machine, the protocols must match, and the mod zip is packaged (ad-hoc signed) from them.
+# universal-apple-darwin, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, x86_64-pc-windows-msvc. Each one
+# runs `version` on its own kind of machine, the protocols must match, and the mod zip is packaged (ad-hoc signed).
 # The release calls this; run it by hand (workflow_dispatch) to try a branch. It never publishes anything.
 on:
   workflow_call:
@@ -22,6 +22,7 @@ on:
       - "herdr-app/**"
       - "scripts/package-mod.sh"
       - "scripts/install-from-release.sh"
+      - "scripts/install-from-release.ps1"
       - "scripts/known-files.mjs"
       - "scripts/helper-release.mjs"
       - ".github/workflows/helpers.yml"
@@ -125,10 +126,52 @@ jobs:
           path: out
           if-no-files-found: error
 
+  windows:
+    name: Helper x86_64-pc-windows-msvc
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The C runtime inside the helper: a computer without the Visual C++ redistributable runs it too.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0   # the known-files table is made from the tags and main's history
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - name: The release version to bake in
+        run: |
+          v=$(node scripts/helper-release.mjs version "$FLOCKBOOK_REF")
+          echo "ref $FLOCKBOOK_REF: release ${v:-none}"
+          [ -z "$v" ] || echo "FLOCKBOOK_VERSION=$v" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: xplat
+        run: cargo build --release --locked -p flockbook-modfeed --target x86_64-pc-windows-msvc
+      - name: Runs
+        run: |
+          set -eu
+          out=out/x86_64-pc-windows-msvc
+          mkdir -p "$out"
+          cp xplat/target/x86_64-pc-windows-msvc/release/flockbook-modfeed.exe "$out/"
+          ls -l "$out"
+          "$out/flockbook-modfeed.exe" version | tee "$out/version.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: helper-x86_64-pc-windows-msvc
+          path: out
+          if-no-files-found: error
+
   # Same protocol everywhere, then the mod zip and the one-line install's assets from these helpers.
   package:
     name: Package and try the installs
-    needs: [linux, macos]
+    needs: [linux, macos, windows]
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -146,7 +189,7 @@ jobs:
           set -eu
           head -1 helpers/*/version.txt
           n=$(for f in helpers/*/version.txt; do python3 -c 'import json,sys; h=json.loads(open(sys.argv[1]).readline()); print(h["type"], h["protocol"], h["sidecar"])' "$f"; done | sort -u | wc -l)
-          [ "$(ls helpers/*/version.txt | wc -l)" -eq 3 ] || { echo "want 3 helpers"; exit 1; }
+          [ "$(ls helpers/*/version.txt | wc -l)" -eq 4 ] || { echo "want 4 helpers"; exit 1; }
           [ "$n" -eq 1 ] || { echo "the helpers disagree on the protocol"; exit 1; }
           # A release: every helper says the tag's version (else update-check never offers anything); else none.
           node scripts/helper-release.mjs check "$FLOCKBOOK_REF" helpers/*/version.txt
@@ -169,10 +212,10 @@ jobs:
           cat dist/install.sh | FLOCKBOOK_RELEASE_URL="file://$PWD/dist" sh -s -- --home "$RUNNER_TEMP/one-home"
           cmp dist/flockbook-modfeed-universal-apple-darwin "$RUNNER_TEMP/one-home/flockbook/bin/flockbook-modfeed"
           (cd "$RUNNER_TEMP/one-home/flockbook/remote" && shasum -a 256 -c SHA256SUMS)
-          # Windows (Git Bash, MSYS): a clear "not supported yet", nothing downloaded.
+          # Windows (Git Bash, MSYS): it stops, downloads nothing, and says the line for Windows.
           mkdir -p "$RUNNER_TEMP/win" && printf '#!/bin/sh\n[ "$1" = -s ] && echo MINGW64_NT-10.0 || echo x86_64\n' > "$RUNNER_TEMP/win/uname" && chmod +x "$RUNNER_TEMP/win/uname"
           if PATH="$RUNNER_TEMP/win:$PATH" sh dist/install.sh 2> win.err; then echo "Windows should stop"; exit 1; fi
-          grep -q "Windows is not supported yet" win.err
+          grep -q "install.ps1 | iex" win.err
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: flockbook-herdr-mod
@@ -180,6 +223,7 @@ jobs:
             dist/Flockbook-herdr-mod-*.zip
             dist/flockbook-modfeed-*
             dist/install.sh
+            dist/install.ps1
             dist/SHA256SUMS
           if-no-files-found: error
 
@@ -212,3 +256,50 @@ jobs:
           "$RUNNER_TEMP/one-home/flockbook/bin/flockbook-modfeed" version | head -1
           case "$(uname -m)" in x86_64) t=x86_64-unknown-linux-musl ;; *) t=aarch64-unknown-linux-musl ;; esac
           cmp "dist/flockbook-modfeed-$t" "$RUNNER_TEMP/one-home/flockbook/bin/flockbook-modfeed"
+
+  # install.ps1 on real Windows, in Windows PowerShell 5.1 and PowerShell 7, into temp homes.
+  try-windows:
+    name: Try the install on Windows (${{ matrix.shell }})
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: flockbook-herdr-mod
+          path: dist
+      - name: Install in one line, again, and uninstall
+        run: |
+          $env:FLOCKBOOK_RELEASE_URL = ([Uri](Resolve-Path dist).Path).AbsoluteUri
+          $asset = 'dist\flockbook-modfeed-x86_64-pc-windows-msvc.exe'
+          $app = "$env:RUNNER_TEMP\one home"
+          $exe = "$app\flockbook\bin\flockbook-modfeed.exe"
+          $install = [scriptblock]::Create((Get-Content -Raw dist\install.ps1))
+          & $install --home $app --dry-run
+          if (Test-Path $app) { throw 'the dry run wrote something' }
+          # The line as a person runs it: no arguments, through iex.
+          $env:HERDR_APP_HOME = $app
+          Get-Content -Raw dist\install.ps1 | iex
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $asset).Hash) { throw 'not the helper from the release' }
+          if (-not (Test-Path "$app\flockbook\remote\aarch64-unknown-linux-musl\flockbook-modfeed")) { throw 'no helpers for other machines' }
+          & $install --home $app
+          # The installed helper removes itself.
+          & $exe uninstall --home $app
+          if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
+          if (Test-Path "$app\flockbook") { throw 'flockbook/ is still there' }
+      - name: A helper that does not match its sum installs nothing
+        run: |
+          $env:FLOCKBOOK_RELEASE_URL = ([Uri](Resolve-Path dist).Path).AbsoluteUri
+          $app = "$env:RUNNER_TEMP\bad-home"
+          Add-Content dist\flockbook-modfeed-x86_64-unknown-linux-musl 'x'
+          $why = ''
+          try { & ([scriptblock]::Create((Get-Content -Raw dist\install.ps1))) --home $app } catch { $why = "$_" }
+          if ($why -notmatch 'does not match SHA256SUMS') { throw "it should stop on the sum: $why" }
+          if (Test-Path $app) { throw 'it installed something' }

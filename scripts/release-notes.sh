@@ -45,7 +45,8 @@ fi
 echo "**Flockbook for the Herdr app (preview, macOS and Linux):** \`curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | sh\`"
 echo "(add \`-s -- --dry-run\` after \`sh\` to see the plan first). It checks the helper against \`SHA256SUMS\` before it runs anything."
 echo "Or download \`Flockbook-herdr-mod-$VERSION.zip\`, unzip it and run \`./install.sh --dry-run\`, then \`./install.sh\`."
-echo "Windows is not supported yet."
+echo
+echo "**On Windows:** \`powershell -c \"irm https://github.com/$REPO/releases/latest/download/install.ps1 | iex\"\`. The helper is not signed."
 echo
 if [ "${MAC_APP:-}" != 1 ]; then
   echo "**Flockbook for Mac:** no new build in this release. The last Mac build is on the [releases page](https://github.com/$REPO/releases)."

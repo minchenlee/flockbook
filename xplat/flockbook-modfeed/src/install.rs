@@ -36,11 +36,16 @@ Usage: flockbook-modfeed install [--home <herdr-app home>] [--helper <flockbook-
    can update its own files. `flockbook-modfeed uninstall` removes them again.
 ";
 
-/// A path as a shell reads it: in single quotes when it has a space or a shell character.
+/// The helper's file name on this computer.
+const HELPER: &str = if cfg!(windows) { "flockbook-modfeed.exe" } else { "flockbook-modfeed" };
+
+/// A path as a shell (PowerShell on Windows) reads it: in single quotes when it has a space or a shell character.
 fn shell_word(p: &Path) -> String {
     let s = p.display().to_string();
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~+=:,@%".contains(c)) {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~+=:,@%".contains(c) || (cfg!(windows) && c == '\\')) {
         s
+    } else if cfg!(windows) {
+        format!("'{}'", s.replace('\'', "''"))
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
     }
@@ -49,10 +54,12 @@ fn shell_word(p: &Path) -> String {
 /// What to do after an install, printed whenever it ends well. The uninstall names the home: it goes by
 /// --home, $HERDR_APP_HOME or ~/.config/herdr-app, not by where the helper is, so a custom home must be given.
 fn next_step(home: &Path) -> String {
+    let exe = shell_word(&home.join("flockbook").join("bin").join(HELPER));
     format!(
         "Next: in the Herdr app, run layout.switch {{\"name\": \"flockbook\"}}. ctrl-shift-l switches back to your own layout.\n\
-         To remove Flockbook later: {} uninstall --home {}",
-        shell_word(&home.join("flockbook").join("bin").join("flockbook-modfeed")),
+         To remove Flockbook later: {}{exe} uninstall --home {}",
+        // PowerShell runs a quoted path only after `&`.
+        if cfg!(windows) && exe.starts_with('\'') { "& " } else { "" },
         shell_word(home)
     )
 }
@@ -111,9 +118,60 @@ pub(crate) fn put(dest: &Path, bytes: &[u8], exe: bool) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
     }
+    #[cfg(windows)]
+    if exe {
+        return replace_exe(&tmp, dest);
+    }
     #[cfg(not(unix))]
     let _ = exe;
     fs::rename(&tmp, dest)
+}
+
+/// Windows does not replace a program that runs (an open chat runs the helper), but it lets it be renamed: the
+/// old one moves aside, beside `dest`, and goes at the next install once nothing runs it.
+#[cfg(windows)]
+fn replace_exe(tmp: &Path, dest: &Path) -> std::io::Result<()> {
+    let aside: Vec<PathBuf> = (0..10)
+        .map(|n| {
+            let mut p = dest.as_os_str().to_owned();
+            p.push(format!(".flockbook-old-{n}"));
+            PathBuf::from(p)
+        })
+        .collect();
+    for p in &aside {
+        let _ = fs::remove_file(p);
+    }
+    let Err(e) = fs::rename(tmp, dest) else { return Ok(()) };
+    let Some(old) = aside.iter().find(|p| !p.exists()) else { return Err(e) };
+    fs::rename(dest, old)?;
+    fs::rename(tmp, dest).inspect_err(|_| {
+        let _ = fs::rename(old, dest);
+    })
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_helper_that_runs_is_replaced_and_its_old_file_goes_at_the_next_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("flockbook-modfeed.exe");
+        let ping = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("PING.EXE");
+        fs::copy(ping, &dest).unwrap();
+        let mut running = std::process::Command::new(&dest).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let first = put(&dest, b"new", true);
+        let alive = running.try_wait().unwrap().is_none();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        first.unwrap();
+        assert!(alive, "the old helper kept running");
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2, "the old one is moved aside");
+        put(&dest, b"newer", true).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"newer");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "nothing is left of the old one");
+    }
 }
 
 fn rel_of(p: &Path, base: &Path) -> String {
@@ -359,7 +417,11 @@ pub fn run(args: &[String]) -> i32 {
         lines.extend(clash.iter().map(|r| format!("  {r}")));
         lines.push("Nothing was written. Move or rename them, then run this again.".into());
         lines.push("Or run it again with --backup: they are moved to flockbook/backup/ first, to compare or put back.".into());
-        lines.push("(In the one-line install, put -s -- --backup after sh.)".into());
+        lines.push(if cfg!(windows) {
+            format!("(In one line: powershell -c \"& ([scriptblock]::Create((irm {RELEASES}/latest/download/install.ps1))) --backup\".)")
+        } else {
+            "(In the one-line install, put -s -- --backup after sh.)".into()
+        });
         return stop(&lines);
     }
     // --backup: the person's files go to flockbook/backup/<time>/, under the same paths, before anything is written.
@@ -412,7 +474,7 @@ pub fn run(args: &[String]) -> i32 {
         },
     };
 
-    let bin_dest = home.join("flockbook").join("bin").join(if cfg!(windows) { "flockbook-modfeed.exe" } else { "flockbook-modfeed" });
+    let bin_dest = home.join("flockbook").join("bin").join(HELPER);
     let show = |v: &Value| v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
     println!("{}{}", if dry { "Dry run: would install into " } else { "Installing into " }, home.display());
     for rel in files.keys().filter(|r| !r.starts_with("mods/")) {
@@ -431,7 +493,7 @@ pub fn run(args: &[String]) -> i32 {
         println!("    kept your {section} {key} = {} (Flockbook uses it for {})", show(theirs), show(cmd));
     }
     if let Some(h) = &helper {
-        println!("  flockbook/bin/flockbook-modfeed (from {h})");
+        println!("  flockbook/bin/{HELPER} (from {h})");
     }
     if let Some((list, _)) = &remote {
         for r in list {
@@ -501,7 +563,11 @@ pub fn run(args: &[String]) -> i32 {
         let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "flockbook-modfeed".into());
         println!("The helper flockbook-modfeed is not installed; the chat stays empty without it.");
         println!("This program is one: run this again with --helper {me}");
-        println!("or get it from {RELEASES} (Flockbook-herdr-mod-<version>.zip, bin/flockbook-modfeed).");
+        if cfg!(windows) {
+            println!("or get it from {RELEASES} (flockbook-modfeed-x86_64-pc-windows-msvc.exe).");
+        } else {
+            println!("or get it from {RELEASES} (Flockbook-herdr-mod-<version>.zip, bin/flockbook-modfeed).");
+        }
     }
 
     let _ = std::io::stdout().flush();
@@ -534,9 +600,9 @@ fn install_helper_only(home: &Path, helper: Option<&str>, remote: Option<&str>, 
             Err(e) => return stop(&[e, "Nothing was written.".into()]),
         },
     };
-    let bin_dest = home.join("flockbook").join("bin").join(if cfg!(windows) { "flockbook-modfeed.exe" } else { "flockbook-modfeed" });
+    let bin_dest = home.join("flockbook").join("bin").join(HELPER);
     println!("{}{} (the helper only)", if dry { "Dry run: would install into " } else { "Installing into " }, home.display());
-    println!("  flockbook/bin/flockbook-modfeed (from {helper})");
+    println!("  flockbook/bin/{HELPER} (from {helper})");
     if let Some((list, _)) = &remote {
         for r in list {
             println!("  flockbook/remote/{}/flockbook-modfeed", r.target);

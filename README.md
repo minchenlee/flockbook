@@ -46,6 +46,12 @@ The agent follows Herdr's own steps for shared layouts. It reads [`herdr-app/REC
 curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh
 ```
 
+On Windows, in PowerShell or cmd:
+
+```powershell
+powershell -c "irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex"
+```
+
 Then, in the Herdr app, run `layout.switch {"name": "flockbook"}`. `ctrl-shift-l` switches back to your own layout. To see the plan first, add `-s -- --dry-run` after `sh`; nothing is written. [Install](#install) has the other ways.
 
 For the Mac app, see [Flockbook for Mac](#flockbook-for-mac).
