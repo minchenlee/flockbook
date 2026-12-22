@@ -91,7 +91,7 @@ test("Needs you: the keyboard comes with the screen; arrows choose, 1 allows, En
   press("up"); v.cards.entry("t2").since = 0; press("enter");
   assert.deepEqual(log.run.find((r) => r[0] === "agent.focus"), ["agent.focus", { terminal: "t2" }]);
   assert.equal(press("1", { platform: true }), false, "⌘1 stays the tab key");
-  assert.match(textOf(byId(el(), "needs-list")), /Needs you · 2/);
+  assert.match(textOf(byId(el(), "needs-list")), /Needs you 2 /);
 });
 test("Needs you: answered, the next one takes its place, and a key pressed right then does not answer it", async () => {
   const { v, cx, press } = needsRig();

@@ -7,6 +7,7 @@ import { v_flex, h_flex, Textarea, TextareaState } from "gpui-base";
 import { shared, setShared, agents } from "herdr";
 import { icon, openTerminal, KEY_TERM } from "./state.js";
 import * as sidecar from "./sidecar.js";
+import { alpha, chosen, well, button as uiButton, keycap, keyHints, on as onColor, tile } from "./ui.js";
 
 export const CARD_MS = 1500;
 const KEY_FULL = "flockbook.card.full"; // { address, card }: that full card
@@ -223,20 +224,22 @@ export class Cards {
     const e = this.byAgent.get(address);
     const c = e?.card;
     if (!c && !e?.note) return null;
-    const button = (bid, label, primary, action, off = false) => div().id(`${id}-${bid}`).h(30).px(14).flex().items_center().rounded(8).text_size(13)
-      .bg(off ? t.chrome : primary ? t.accent : t.chrome).text_color(off ? t.dim : primary ? t.background : t.foreground)
-      .border(1).border_color(primary && !off ? t.accent : t.border)
-      .when(!off, (el) => el.hover((s) => s.opacity(0.9)).on_click((_e, cx) => cx.spawn((cx) => action(cx))))
-      .child(label);
-    const box = v_flex().id(id).w_full().max_w(800).p(14).gap(10).rounded(14).bg(t.raised);
+    const button = (bid, label, primary, action, off = false, key = null) =>
+      uiButton(t, `${id}-${bid}`, label, (cx) => cx.spawn((cx) => action(cx)), { kind: primary ? "primary" : "plain", off, key });
+    const box = v_flex().id(id).w_full().max_w(800).p(16).gap(14).rounded(14).bg(t.raised).shadow_sm();
     if (this.focus) box.track_focus(this.focus)
       .on_mouse_down("left", () => this.focus.focus())
       .on_key_down((ev, cx) => { if (this.key_down(ev, cx, address)) cx.stop_propagation(); });
-    const hint = (n) => div().size(18).flex_none().rounded(5).border(1).border_color(t.border).flex().items_center().justify_center()
-      .text_size(10.5).text_color(t.muted).child(String(n));
-    const head = (text) => h_flex().gap(8).items_center()
-      .child(div().size(8).flex_none().rounded(4).bg(t.blocked))
-      .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(text));
+    // What waits: an orange tile (a command, a question), what it is, and a quiet line under it.
+    const head = (glyph, text, sub = null) => h_flex().flex_1().min_w(0).gap(12).items_center()
+      .child(tile(t, glyph, { size: 32, color: t.blocked }))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().text_size(14).font_semibold().text_color(t.foreground).child(text))
+        .when(Boolean(sub), (el) => el.child(div().text_size(12).text_color(t.muted).child(sub))));
+    // An option's mark: a ring with a dot (one choice) or a box with a check (several).
+    const mark = (on, multi) => div().size(16).flex_none().rounded(multi ? 5 : 8).flex().items_center().justify_center()
+      .border(1).border_color(on ? t.accent : t.dim).when(on, (el) => el.bg(t.accent)
+        .child(multi ? svg(icon("check")).size(11).text_color(onColor(t.accent, t)) : div().size(6).rounded(3).bg(onColor(t.accent, t))));
     // The terminal window for this agent (one at a time: an open one closes first).
     const toTerminal = async () => {
       const a = (agents() ?? []).find((x) => x.address === address) ?? { address };
@@ -247,7 +250,7 @@ export class Cards {
 
     if (!c) {
       return box
-        .child(head("The agent waits in the terminal"))
+        .child(h_flex().child(head("terminal", "The agent waits in the terminal")))
         .child(tail())
         .child(h_flex().gap(10).items_center()
           .child(div().flex_1())
@@ -255,14 +258,14 @@ export class Cards {
     }
 
     if (c.kind === "approval") {
-      box.child(head(c.title || (c.tool ? `${c.tool} wants to run` : "Approval needed")));
-      if (c.command) box.child(div().id(`${id}-command`).max_h(140).overflow_y_scrollbar().px(10).py(8).rounded(8).bg(t.background)
+      box.child(h_flex().child(head(c.command ? "terminal" : "shield", c.title || (c.tool ? `${c.tool} wants to run` : "Approval needed"))));
+      if (c.command) box.child(div().id(`${id}-command`).max_h(140).overflow_y_scrollbar().px(12).py(10).rounded(10).bg(well(t)).border(1).border_color(t.border)
         .text_size(12.5).font_family("Menlo").text_color(t.foreground).child(c.command));
       // Answered and still drawn (the agent has not moved on, or hc still holds the key): no second answer.
       const off = e.sending || c.answered === true;
       box.child(h_flex().gap(8).items_center()
-        .child(button("allow", e.sending ? "Sending…" : "1  Allow once", true, (cx) => this.approve(cx, address, true), off))
-        .child(button("deny", "2  Deny", false, (cx) => this.approve(cx, address, false), off))
+        .child(button("allow", e.sending ? "Sending…" : "Allow once", true, (cx) => this.approve(cx, address, true), off, e.sending ? null : 1))
+        .child(button("deny", "Deny", false, (cx) => this.approve(cx, address, false), off, 2))
         .when(c.answered === true, (el) => el.child(div().text_size(12).text_color(t.muted).child("Answer sent. Waiting for the agent."))));
       const n = tail(); if (n) box.child(n);
       return box;
@@ -272,9 +275,9 @@ export class Cards {
     // One question at a time, as in Flockbook: "Question 1 of 2", Back and Next, Send on the last.
     const count = q.questions.length, step = Math.min(e.step ?? 0, Math.max(0, count - 1));
     box.child(h_flex().gap(10).items_center()
-      .child(head(count > 1 ? `The agent asks · question ${step + 1} of ${count}` : "The agent asks"))
-      .when(count > 1, (el) => el.child(div().flex_1()).child(h_flex().gap(5).children(q.questions.map((_x, i) =>
-        div().id(`${id}-dot-${i}`).size(7).rounded(4).bg(i === step ? t.accent : answered(e, i) ? t.muted : t.border)
+      .child(head("question", "The agent asks", count > 1 ? `Question ${step + 1} of ${count}` : null))
+      .when(count > 1, (el) => el.child(h_flex().gap(5).children(q.questions.map((_x, i) =>
+        div().id(`${id}-dot-${i}`).w(i === step ? 16 : 7).h(7).rounded(4).bg(i === step ? t.accent : answered(e, i) ? t.muted : t.border)
           .on_click((_ev, cx) => { e.step = i; cx.notify(); }))))));
     q.questions.forEach((qq, qi) => {
       if (qi !== step) return;
@@ -282,19 +285,21 @@ export class Cards {
       const claude = q.agent === "claude";
       const own = Boolean((e.others.get(qi) ?? "").trim());
       const sec = v_flex().gap(6);
-      if (qq.header) sec.child(div().text_size(11.5).text_color(t.muted).child(qq.header));
-      sec.child(div().text_size(13.5).text_color(t.foreground).child(qq.text || ""));
+      sec.child(v_flex().gap(2).pb(4)
+        .when(Boolean(qq.header), (el) => el.child(div().text_size(11.5).font_weight(500).text_color(t.muted).child(qq.header)))
+        .child(div().text_size(14).font_weight(500).text_color(t.foreground).child(qq.text || "")));
       (qq.options ?? []).forEach((o, oi) => {
         const on = picks.has(oi) && (Boolean(qq.multi) || !claude || !own);
-        sec.child(h_flex().id(`${id}-q${qi}-o${oi}`).px(10).py(7).gap(10).items_center().rounded(8)
-          .bg(on ? t.selected : t.background).border(1).border_color(on ? t.accent : t.border).hover((s) => s.bg(on ? t.selected : t.hover))
+        sec.child(h_flex().id(`${id}-q${qi}-o${oi}`).px(12).py(8).gap(12).items_center().rounded(10)
+          .bg(on ? chosen(t) : well(t)).border(1).border_color(on ? t.accent : t.border).hover((s) => s.bg(on ? chosen(t) : t.hover))
           .on_click((_e, cx) => { this.pick(e, q.questions, qi, oi); cx.notify(); })
-          .child(div().size(14).flex_none().rounded(qq.multi ? 3 : 7).border(1).border_color(on ? t.accent : t.muted).bg(on ? t.accent : t.background))
+          .child(mark(on, qq.multi))
           .child(v_flex().flex_1().min_w(0)
-            .child(h_flex().gap(6).child(div().text_size(13).text_color(t.foreground).child(o.label || ""))
-              .when(Boolean(o.recommended), (el) => el.child(div().text_size(11).text_color(t.accent).child("Recommended"))))
+            .child(h_flex().gap(8).items_center().child(div().text_size(13).font_weight(500).text_color(t.foreground).child(o.label || ""))
+              .when(Boolean(o.recommended), (el) => el.child(div().h(17).px(6).flex().items_center().flex_none().rounded(5).text_size(10.5).font_weight(500)
+                .bg(alpha(t.accent, 0.16)).text_color(t.accent).child("Recommended"))))
             .when(Boolean(o.detail), (el) => el.child(div().text_size(12).text_color(t.muted).child(o.detail))))
-          .when(oi < 9, (el) => el.child(hint(oi + 1))));
+          .when(oi < 9, (el) => el.child(keycap(t, oi + 1))));
       });
       // The boxes are shared by every card; fill them with this card's text when it is shown.
       const input = this.others[qi];
@@ -302,12 +307,12 @@ export class Cards {
       // Own answer: a row like the options. Clicks and keys stay in the text box: the card would
       // take the focus on a press and read 1-9 and Enter as picks.
       const keep = (_ev, cx) => cx.stop_propagation();
-      if (input) sec.child(h_flex().id(`${id}-q${qi}-other`).px(10).py(7).gap(10).items_center().rounded(8)
-        .bg(own ? t.selected : t.background).border(1).border_color(own ? t.accent : t.border)
+      if (input) sec.child(h_flex().id(`${id}-q${qi}-other`).px(12).py(8).gap(12).items_center().rounded(10)
+        .bg(own ? chosen(t) : well(t)).border(1).border_color(own ? t.accent : t.border)
         .on_mouse_down("left", keep).on_key_down(keep)
-        .child(div().size(14).flex_none().rounded(qq.multi ? 3 : 7).border(1).border_color(own ? t.accent : t.muted).bg(own ? t.accent : t.background))
+        .child(mark(own, qq.multi))
         .child(div().flex_1().min_w(0).child(Textarea.new(input).w_full().text_size(13)))
-        .when((qq.options ?? []).length < 9, (el) => el.child(hint((qq.options ?? []).length + 1))));
+        .when((qq.options ?? []).length < 9, (el) => el.child(keycap(t, (qq.options ?? []).length + 1))));
       box.child(sec);
     });
     // The terminal's review screen could not show these answers: `answer` would refuse, so Send is off from the start.
@@ -325,7 +330,7 @@ export class Cards {
       const last = step >= count - 1;
       // The hint on the left; Back, then Next or Send answer at the right end.
       box.child(h_flex().gap(10).items_center()
-        .child(div().text_size(12).text_color(t.dim).child(count ? `1-9 picks · Enter ${last ? "sends" : "goes on"}` : ""))
+        .child(count ? keyHints(t, [[["1-9"], "picks"], [["↩"], last ? "sends" : "goes on"]]) : div())
         .child(div().flex_1())
         .when(step > 0, (el) => el.child(button("back", "Back", false, async (cx) => { e.step = step - 1; cx.notify(); })))
         .child(last

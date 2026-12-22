@@ -64,6 +64,8 @@ curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/inst
 | `⌘B` | 顯示或隱藏側邊欄 |
 | `⌘K` | 指令面板 |
 | `⌘⇧I` | Needs you |
+| `⌘J` | 前往下一個在等你的 agent |
+| `⌘.` | 停止 agent 的這一輪 |
 | `⌘⇧\` | Overview |
 | `⌘⇧H` | History（需開啟 History 設定） |
 | `⌘⇧R` | Resources |

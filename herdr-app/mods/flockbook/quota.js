@@ -7,6 +7,7 @@ import { shared, setShared, notify, theme, props, openOverlay, closeOverlay } fr
 import * as sidecar from "./sidecar.js";
 import { setting, setSetting } from "./config.js";
 import { icon } from "./state.js";
+import { fill, on as onColor } from "./ui.js";
 
 export const KEY_QUOTA = "flockbook.quota";        // { on, by: { agent: quota line }, got }: `got` is when it came (ms)
 const KEY_AT = "flockbook.quota.at";               // when a copy of this mod last asked (ms): the copies take turns
@@ -173,7 +174,7 @@ export function pinnedLine(agent) {
 }
 
 // The bar's width in px: what the card's width leaves beside the label, the number and the time (a mod sets widths in px).
-const CARD_W = 300, BAR_W = 118, LEGEND_H = 18, TURN_ON_H = 52;
+const CARD_W = 300, BAR_W = 114, LEGEND_H = 18, TURN_ON_H = 52;
 // Claude Code without Flockbook's status line: the card offers to turn it on (the helper's `statusline on`).
 export const canTurnOn = (l) => l?.agent === "claude" && l.why === "statusline-off" && !l.windows?.length;
 const KEY_TURNING = "flockbook.quota.turning";      // { busy, error, done }: the card's Turn on
@@ -241,14 +242,14 @@ export class QuotaCard {
     const t = theme(), now = Date.now(), pin = setting("quota_pin");
     const bar = (id, w, old) => h_flex().id(id).h(22).gap(8).items_center().tooltip(windowTip(w))
       .child(div().w(22).flex_none().text_size(11.5).text_color(t.muted).child(w.label))
-      .child(div().w(BAR_W).flex_none().h(5).rounded(3).bg(t.border).relative()
+      .child(div().w(BAR_W).flex_none().h(5).rounded(3).bg(fill(t, 3)).relative()
         .child(div().absolute().left(0).top(0).h(5).w(Math.round(BAR_W * Math.max(0, Math.min(100, w.left)) / 100)).rounded(3).bg(w.left < 20 ? t.blocked : old ? t.muted : t.foreground)))
       .child(div().w(58).flex_none().text_size(11.5).text_color(w.left < 20 ? t.blocked : t.foreground).child(`${w.left}% left`))
       .child(div().w(54).flex_none().text_size(11).text_color(t.muted).child(w.resets_in ?? ""));
     const pinTip = (on, value) => (value === "auto" ? (on ? "The top bar shows the account of the agent on screen" : "Make the top bar show the account of the agent on screen")
       : on ? "The top bar always shows this account" : "Always show this account in the top bar");
-    const pinButton = (id, on, value) => div().id(id).tooltip(pinTip(on, value)).h(20).px(8).flex().items_center().rounded(10).text_size(11)
-      .text_color(on ? t.background : t.muted).bg(on ? t.accent : t.chrome).border(1).border_color(on ? t.accent : t.border)
+    const pinButton = (id, on, value) => div().id(id).tooltip(pinTip(on, value)).h(20).px(8).flex().items_center().rounded(6).text_size(11).font_weight(500)
+      .text_color(on ? onColor(t.accent, t) : t.muted).bg(on ? t.accent : fill(t, 2))
       .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
       .on_click((_e, cx) => this.pin(value, cx)).child(value === "auto" ? (on ? "Following" : "Follow") : on ? "Pinned" : "Pin");
     const block = (l) => {
@@ -265,8 +266,8 @@ export class QuotaCard {
         const st = shared(KEY_TURNING) ?? {};
         el.child(v_flex().id("quota-turn-on").h(TURN_ON_H).gap(4).justify_center()
           .child(h_flex().gap(8).items_center()
-            .child(div().id("quota-turn-on-btn").h(24).px(10).flex().items_center().rounded(12).text_size(11.5)
-              .text_color(t.background).bg(t.accent).when(!st.busy, (b) => b.hover((x) => x.opacity(0.85)))
+            .child(div().id("quota-turn-on-btn").h(24).px(10).flex().items_center().rounded(7).text_size(12).font_weight(500)
+              .text_color(onColor(t.accent, t)).bg(t.accent).when(!st.busy, (b) => b.hover((x) => x.opacity(0.85)))
               .tooltip("Puts Flockbook's status line in Claude Code's settings (~/.claude/settings.json, a backup first). Your own status line still shows.")
               .on_click((_e, cx) => cx?.spawn?.((cx) => turnOnStatusLine(cx))).child(st.busy ? "Turning on…" : "Turn on"))
             .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child("Your own status line stays")))
@@ -280,7 +281,7 @@ export class QuotaCard {
       return el;
     };
     const lines = quotaLines();
-    return v_flex().id("quota-card").size_full().px(12).pt(12).pb(8)
+    return v_flex().id("quota-card").size_full().px(14).pt(12).pb(8)
       .child(h_flex().h(30).items_center()
         .child(div().flex_1().text_size(13.5).font_semibold().text_color(t.foreground).child("Usage left"))
         .child(div().text_size(11).text_color(t.muted).child("as each provider reports it")))

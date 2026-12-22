@@ -64,6 +64,8 @@ La instalación nunca sobrescribe lo que tienes: si ya hay un layout, un mod o u
 | `⌘B` | Mostrar u ocultar la barra lateral |
 | `⌘K` | Paleta de comandos |
 | `⌘⇧I` | Needs you |
+| `⌘J` | Ir al siguiente agente que te espera |
+| `⌘.` | Detener el turno del agente |
 | `⌘⇧\` | Overview |
 | `⌘⇧H` | History (con el ajuste History activado) |
 | `⌘⇧R` | Resources |

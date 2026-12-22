@@ -13,6 +13,7 @@ import { icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp, showScreen, 
 import { startTop, BAR_H } from "./top.js";
 import { markdownView, MARK } from "./mdblocks.js";
 import { bubbleWidth, bubbleTextWidth, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, CHIP_H, IMAGES_FS } from "./metrics.js";
+import { button as uiButton, emptyScreen, fill, keycap } from "./ui.js";
 
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 // Each agent's mark in the list: a letter on its own colour.
@@ -379,17 +380,17 @@ export class HistoryView {
     const n = this.shown().length;
     const count = searching ? (this.found?.sessions && this.foundFor(this.input.value().trim()) ? `${n} found` : "")
       : this.more ? `Newest ${n}` : n === 1 ? "1 conversation" : `${n} conversations`;
-    const seg = (id, label, on, tip, act) => div().id(id).tooltip(tip).h(24).px(10).flex().items_center().rounded(6).text_size(12).flex_none()
+    const seg = (id, label, on, tip, act) => div().id(id).tooltip(tip).h(24).px(10).flex().items_center().rounded(7).text_size(12).flex_none()
       .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
       .on_click((_e, cx) => act(cx)).child(label);
     // An agent's mark: a gray monogram chip, as a space has in the sidebar (gray first: colour is for state only).
     const badge = (agent) => div().size(22).flex_none().flex().items_center().justify_center().rounded(6).text_size(10.5).font_semibold()
-      .bg(t.raised).border(1).border_color(t.border).text_color(t.muted).tooltip(NAMES[agent] ?? agent)
+      .bg(fill(t, 3)).text_color(t.muted).tooltip(NAMES[agent] ?? agent)
       .child(agent === "claude" ? "C" : agent === "codex" ? "X" : "?");
     const row = (s) => {
       const open = openTabOf(s, this.open), m = s.match ? snippetParts(s.match, words) : null;
-      return h_flex().id(`hist-${s.agent}-${s.id}`).h(s.match ? MATCH_ROW_H : ROW_H).px(8).gap(10).items_start().pt(s.match ? 6 : 7).rounded(6).flex_none()
+      return h_flex().id(`hist-${s.agent}-${s.id}`).h(s.match ? MATCH_ROW_H : ROW_H).px(8).gap(10).items_start().pt(s.match ? 6 : 7).rounded(8).flex_none()
         .when(cur?.path === s.path, (el) => el.bg(t.selected))
         .when(cur?.path !== s.path, (el) => el.hover((x) => x.bg(t.hover)))
         .child(div().flex_none().child(badge(s.agent)))
@@ -398,8 +399,8 @@ export class HistoryView {
             .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(titleOf(s)))
             .child(div().flex_none().text_size(11).text_color(t.dim ?? t.muted).child(timeOf(s.at))))
           .child(h_flex().gap(6).items_center()
-            .when(Boolean(open), (el) => el.child(div().id(`hist-open-${s.agent}-${s.id}`).flex_none().h(16).px(5).flex().items_center().rounded(8)
-              .bg(t.raised).border(1).border_color(t.border).text_size(10.5).font_semibold().text_color(t.muted).tooltip("Running in a tab now").child("Open")))
+            .when(Boolean(open), (el) => el.child(div().id(`hist-open-${s.agent}-${s.id}`).flex_none().h(16).px(5).flex().items_center().rounded(5)
+              .bg(fill(t, 3)).text_size(10.5).font_semibold().text_color(t.muted).tooltip("Running in a tab now").child("Open")))
             .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).tooltip(s.cwd ?? "")
               .child([projectName(s.cwd) || "no folder", s.branch].filter(Boolean).join(" · "))))
           .when(Boolean(m), (el) => el.child(h_flex().id(`hist-match-${s.agent}-${s.id}`).min_w(0).overflow_hidden().text_size(11.5).text_color(t.foreground)
@@ -412,7 +413,7 @@ export class HistoryView {
       ? div().id(`hist-day-${r.day}`).h(HEAD_H).px(8).pb(4).flex().items_end().flex_none().text_size(10.5).font_semibold().text_color(t.dim ?? t.muted).child(String(r.day).toUpperCase())
       : r.kind === "fold"
         // One gray row, as done and idle agents fold on Overview.
-        ? h_flex().id(`hist-fold-${r.day}`).h(FOLD_H - 4).mt(2).px(8).gap(10).items_center().rounded(6).bg(t.raised).text_size(12.5).text_color(t.muted)
+        ? h_flex().id(`hist-fold-${r.day}`).h(FOLD_H - 4).mt(2).px(8).gap(10).items_center().rounded(8).bg(fill(t, 1)).text_size(12.5).text_color(t.muted)
           .tooltip("Runs no one sat at: claude -p, the Agent SDK, codex exec. A search finds them too.")
           .hover((x) => x.text_color(t.foreground))
           .child(div().w(22).flex_none().flex().justify_center().child(svg(icon(r.open ? "chevron-down" : "chevron-right")).size(12)))
@@ -421,7 +422,7 @@ export class HistoryView {
           ? div().id("hist-older").h(MORE_H - 8).mt(4).flex().items_center().justify_center().rounded(6).text_size(12.5).text_color(t.accent)
             .hover((x) => x.bg(t.hover)).child(`Show ${PAGE} older`)
           : row(r.s);
-    const searchBox = h_flex().h(30).px(10).gap(8).items_center().rounded(6).bg(t.raised).border(1).border_color(t.border)
+    const searchBox = h_flex().h(32).px(10).gap(8).items_center().rounded(8).bg(fill(t, 2))
       .child(svg(icon("search")).size(13).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().text_size(13).text_color(t.foreground)))
       .when(searching, (el) => el.child(div().id("hist-clear").tooltip("Clear the search (Esc)").size(18).flex_none().flex().items_center().justify_center().rounded(4)
@@ -464,8 +465,7 @@ export class HistoryView {
       // The keys as keycaps.
       .child(h_flex().id("hist-keys").h(30).px(14).gap(4).items_center().flex_none().border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
         .children([[["↑", "↓"], "pick"], [["↩"], "resume"], [["⌘", "↩"], "fork"], [["esc"], "back"]].flatMap(([keys, what], i) => [
-          ...keys.map((k) => div().h(18).min_w(18).px(4).flex().items_center().justify_center().flex_none().rounded(5)
-            .bg(t.raised).border(1).border_color(t.border).text_size(10.5).child(k)),
+          ...keys.map((k) => keycap(t, k)),
           div().flex_none().pr(i < 3 ? 8 : 0).child(what)])));
   }
 
@@ -482,9 +482,7 @@ export class HistoryView {
     const where = shortFolder(s.cwd) || "the same folder";
     const pinned = this.pins.some((x) => x.path === s.path);
     const info = p?.info;
-    const button = (id, label, act, strong = false, tip = null) => div().id(id).when(Boolean(tip), (el) => el.tooltip(tip)).h(28).px(12).flex().items_center().rounded(6).text_size(12.5).flex_none()
-      .text_color(strong ? t.background : t.foreground).bg(strong ? t.accent : t.chrome).border(1).border_color(strong ? t.accent : t.border)
-      .hover((x) => x.opacity(0.85)).on_click((_e, cx) => act(cx)).child(label);
+    const button = (id, label, act, strong = false, tip = null) => uiButton(t, id, label, act, { kind: strong ? "primary" : "plain", tip });
     const textWidth = Math.min(TEXT_W, Math.max(240, (this.width || 1100) - LIST_W - 48));
     const turns = p?.turns ?? [];
     // Every place a word is, [message, which one in it], in order: "n of m" counts these, ▲▼ step through them.
@@ -503,7 +501,7 @@ export class HistoryView {
     const turn = (m, i) => div().id(`hist-turn-${i}`).w_full().max_w(TEXT_W).py(8)
       .when(i === cur && m.role !== "user", (el) => el.px(8).mx(-8).rounded(12).border(1).border_color(t.accent))
       .child(m.role === "user"
-        ? h_flex().w_full().justify_end().child(v_flex().max_w(bubbleWidth(textWidth)).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).gap(BUBBLE_GAP).rounded(16).bg(t.raised).text_color(t.foreground)
+        ? h_flex().w_full().justify_end().child(v_flex().max_w(bubbleWidth(textWidth)).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).gap(BUBBLE_GAP).rounded(18).bg(fill(t, 2)).text_color(t.foreground)
           .when(i === cur, (el) => el.border(1).border_color(t.accent))
           .when(Boolean(textOf(m)), (el) => el.child(markdownView(`${mdKey}u${i}`, textOf(m), t, bubbleTextWidth(textWidth), PREVIEW_K, null, marksOf(m, i))))
           .when(imagesOut(m.text).images > 0, (el) => el.child(div().text_size(IMAGES_FS).text_color(t.muted)
@@ -523,15 +521,15 @@ export class HistoryView {
         .child(div().id("hist-title").max_w(TEXT_W + 120).text_size(17).font_semibold().text_color(t.foreground).child(titleOf(s)))
         .child(div().id("hist-meta").truncate().text_size(12).text_color(t.muted).tooltip(s.cwd ?? "").child(meta.join(" · ")))
         .when(chips.length > 0, (el) => el.child(h_flex().id("hist-chips").gap(6).children(chips.map(([ic, c]) => h_flex().h(CHIP_H - 2).px(10).gap(6).items_center().rounded(14)
-          .bg(t.chrome).border(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(svg(icon(ic)).size(13).flex_none()).child(c)))))
-        .child(h_flex().pt(4).gap(8).items_center()
+          .bg(fill(t, 2)).text_size(12.5).text_color(t.muted).child(svg(icon(ic)).size(13).flex_none()).child(c)))))
+        .child(h_flex().pt(6).gap(8).items_center()
           // Open in a tab now: go there. Resume would start a second agent writing the same conversation.
           .when(Boolean(open), (el) => el.child(button("hist-goto", `Go to tab “${open.name}”`, () => openTab(open.space, open.tab), true, "This conversation is open in that tab now (Enter)")))
           .when(Boolean(s.resume) && !open, (el) => el.child(button("hist-resume", "Resume in a new tab", () => openIn(s, s.resume), true, `Opens a new tab in ${where} and runs: ${(s.resume ?? []).join(" ")} (Enter)`)))
           .when(Boolean(s.fork), (el) => el.child(button("hist-fork", "Fork", () => openIn(s, s.fork), false, "A new conversation that starts from this one, in a new tab. This one stays as it is. (⌘Enter)")))
           .child(button("hist-copy", copied ? "Copied" : "Copy ID", (cx) => this.copy(s, cx), false, "Copies this conversation's id, to resume it yourself in a terminal with the agent's own command"))
           .child(button("hist-pin", pinned ? "Unpin" : "Pin", (cx) => cx?.spawn?.((cx) => this.togglePin(s, cx)), false, pinned ? "Take it off the top of the list" : "Keep it at the top of the list"))))
-      .when(Boolean(q) && Boolean(p?.turns), (el) => el.child(h_flex().id("hist-hits").h(32).px(24).gap(10).items_center().flex_none().border_b(1).border_color(t.border).bg(t.raised).text_size(12).text_color(t.muted)
+      .when(Boolean(q) && Boolean(p?.turns), (el) => el.child(h_flex().id("hist-hits").h(32).px(24).gap(10).items_center().flex_none().border_b(1).border_color(t.border).bg(fill(t, 1)).text_size(12).text_color(t.muted)
         .child(div().text_color(t.foreground).child(hits.length ? `${hitAt + 1} of ${hits.length} ${hits.length === 1 ? "match" : "matches"} for “${this.input.value().trim()}”` : `No message here has “${this.input.value().trim()}”`))
         .when(hits.length > 1, (x) => x
           .child(div().id("hist-hit-prev").tooltip("The match before").size(20).flex().items_center().justify_center().rounded(4).hover((y) => y.bg(t.hover)).on_click((_e, cx) => step(-1, cx)).child(svg(icon("chevron-up")).size(13).text_color(t.muted)))
@@ -563,7 +561,7 @@ export class HistoryView {
         else if (k === "up" || k === "arrowup") { cx.stop_propagation?.(); this.move(-1, cx); }
         else if (k === "enter" && (m.platform || m.cmd)) { cx.stop_propagation?.(); this.forkedAt = Date.now(); this.fork(cx); }
       }))
-      .when(off, (el) => el.child(div().p(32).text_size(13).text_color(t.muted).child("History is off. To turn it on: Flockbook settings, History.")))
+      .when(off, (el) => el.child(emptyScreen(t, { name: "history", title: "History is off", line: "To turn it on: Flockbook settings, History." })))
       .when(!off, (el) => el.child(this.list(t)).child(this.detail(t, cx)));
   }
 }

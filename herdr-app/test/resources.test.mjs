@@ -570,16 +570,16 @@ test("the window open or closed: the rendered chat is the same, and the input ke
   // The input's own sizes: INPUT_GUESS is about this input. A change here (more padding, a taller row) must
   // measure the input again and check INPUT_GUESS.
   assert.deepEqual(geo(byId((await chatTree()).root, "composer-size")), [
-    "composer-size/composer px=16 pt=6 pb=14 gap=6",
+    "composer-size/composer px=16 pt=10 pb=14 gap=8",
     "composer-size/composer/tags gap=5 max_w=800",
-    "composer-size/composer/tags/h px=8 h=22 gap=4 border=1",
+    "composer-size/composer/tags/h px=8 h=22 gap=5",
     "composer-size/composer/tags/h/div max_w=220",
-    "composer-size/composer/box px=12 pt=10 pb=8 gap=6 border=1 max_w=800",
+    "composer-size/composer/box px=12 pt=12 pb=10 gap=8 border=1 max_w=800",
     "composer-size/composer/box/h gap=8",
     "composer-size/composer/box/h/attach size=28",
     "composer-size/composer/box/h/attach/svg size=15",
-    "composer-size/composer/box/h/send size=28",
-    "composer-size/composer/box/h/send/svg size=14",
+    "composer-size/composer/box/h/send size=30",
+    "composer-size/composer/box/h/send/svg size=15",
   ]);
 });
 

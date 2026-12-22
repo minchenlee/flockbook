@@ -168,6 +168,9 @@ extension Workspace {
     var workingCount: Int { tabs.filter { $0.status == .working }.count }
 }
 
+/// "1 needs you", "3 need you".
+func needYouText(_ n: Int) -> String { n == 1 ? "1 needs you" : "\(n) need you" }
+
 func role(for agentName: String) -> (symbol: String, name: String) {
     switch agentName.split(separator: "-").last.map(String.init) ?? "" {
     case "orch": ("sparkles", "Orchestrator")

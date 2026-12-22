@@ -4,6 +4,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import * as sidecar from "./sidecar.js";
+import { fill } from "./ui.js";
 
 export const QUEUE_MS = 4000;     // how often the agent's own queue is asked for, while a message waits
 export const GONE_MS = 20000;     // a message neither in the log nor in the queue is not shown longer than this
@@ -79,6 +80,6 @@ const SAYS = { sending: "Sending…", sent: "Sent", queued: "Queued · the agent
 export function outboxView(items, t, width) {
   return v_flex().id("outbox").w_full().gap(6).items_end()
     .children(items.map((m) => v_flex().id(`out-${m.id}`).max_w(Math.floor(width * 0.78)).gap(4).items_end()
-      .child(div().max_h(88).overflow_hidden().px(14).py(8).rounded(16).bg(t.raised).text_color(t.muted).text_size(14).child(m.text))
+      .child(div().max_h(88).overflow_hidden().px(14).py(8).rounded(18).bg(fill(t, 1)).text_color(t.muted).text_size(14).child(m.text))
       .child(h_flex().px(4).text_size(11.5).text_color(t.dim).child(SAYS[m.state]))));
 }

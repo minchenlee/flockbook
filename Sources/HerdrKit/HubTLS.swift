@@ -18,6 +18,9 @@ public enum HubTLS {
     public enum Failure: Error, Equatable {
         case openssl(String)
         case importFailed(Int32)
+        /// The import succeeded but gave no certificate with a key: the key's private number begins with a zero byte
+        /// (see `importableKey`).
+        case noIdentity
         /// An EC certificate with explicit curve parameters (not importable).
         case explicitCurve
     }
@@ -38,12 +41,20 @@ public enum HubTLS {
         // no way past; such names are left out.
         let san = names.compactMap { IPv4Address($0) != nil || IPv6Address($0) != nil ? "IP:\($0)" : isDNSName($0) ? "DNS:\($0)" : nil }
             .joined(separator: ",")
-        try openssl(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-                     "-pkeyopt", "ec_param_enc:named_curve", "-nodes",
-                     "-keyout", key.path, "-out", cert.path, "-days", "825", "-subj", "/CN=Flockbook hub"]
+        try Data(importableKey().pemRepresentation.utf8).write(to: key)
+        try lock([key])
+        try openssl(["req", "-x509", "-new", "-key", key.path, "-out", cert.path, "-days", "825", "-subj", "/CN=Flockbook hub"]
                     + (san.isEmpty ? [] : ["-addext", "subjectAltName=\(san)"]))
-        try lock([key, cert])
+        try lock([cert])
         return try fromPEM(cert: cert, key: key, into: dir)
+    }
+
+    /// A new P-256 key that survives the trip through the p12. The system openssl drops leading zero bytes of the
+    /// private number, and `SecPKCS12Import` then gives no identity: 1 key in 256. Such keys are passed over.
+    static func importableKey(_ make: () -> P256.Signing.PrivateKey = { P256.Signing.PrivateKey() }) -> P256.Signing.PrivateKey {
+        var key = make()
+        while key.rawRepresentation.first == 0 { key = make() }
+        return key
     }
 
     /// Bundles a PEM certificate and key into `dir` and loads it.
@@ -70,13 +81,13 @@ public enum HubTLS {
     }
 
     /// The identity stored in `dir`, or nil when there is none. Also nil when the stored certificate has a DNS name a
-    /// browser refuses (made by an older version), so the caller makes a new one.
+    /// browser refuses or a key that cannot be imported (both made by an older version), so the caller makes a new one.
     public static func load(from dir: URL) throws -> HubIdentity? {
         guard let data = try? Data(contentsOf: dir.appendingPathComponent(p12Name)) else { return nil }
         let cert = dir.appendingPathComponent("cert.pem")
         if FileManager.default.fileExists(atPath: cert.path), let text = try? openssl(["x509", "-in", cert.path, "-noout", "-text"]),
            !dnsNames(certText: text).allSatisfy(isDNSName) { return nil }
-        return try importP12(data)
+        do { return try importP12(data) } catch Failure.noIdentity { return nil }
     }
 
     /// The `DNS:` names in `openssl x509 -text` output (one per comma-separated entry).
@@ -90,8 +101,8 @@ public enum HubTLS {
         var items: CFArray?
         let opts: [String: Any] = [kSecImportExportPassphrase as String: p12Password, kSecImportToMemoryOnly as String: true]
         let status = SecPKCS12Import(data as CFData, opts as CFDictionary, &items)
-        guard status == errSecSuccess, let first = (items as? [[String: Any]])?.first,
-              let any = first[kSecImportItemIdentity as String] else { throw Failure.importFailed(status) }
+        guard status == errSecSuccess else { throw Failure.importFailed(status) }
+        guard let any = (items as? [[String: Any]])?.first?[kSecImportItemIdentity as String] else { throw Failure.noIdentity }
         let identity = any as! SecIdentity
         var cert: SecCertificate?
         guard SecIdentityCopyCertificate(identity, &cert) == errSecSuccess, let cert else { throw Failure.importFailed(-1) }

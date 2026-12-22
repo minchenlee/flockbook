@@ -64,6 +64,8 @@ curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/inst
 | `⌘B` | Показать или скрыть боковую панель |
 | `⌘K` | Палитра команд |
 | `⌘⇧I` | Needs you |
+| `⌘J` | К следующему агенту, который ждёт вас |
+| `⌘.` | Остановить ход агента |
 | `⌘⇧\` | Overview |
 | `⌘⇧H` | History (если включена настройка History) |
 | `⌘⇧R` | Resources |

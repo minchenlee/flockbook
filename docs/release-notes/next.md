@@ -20,8 +20,11 @@ One short line: what this release is about.
 - Herdr app mod: text you typed and did not send is still there after a restart, in the same conversation.
 - Herdr app mod: Needs you takes the keyboard when it opens (↑ ↓, 1-9, Enter), and stays on the agent you are at when another one starts to wait.
 - Herdr app mod: back on the chat from another screen, you can type or answer at once.
+- Mac app: phone access over your own network could fail to turn on, and stay that way, for about 1 Mac in 256 because of the certificate it made. A new certificate is made instead.
 
 ### ⚙️ Changes
 
 - History (Herdr mod): the list opens about 6 times faster and a search of every conversation is 2 to 6 times faster (measured on 1,000 logs, 0.9 GB).
 - Herdr app mod: ⌘K lists the tabs that wait for you first, then the ones you had open last, so ⌘K Enter goes back to the tab before.
+- Herdr app mod: a cleaner look on every screen. One set of buttons, keycaps and state marks; Overview puts what waits and what works in cards and the rest in quiet lines; approval and question cards, Needs you, Settings, the ⌘K palette and the empty screens are redrawn. The sidebar shows the three tabs that matter most, so one that waits for you is never behind the "+N".
+- Mac app: in the ⌘K palette and Search, each command has its own symbol and its keys show as keycaps; the palette has a line of key hints at its foot. Overview says how many tabs each section holds, leaves out zero counts, and lines the names up from card to card.

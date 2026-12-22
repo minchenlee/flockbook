@@ -168,7 +168,7 @@ export function phoneBody(t, owner, { seg, small, heading }) {
     .child(v_flex().flex_1().min_w(0).gap(2)
       .child(div().text_size(12.5).text_color(t.foreground).child("Tailscale login"))
       .child(note(`Only this account may open the page. Now: ${user}.`)))
-    .child(h_flex().id("phone-login").w(260).h(30).flex_none().px(10).items_center().rounded(6)
+    .child(h_flex().id("phone-login").w(260).h(30).flex_none().px(10).items_center().rounded(8)
       .bg(t.background).border(1).border_color(t.border).text_size(12).child(owner.loginInput())));
   body.child(h_flex().w_full().gap(12).items_center()
     .child(v_flex().flex_1().min_w(0).gap(2)

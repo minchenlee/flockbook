@@ -64,6 +64,8 @@ L'installation n'écrase jamais ce que vous avez : si un layout, un mod ou un th
 | `⌘B` | Afficher ou masquer la barre latérale |
 | `⌘K` | Palette de commandes |
 | `⌘⇧I` | Needs you |
+| `⌘J` | Aller à l'agent suivant qui vous attend |
+| `⌘.` | Arrêter le tour de l'agent |
 | `⌘⇧\` | Overview |
 | `⌘⇧H` | History (avec le réglage History activé) |
 | `⌘⇧R` | Resources |
