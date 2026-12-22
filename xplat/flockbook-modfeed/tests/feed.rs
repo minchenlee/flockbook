@@ -318,7 +318,7 @@ fn a_call_that_still_waits_after_the_page_stays_a_request() {
         page_rows(&o).iter().map(|r| r["k"].as_str().unwrap().to_string()).collect::<Vec<_>>()
     };
     let asks = ["user", "tools", "perm"];
-    assert_eq!(kinds(&[quiet.clone()]), asks, "only a line that is not chat follows");
+    assert_eq!(kinds(std::slice::from_ref(&quiet)), asks, "only a line that is not chat follows");
     assert_eq!(kinds(&vec![quiet.clone(); 40_000]), asks, "no answer as far as the page reads on");
     assert_eq!(kinds(&[tool("a3", 21, "c3", "git diff"), result("r3", 25, "c3")]), asks, "a call beside it is answered, it is not");
     assert_eq!(kinds(&[quiet.clone(), result("r2", 20, "c2")]), ["user", "tools"], "answered after a line that is not chat");
