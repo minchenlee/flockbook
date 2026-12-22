@@ -17,7 +17,7 @@ pub use embedded::{FILES, KEYS, KNOWN};
 const RELEASES: &str = "https://github.com/minchenlee/flockbook/releases";
 const HELP: &str = "\
 Installs the Flockbook layout, mod, themes, keys and helper into a herdr-app home.
-Usage: flockbook-modfeed install [--home <herdr-app home>] [--helper <flockbook-modfeed>] [--remote <folder>] [--backup] [--dry-run]
+Usage: flockbook-modfeed install [--home <herdr-app home>] [--helper <flockbook-modfeed>] [--remote <folder>] [--backup] [--dry-run] [--helper-only]
  - The home is --home, else $HERDR_APP_HOME, else ~/.config/herdr-app. With no HOME, give --home.
  - A keys.json, layout or theme that is a symlink stays one; the file it points to is written.
  - It never overwrites what you have: if a layout, mod or theme with the same name is there and
@@ -29,6 +29,8 @@ Usage: flockbook-modfeed install [--home <herdr-app home>] [--helper <flockbook-
    stays; with none there, it says where to get one.
  - --remote copies the helpers for other machines (<folder>/<target>/flockbook-modfeed, checked
    against <folder>/SHA256SUMS) to <home>/flockbook/remote/.
+ - --helper-only: only the helpers (--helper, --remote); no layout, mod, theme or key. For a Flockbook
+   mod from the gallery (Flockbook Resources and the others), which needs the helper but not the layout.
  - After copying it runs `herdr-app check` on the mod. --dry-run prints the plan and writes nothing.
  - What it installed (with hashes) is kept in <home>/flockbook/install.json, so a later install
    can update its own files. `flockbook-modfeed uninstall` removes them again.
@@ -278,6 +280,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut remote: Option<String> = None;
     let mut dry = false;
     let mut backup = false;
+    let mut helper_only = false;
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -310,6 +313,11 @@ pub fn run(args: &[String]) -> i32 {
                 i += 1;
                 continue;
             }
+            "--helper-only" => {
+                helper_only = true;
+                i += 1;
+                continue;
+            }
             "-h" | "--help" => {
                 print!("{HELP}");
                 return 0;
@@ -329,6 +337,9 @@ pub fn run(args: &[String]) -> i32 {
         if !Path::new(h).is_file() {
             return stop(&[format!("STOP: no helper at {h}")]);
         }
+    }
+    if helper_only {
+        return install_helper_only(&home, helper.as_deref(), remote.as_deref(), dry);
     }
     let marker_path = home.join("flockbook").join("install.json");
     let files: BTreeMap<&str, &[u8]> = FILES.iter().copied().collect();
@@ -507,4 +518,53 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
     }
+}
+
+/// `--helper-only`: the helper and the helpers for other machines, nothing else. install.json is not
+/// written: it lists the layout, mod and theme files an install put there, and this puts none.
+#[allow(clippy::print_stdout, reason = "the install command reports what it wrote to the person on stdout, as install does")]
+fn install_helper_only(home: &Path, helper: Option<&str>, remote: Option<&str>, dry: bool) -> i32 {
+    let Some(helper) = helper else {
+        return stop(&["STOP: --helper-only needs --helper <flockbook-modfeed>. Nothing was written.".into()]);
+    };
+    let remote = match remote {
+        None => None,
+        Some(dir) => match read_remote(Path::new(dir)) {
+            Ok(r) => Some(r),
+            Err(e) => return stop(&[e, "Nothing was written.".into()]),
+        },
+    };
+    let bin_dest = home.join("flockbook").join("bin").join(if cfg!(windows) { "flockbook-modfeed.exe" } else { "flockbook-modfeed" });
+    println!("{}{} (the helper only)", if dry { "Dry run: would install into " } else { "Installing into " }, home.display());
+    println!("  flockbook/bin/flockbook-modfeed (from {helper})");
+    if let Some((list, _)) = &remote {
+        for r in list {
+            println!("  flockbook/remote/{}/flockbook-modfeed", r.target);
+        }
+        println!("  flockbook/remote/SHA256SUMS");
+    }
+    if dry {
+        println!("Dry run: nothing was written.");
+        return 0;
+    }
+    let written = (|| -> std::io::Result<()> {
+        put(&bin_dest, &fs::read(helper)?, true)?;
+        if let Some((list, sums)) = &remote {
+            let dir = home.join("flockbook").join("remote");
+            for r in list {
+                put(&dir.join(&r.target).join("flockbook-modfeed"), &r.bytes, true)?;
+            }
+            put(&dir.join("SHA256SUMS"), sums, false)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = written {
+        return stop(&[format!("STOP: writing into {} failed: {e}", home.display())]);
+    }
+    let path = bin_dest.canonicalize().unwrap_or_else(|_| bin_dest.clone());
+    if let Some(m) = crate::phone::restart_after_install(&crate::phone::Env::from_process(), &path) {
+        println!("{m}");
+    }
+    println!("Installed the helper.");
+    0
 }

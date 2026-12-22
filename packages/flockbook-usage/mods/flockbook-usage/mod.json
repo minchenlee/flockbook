@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "overlay": { "kind": "popup", "width": 2, "height": 2 },
+  "palette": [
+    { "title": "Flockbook: Usage", "command": "mod.open", "args": { "name": "flockbook-usage" }, "words": "quota limit limits usage left claude codex 5h weekly plan rate" }
+  ]
+}

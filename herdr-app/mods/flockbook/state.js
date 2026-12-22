@@ -1,7 +1,8 @@
 // What every view agrees on: the agent shown in the chat, and the screen in the stack.
 // Kept in shared() so the copies of this mod (one per layout block) see the same value.
-import { notify, agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile, layout, window } from "herdr";
+import { notify, agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile, layout, window, props } from "herdr";
 import { loadConfig, updateSeen, setting } from "./config.js";
+import { MOD as MOD_NAME } from "./modname.js";
 
 export const KEY_AGENT = "flockbook.agent";
 // The screen in the stack, as this mod last selected it.
@@ -48,7 +49,7 @@ export function viewOnScreen(view) {
 }
 // The window is up (not minimized or hidden): see window().visible.
 export const windowUp = () => window()?.visible !== false;
-const MOD = "mods/flockbook";
+const MOD = `mods/${MOD_NAME}`;
 export const icon = (name) => `${MOD}/icons/${name}.svg`;
 
 // One spinner speed everywhere (ms per turn). Herdr draws a spin at about 30 frames a second: at 900 ms
@@ -132,6 +133,7 @@ export function tabAgents(id) { return agents().filter((a) => a.tab === id); }
 // The agent the chat shows: an agent of the shown tab (the one picked here, else the focused one,
 // else the first). Null when that tab has no agent. Without tab data, any agent of the space.
 export function currentAgent() {
+  if (chatAlone()) return boundAgent();
   const tab = activeTab();
   const list = tab ? tabAgents(tab.id) : spaceAgents();
   const picked = shared(KEY_AGENT);
@@ -139,6 +141,19 @@ export function currentAgent() {
   return list.find((a) => a.address === picked)
     ?? list.find((a) => f && (a.address === f.agent || a.address === f.terminal))
     ?? list[0] ?? null;
+}
+
+// The Flockbook Chat mod on its own (packages/flockbook-chat): its tab is this mod, not an agent, so the active
+// tab has no agent to show. The tab is bound to one: props().agent (the agent focused when the palette opened it),
+// or the one picked in the tab (bindAgent). Each copy of a mod keeps its own module state, so two chat tabs show
+// two agents. The address is kept when its agent goes: it shows again when an agent there reports.
+export const chatAlone = () => MOD_NAME !== "flockbook" && props()?.view === "chat";
+let bound;
+export function bindAgent(address) { bound = address; }
+export function boundAddress() { return bound !== undefined ? bound : props()?.agent ?? null; }
+export function boundAgent() {
+  const at = boundAddress();
+  return at ? agents().find((a) => a.address === at) ?? null : null;
 }
 
 // What the Terminal button and ctrl-` open: the chat's agent; on a tab with no agent, the tab's focused terminal
@@ -283,6 +298,8 @@ export const KEY_TERM = "flockbook.terminal";   // the open terminal window's ov
 
 // ctrl-` and the Terminal button: open the agent's terminal window, or close it when it is open.
 export function openTerminal(a) {
+  // On its own (a gallery mod) there is no terminal bar in this mod: the agent's own pane, in its own tab.
+  if (MOD_NAME !== "flockbook") { if (a?.address) run("agent.focus", { terminal: a.address }); return; }
   const open = shared(KEY_TERM);
   if (open) { setShared(KEY_TERM, null); closeOverlay(open); return; }
   if (!a) return;

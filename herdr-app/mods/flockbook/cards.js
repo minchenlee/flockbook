@@ -65,7 +65,9 @@ export function digit(e) {
 export class Cards {
   // The "other answer" boxes are made here, once: a view may not make input state while it draws.
   // `cx`: for the card's own focus, so 1-9 and Enter reach it and not the reply box.
-  constructor(cx) {
+  // `goTo(address)`: what "Answer in terminal" does; by default Flockbook's terminal window over the chat.
+  constructor(cx, goTo = null) {
+    this.goTo = goTo;
     this.focus = cx?.focus_handle?.() ?? null;
     this.canFocus = () => true;   // the chat says no while you type a reply
     this.guard = null;            // (entry) → true: a key pressed now was meant for what was here before (Needs you)
@@ -242,6 +244,7 @@ export class Cards {
         .child(multi ? svg(icon("check")).size(11).text_color(onColor(t.accent, t)) : div().size(6).rounded(3).bg(onColor(t.accent, t))));
     // The terminal window for this agent (one at a time: an open one closes first).
     const toTerminal = async () => {
+      if (this.goTo) { this.goTo(address); return; }
       const a = (agents() ?? []).find((x) => x.address === address) ?? { address };
       if (shared(KEY_TERM)) openTerminal(null);
       openTerminal(a);

@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "overlay": { "kind": "popup", "width": 2, "height": 2 },
+  "palette": [
+    { "title": "Flockbook: Needs you", "command": "mod.open", "args": { "name": "flockbook-needs" }, "words": "waiting blocked approve approval question answer inbox agents" }
+  ]
+}

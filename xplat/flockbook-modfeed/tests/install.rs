@@ -148,6 +148,33 @@ fn dry_run_writes_nothing_and_does_not_run_herdr_app() {
 }
 
 #[test]
+fn helper_only_puts_in_the_helper_and_nothing_else() {
+    let s = sandbox();
+    // Their own layout with Flockbook's name stays: a helper-only install does not look at layouts at all.
+    fs::create_dir(s.app.join("layouts")).unwrap();
+    fs::write(s.app.join("layouts/flockbook.json"), "{\"mine\": true}\n").unwrap();
+    let r = s.run(&["--home", s.app_s(), "--helper", s.helper.to_str().unwrap(), "--helper-only"]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert_eq!(read(s.app.join("flockbook/bin/flockbook-modfeed")), "#!/bin/sh\necho helper\n");
+    assert_eq!(read(s.app.join("layouts/flockbook.json")), "{\"mine\": true}\n");
+    for gone in ["mods", "themes", "keys.json", "flockbook/install.json"] {
+        assert!(!s.app.join(gone).exists(), "{gone}");
+    }
+    assert!(s.calls().is_empty(), "no herdr-app check: there is no mod");
+}
+
+#[test]
+fn helper_only_needs_a_helper_and_dry_run_writes_nothing() {
+    let s = sandbox();
+    let r = s.run(&["--home", s.app_s(), "--helper-only"]);
+    assert_eq!(r.status.code(), Some(1));
+    assert!(err(&r).contains("--helper-only needs --helper"), "{}", both(&r));
+    let r = s.run(&["--home", s.app_s(), "--helper", s.helper.to_str().unwrap(), "--helper-only", "--dry-run"]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert_eq!(fs::read_dir(&s.app).unwrap().count(), 0);
+}
+
+#[test]
 fn stops_without_writing_when_the_person_has_their_own_layout() {
     let s = sandbox();
     fs::create_dir(s.app.join("layouts")).unwrap();

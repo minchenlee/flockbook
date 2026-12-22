@@ -6,6 +6,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, props, shared, setShared, openOverlay, closeOverlay, appHome, settings } from "herdr";
+import { MOD } from "./modname.js";
 import { icon } from "./state.js";
 import { drawable, fitSize, imageSource } from "./pictures.js";
 import * as sidecar from "./sidecar.js";
@@ -90,7 +91,7 @@ export class ViewerState {
 export function openViewer(log, pics, i) {
   if (!log || !drawable(pics).length) return null;
   const old = shared(KEY_VIEWER);
-  const id = openOverlay({ mod: "flockbook", props: { view: "viewer", log, pics: drawable(pics), i }, kind: "window", frame: "none",
+  const id = openOverlay({ mod: MOD, props: { view: "viewer", log, pics: drawable(pics), i }, kind: "window", frame: "none",
     at: { x: 0, y: 0 }, width: 1, height: 1 });
   setShared(KEY_VIEWER, id);
   if (old && old !== id) closeOverlay(old);

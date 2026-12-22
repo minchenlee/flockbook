@@ -3,8 +3,8 @@
 // cannot be scrolled from code, and the chat must open at the newest message. Every row shows in full.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { theme, run, shared, setShared, settings, appHome, openOverlay } from "herdr";
-import { togglePalette, currentAgent, currentTerminal, openTerminal, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H, KEY_STOP } from "./state.js";
+import { theme, run, shared, setShared, settings, appHome, openOverlay, agents } from "herdr";
+import { togglePalette, currentAgent, currentTerminal, openTerminal, bindAgent, boundAddress, agentName, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H, KEY_STOP } from "./state.js";
 import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
 import * as sidecar from "./sidecar.js";
@@ -95,7 +95,10 @@ function noteInputHeight(size) {
 export const INSTALL_COMMAND = "curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh";
 
 export class ChatView {
-  constructor(cx) {
+  // `alone`: the Flockbook Chat mod on its own, in a tab of its own (packages/flockbook-chat): { onScreen() } says
+  // whether that tab is shown. No top bar then.
+  constructor(cx, alone = null) {
+    this.alone = alone;
     this.scroll = VirtualListScrollHandle.new();
     this.feeds = new Map();      // address → feed state (emptyFeed)
     this.address = null;         // the agent shown
@@ -112,7 +115,7 @@ export class ChatView {
     this.composer.rows = (address) => { const f = this.feeds.get(address); return f ? liveRows(f) : []; };
     this.composer.onSent = (address) => { if (address === this.address) this.lastPoll = 0; };
     this.stopSeen = shared(KEY_STOP)?.at;   // a ⌘. from before this copy is done
-    this.top = {}; startTop(cx, this.top, "chat");
+    this.top = {}; if (!alone) startTop(cx, this.top, "chat");
     // Thumbnails (pictures.js): asked of the helper from tick, at most 2 at a time.
     this.pictures = new PictureLoader((log, pic, box) => sidecar.picture(log, pic, box), () => appHome());
     this.press = null;   // the last left press in the list, for the click's hit test
@@ -128,13 +131,17 @@ export class ChatView {
     // A jump from before this copy started is done, unless it is recent: Show in chat from another screen makes the chat after the click.
     const j = shared(KEY_JUMP);
     this.jumped = j?.at && Date.now() - j.at < JUMP_WAIT_MS ? null : j?.at ?? null;
-    if (viewOnScreen("chat") !== false && windowUp()) cx.spawn((cx) => this.poll(cx));
+    if (this.placed() !== false && windowUp()) cx.spawn((cx) => this.poll(cx));
     cx.timer.every(CHECK_MS, (cx) => this.tick(cx));
     cx.timer.every(FIND_KEY_MS, (cx) => this.findBar.keys(cx));
     cx.spawn(async () => { if (await loadTiming()) cx.timer.every(1000, () => flush()); });
   }
 
   feed() { return this.address ? this.feeds.get(this.address) : null; }
+
+  // Whether the chat is on screen: its block in the layout (state.js viewOnScreen, null when no layout holds it);
+  // on its own, whether its tab is the one shown.
+  placed() { return this.alone ? this.alone.onScreen() : viewOnScreen("chat"); }
 
   // Every chat opens at its newest message, also one read before.
   switchTo(address) {
@@ -219,7 +226,7 @@ export class ChatView {
     if (a !== this.address) { this.switchTo(a); this.lastPoll = 0; cx.notify(); }
     // Where the chat is: in a layout that holds it, its block says (state.js viewOnScreen); else the screen
     // this mod picked. Not on screen, or the window down: the helper is asked nothing.
-    const placed = viewOnScreen("chat"), up = windowUp();
+    const placed = this.placed(), up = windowUp();
     const screen = placed === null ? shownScreen() : placed ? "chat" : "away";
     const awake = placed !== false && up;
     // Coming back to the chat screen (from Overview, Needs you, a shell tab) also opens at the end. Coming back
@@ -279,7 +286,7 @@ export class ChatView {
   showJump(cx) {
     const p = this.pendingJump, f = this.feed();
     // Only with the chat on screen (also when a page read back ends after it was hidden).
-    if (!p || !f || viewOnScreen("chat") === false || !windowUp()) return;
+    if (!p || !f || this.placed() === false || !windowUp()) return;
     // Not read yet (or only an error so far, or no log): wait, JUMP_WAIT_MS at most.
     if (!f.loaded || f.path === null) {
       if (Date.now() - p.since < JUMP_WAIT_MS) return;
@@ -600,8 +607,9 @@ export class ChatView {
     const details = [err.code, err.message].filter(Boolean).join(": ");
     const copy = (what, text) => (cx) => { cx.write_to_clipboard?.(text); this.copied = what; cx.notify?.(); };
     const here = currentTerminal();
+    const command = this.alone ? `${INSTALL_COMMAND} -s -- --helper-only` : INSTALL_COMMAND;
     const actions = [
-      install && button(t, "problem-copy-install", this.copied === "install" ? "Copied" : "Copy install command", copy("install", INSTALL_COMMAND), { kind: "primary" }),
+      install && button(t, "problem-copy-install", this.copied === "install" ? "Copied" : "Copy install command", copy("install", command), { kind: "primary" }),
       !install && err.code !== "not-agent" && err.code !== "no-terminal" && button(t, "problem-retry", "Try again", (cx) => this.refresh(cx), { kind: "primary" }),
       ["locate", "read", "not-agent"].includes(err.code) && here && button(t, "problem-terminal", "Open terminal", () => openTerminal(here)),
       details && button(t, "problem-copy", this.copied === "details" ? "Copied" : "Copy details", copy("details", details)),
@@ -610,7 +618,7 @@ export class ChatView {
       .child(tile(t, install ? "tool" : "message", { size: 44 }))
       .child(div().max_w(460).text_size(15).font_semibold().text_center().text_color(t.foreground).child(say))
       .when(install, (el) => el.child(div().id("problem-command").max_w(620).px(12).py(8).rounded(10).bg(t.raised)
-        .border(1).border_color(t.border).text_size(11.5).font_family("Menlo").text_color(t.foreground).child(INSTALL_COMMAND)))
+        .border(1).border_color(t.border).text_size(11.5).font_family("Menlo").text_color(t.foreground).child(command)))
       .when(actions.length > 0, (el) => el.child(h_flex().gap(8).items_center().children(actions)))
       .when(Boolean(err.message), (el) => el.child(div().id("problem-details").max_w(520).text_size(12).text_center().text_color(t.muted).child(err.message)));
   }
@@ -639,6 +647,21 @@ export class ChatView {
   onTheWay(t) {
     const items = this.composer.outbox.of(this.address);
     return items.length ? h_flex().w_full().pt(8).justify_center().child(div().w(this.colWidth()).child(outboxView(items, t, this.colWidth()))) : null;
+  }
+
+  // On its own with no agent: the agents to read, one row each; a click binds this tab to it. Its agent gone:
+  // says so above the list.
+  pickAgent(t) {
+    const list = agents();
+    const gone = boundAddress();
+    const row = (a) => h_flex().id(`pick-${a.address}`).w_full().h(40).px(12).gap(10).items_center().rounded(8)
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { bindAgent(a.address); this.switchTo(a.address); this.lastPoll = 0; cx.notify(); })
+      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(agentName(a)))
+      .child(div().flex_none().text_size(11.5).text_color(t.muted).child(a.space_name ?? ""));
+    return v_flex().id("pick").size_full().items_center().justify_center().gap(8).px(24)
+      .child(div().text_size(15).font_semibold().text_color(t.foreground).child(gone ? "This agent has stopped" : "Pick an agent to read"))
+      .child(div().text_size(12.5).text_color(t.muted).child(list.length ? "Its conversation shows here as a chat, and you can reply from here." : "No agent is running. Start one in a terminal tab."))
+      .child(v_flex().id("pick-list").w(360).gap(2).children(list.map(row)));
   }
 
   list(t, f) {
@@ -703,7 +726,7 @@ export class ChatView {
     const t = theme();
     const f = this.feed();
     let main;
-    if (!f) main = this.noAgent(t);
+    if (!f) main = this.alone ? this.pickAgent(t) : this.noAgent(t);
     else if (f.error && !f.rows.length) main = this.problem(t, f.error);
     else if (!f.loaded) main = this.loading(t);
     else if (!f.rows.length) main = f.path ? this.center(t, "No messages yet", "Write the first one below.")

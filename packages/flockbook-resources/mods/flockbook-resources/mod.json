@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "overlay": { "kind": "popup", "width": 2, "height": 2 },
+  "palette": [
+    { "title": "Flockbook: Resources", "command": "mod.open", "args": { "name": "flockbook-resources" }, "words": "docs links pull requests prs commands artifacts session agent" }
+  ]
+}
