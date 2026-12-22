@@ -54,10 +54,31 @@ fn dirs(dir: &Path) -> Vec<PathBuf> {
     rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())).collect()
 }
 
-/// The first lines of a log, up to `HEAD_BYTES`, each parsed as JSON (a line that is not JSON is skipped).
-fn head(path: &Path) -> Vec<Value> {
+/// The first lines of a log, up to `HEAD_BYTES`, as text.
+fn head_lines(path: &Path) -> Vec<String> {
     let Ok(f) = std::fs::File::open(path) else { return vec![] };
-    BufReader::new(f.take(HEAD_BYTES)).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect()
+    BufReader::new(f.take(HEAD_BYTES)).lines().map_while(Result::ok).collect()
+}
+
+/// `head_lines`, each parsed as JSON (a line that is not JSON is skipped).
+fn head(path: &Path) -> Vec<Value> {
+    head_lines(path).iter().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// The whole lines in the last `max` bytes of a file, as bytes, and where they start. A line the cut falls in (maybe
+/// inside a character) is left out before any text is read.
+fn tail_bytes(path: &Path, max: u64) -> std::io::Result<(Vec<u8>, u64)> {
+    let mut f = std::fs::File::open(path)?;
+    let from = f.metadata()?.len().saturating_sub(max);
+    f.seek(SeekFrom::Start(from))?;
+    let mut data = Vec::new();
+    f.take(max).read_to_end(&mut data)?;
+    if from == 0 {
+        return Ok((data, 0));
+    }
+    let cut = memchr::memchr(b'\n', &data).map_or(data.len(), |i| i + 1);
+    data.drain(..cut);
+    Ok((data, from + cut as u64))
 }
 
 /// One line for a title: the first line with text, without what an agent's own wrapper put in (`<...>` blocks,
@@ -198,15 +219,18 @@ fn untagged(text: &str) -> String {
     out
 }
 
-/// The name a Claude Code conversation was given: the last `custom-title` line (the person's `/rename`), else the
-/// last `ai-title` line (Claude Code's own), in the log's start (`lines`) or its end.
+/// The lines that name a conversation: `custom-title` (the person's `/rename`) and `ai-title` (Claude Code's own).
+fn names_it(line: &str) -> bool {
+    line.contains("-title\"")
+}
+
+/// The name a Claude Code conversation was given: the last `custom-title` line, else the last `ai-title` line, in the
+/// log's start (`lines`) or its end.
 fn claude_name(path: &Path, lines: &[Value]) -> Option<String> {
     let mut tail = vec![];
-    if let Ok(mut f) = std::fs::File::open(path) {
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        if len > HEAD_BYTES && f.seek(SeekFrom::Start(len.saturating_sub(NAME_TAIL_BYTES))).is_ok() {
-            // The first line may be cut: it is not JSON then, and skipped.
-            tail = BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok()).collect();
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > HEAD_BYTES) {
+        if let Ok((data, _)) = tail_bytes(path, NAME_TAIL_BYTES) {
+            tail = data.split(|&b| b == b'\n').filter_map(|l| std::str::from_utf8(l).ok()).filter(|l| names_it(l)).filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect();
         }
     }
     let named = |kind: &str, key: &str| {
@@ -240,42 +264,71 @@ pub struct Session {
 }
 
 /// A Claude Code log's folder and first message. A log of a side agent (`isSidechain`) is not a conversation.
+/// A line is parsed only when it can still say something new: a list opens hundreds of logs, and most of a log's
+/// start is tool output.
 fn claude_session(path: &Path, at: SystemTime) -> Option<Session> {
     let id = path.file_stem()?.to_str()?.to_string();
-    let lines = head(path);
-    if lines.is_empty() || lines.iter().any(|l| l.get("isSidechain").and_then(Value::as_bool) == Some(true)) {
+    let (mut any, mut cwd, mut entry, mut branch, mut first) = (false, None::<String>, None::<String>, None::<String>, None::<String>);
+    let mut names = vec![];
+    for line in head_lines(path) {
+        let new = |known: bool, key: &str| !known && line.contains(key);
+        let side = line.contains("isSidechain") && !line.contains("\"isSidechain\":false");
+        if any && !side && !names_it(&line) && !new(cwd.is_some(), "\"cwd\"") && !new(entry.is_some(), "\"entrypoint\"")
+            && !new(branch.is_some(), "\"gitBranch\"") && !new(first.is_some(), "\"user\"") {
+            continue;
+        }
+        let Ok(l) = serde_json::from_str::<Value>(&line) else { continue };
+        any = true;
+        if l.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            return None;
+        }
+        let text = |key: &str| l.get(key).and_then(Value::as_str);
+        cwd = cwd.or_else(|| text("cwd").map(String::from));
+        entry = entry.or_else(|| text("entrypoint").map(String::from));
+        branch = branch.or_else(|| text("gitBranch").filter(|b| !b.is_empty() && *b != "HEAD").map(String::from));
+        if first.is_none() && text("type") == Some("user") && l.get("isMeta").and_then(Value::as_bool) != Some(true) {
+            first = content_text(l.get("message").and_then(|m| m.get("content"))).iter().find_map(|t| title(t));
+        }
+        if names_it(&line) {
+            names.push(l);
+        }
+    }
+    if !any {
         return None;
     }
-    let cwd = lines.iter().find_map(|l| l.get("cwd").and_then(Value::as_str)).map(String::from);
     // Claude Code writes `entrypoint` "cli" for a person at the terminal, "sdk-…" for `-p` and the Agent SDK.
-    let auto = lines.iter().find_map(|l| l.get("entrypoint").and_then(Value::as_str)).is_some_and(|e| e.starts_with("sdk"));
-    let branch = lines.iter().find_map(|l| l.get("gitBranch").and_then(Value::as_str).filter(|b| !b.is_empty() && *b != "HEAD")).map(String::from);
-    let title = claude_name(path, &lines).or_else(|| {
-        lines
-            .iter()
-            .filter(|l| l.get("type").and_then(Value::as_str) == Some("user") && l.get("isMeta").and_then(Value::as_bool) != Some(true))
-            .flat_map(|l| content_text(l.get("message").and_then(|m| m.get("content"))))
-            .find_map(|t| title(&t))
-    });
+    let auto = entry.is_some_and(|e| e.starts_with("sdk"));
+    let title = claude_name(path, &names).or(first);
     Some(Session { agent: "claude", id, cwd, title, at: ms(at), path: path.to_path_buf(), auto, branch })
 }
 
 /// A Codex rollout's id and folder (its first line, `session_meta`) and first message.
 fn codex_session(path: &Path, at: SystemTime) -> Option<Session> {
-    let lines = head(path);
-    let meta = lines.iter().find(|l| l.get("type").and_then(Value::as_str) == Some("session_meta"))?.get("payload")?;
+    let (mut meta, mut first) = (None::<Value>, None::<String>);
+    for line in head_lines(path) {
+        if meta.is_some() && first.is_some() {
+            break;
+        }
+        if !(meta.is_none() && line.contains("\"session_meta\"") || first.is_none() && line.contains("\"user\"")) {
+            continue;
+        }
+        let Ok(mut l) = serde_json::from_str::<Value>(&line) else { continue };
+        if meta.is_none() && l.get("type").and_then(Value::as_str) == Some("session_meta") {
+            meta = Some(l.get_mut("payload")?.take());
+            continue;
+        }
+        let Some(p) = l.get("payload") else { continue };
+        if first.is_none() && p.get("type").and_then(Value::as_str) == Some("message") && p.get("role").and_then(Value::as_str) == Some("user") {
+            first = content_text(p.get("content")).iter().find_map(|t| title(t));
+        }
+    }
+    let meta = meta?;
     let id = meta.get("id").and_then(Value::as_str)?.to_string();
     let cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
     // `codex exec` writes `originator` "codex_exec" (or "codex-exec") and `source` "exec"; the TUI "codex-tui" and "cli".
     let auto = meta.get("originator").and_then(Value::as_str).is_some_and(|o| o.contains("exec")) || meta.get("source").and_then(Value::as_str) == Some("exec");
     let branch = meta.get("git").and_then(|g| g.get("branch")).and_then(Value::as_str).filter(|b| !b.is_empty() && *b != "HEAD").map(String::from);
-    let title = lines
-        .iter()
-        .filter_map(|l| l.get("payload"))
-        .filter(|p| p.get("type").and_then(Value::as_str) == Some("message") && p.get("role").and_then(Value::as_str) == Some("user"))
-        .flat_map(|p| content_text(p.get("content")))
-        .find_map(|t| title(&t));
-    Some(Session { agent: "codex", id, cwd, title, at: ms(at), path: path.to_path_buf(), auto, branch })
+    Some(Session { agent: "codex", id, cwd, title: first, at: ms(at), path: path.to_path_buf(), auto, branch })
 }
 
 fn codex_logs(sessions: &Path) -> Vec<(PathBuf, SystemTime)> {
@@ -289,6 +342,35 @@ const MATCH_CHARS: usize = 140;
 /// The typed words, case ignored.
 pub fn words_of(query: &str) -> Vec<String> {
     query.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Where typed words may stand in a log's raw bytes, case ignored in every alphabet ("Привет", "Élan"): found this
+/// way first, so only lines that can have one are read as JSON. It may find more than the words (a tool's output);
+/// what it finds is then looked at as text. None: a pattern that cannot be made (a very long word).
+fn raw_pattern(words: &[&String]) -> Option<regex::bytes::Regex> {
+    let forms: Vec<String> = words
+        .iter()
+        // JSON puts a backslash before a quote or a backslash.
+        .map(|w| regex::escape(&w.replace('\\', "\\\\").replace('"', "\\\"")))
+        // "İ" in lower case is two characters, which no case rule of a pattern turns back into one.
+        .map(|w| w.replace("i\u{307}", "(?:i\u{307}|\u{130})"))
+        .collect();
+    regex::bytes::RegexBuilder::new(&forms.join("|")).case_insensitive(true).build().ok()
+}
+
+/// The lines of `data` that `re` finds something in: each line's start and its bytes, without the newline.
+fn lines_with<'a>(data: &'a [u8], re: &'a regex::bytes::Regex) -> impl Iterator<Item = (usize, &'a [u8])> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let at = re.find_at(data, from.min(data.len()))?.start();
+        if from >= data.len() {
+            return None;
+        }
+        let start = memchr::memrchr(b'\n', &data[..at]).map_or(0, |i| i + 1);
+        let end = memchr::memchr(b'\n', &data[at..]).map_or(data.len(), |i| at + i);
+        from = end + 1;
+        Some((start, &data[start..end]))
+    })
 }
 
 /// The text of one log line that is a message the person wrote or the agent answered (not a tool's output, not
@@ -309,6 +391,18 @@ fn message_text(agent: &str, v: &Value) -> Option<String> {
     };
     let t = without_noise(&parts.join("\n"));
     (!t.trim().is_empty()).then_some(t)
+}
+
+/// The offset in `text` of the character that offset `low` of `text.to_lowercase()` is in (a few characters are
+/// longer or shorter in lower case, such as "İ").
+fn unlowered(text: &str, low: usize) -> usize {
+    let mut n = 0;
+    text.char_indices()
+        .find(|(_, c)| {
+            n += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+            n > low
+        })
+        .map_or(text.len(), |(i, _)| i)
 }
 
 /// A line of `text` around `at` (a byte offset), at most `MATCH_CHARS`, with "…" where it was cut.
@@ -384,40 +478,24 @@ fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> 
     if left.is_empty() {
         return Some(None);
     }
-    let mut f = std::fs::File::open(&s.path).ok()?;
-    let len = f.metadata().ok()?.len();
-    let cut = len > max;
-    if cut {
-        f.seek(SeekFrom::Start(len - max)).ok()?;
-    }
-    let mut r = BufReader::new(f);
-    // Started inside a line (maybe inside a character): that part is skipped as bytes, before any text is read.
-    if cut {
-        r.read_until(b'\n', &mut Vec::new()).ok()?;
-    }
-    // Words with a quote or a backslash are written escaped in the log: no quick look at the raw line for them.
-    let raw_ok = left.iter().all(|w| !w.contains(['"', '\\']));
-    let mut first: Option<String> = None;
-    let mut low: Vec<u8> = Vec::new();
-    // A line that is not UTF-8 is skipped and the rest are still searched; a read error ends the search.
-    for b in r.split(b'\n').map_while(Result::ok) {
-        // A quick look at the raw bytes, A-Z made a-z (no copy of the line as text, so a long log is read fast).
-        if raw_ok {
-            low.clear();
-            low.extend(b.iter().map(u8::to_ascii_lowercase));
-            if !left.iter().any(|w| memchr::memmem::find(&low, w.as_bytes()).is_some()) {
-                continue;
-            }
+    let data = tail_bytes(&s.path, max).ok()?.0;
+    // A word that is nowhere in the log: no line is read as JSON.
+    for w in &left {
+        if !raw_pattern(&[w])?.is_match(&data) {
+            return None;
         }
-        let Ok(l) = String::from_utf8(b) else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
+    }
+    let any = raw_pattern(&left)?;
+    let mut first: Option<String> = None;
+    for (_, line) in lines_with(&data, &any) {
+        // A line that is not UTF-8 is skipped and the rest are still searched.
+        let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
         let Some(text) = message_text(s.agent, &v) else { continue };
         let low = text.to_lowercase();
         left.retain(|w| match low.find(w.as_str()) {
             Some(i) => {
-                // The offset in the lowercased text is the same in the text when lowercasing kept the lengths.
                 if first.is_none() {
-                    first = Some(snippet(&if low.len() == text.len() && text.is_char_boundary(i) { around(&text, i) } else { around(&low, i) }));
+                    first = Some(snippet(&around(&text, unlowered(&text, i))));
                 }
                 false
             }
@@ -428,6 +506,47 @@ fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> 
         }
     }
     None
+}
+
+/// How many logs are read side by side (fewer on a computer with fewer cores): each may be `QUERY_BYTES` in memory.
+const SIDE: usize = 4;
+
+/// `work(0)`, `work(1)`, … up to `n`, done a few at a time, each result given to `take` in that order, until it
+/// says false.
+fn in_order<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync, mut take: impl FnMut(T) -> bool) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let side = std::thread::available_parallelism().map_or(1, |c| c.get()).min(SIDE).min(n);
+    if side <= 1 {
+        (0..n).all(|i| take(work(i)));
+        return;
+    }
+    let next = AtomicUsize::new(0);
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, T)>();
+    std::thread::scope(|s| {
+        for _ in 0..side {
+            let (tx, next, work) = (tx.clone(), &next, &work);
+            s.spawn(move || loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n || tx.send((i, work(i))).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx);
+        let mut early: HashMap<usize, T> = HashMap::new();
+        let mut at = 0;
+        for (i, t) in rx {
+            early.insert(i, t);
+            while let Some(t) = early.remove(&at) {
+                at += 1;
+                if !take(t) {
+                    // The workers stop after the log each is at.
+                    next.store(n, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
+    });
 }
 
 /// The conversations under Claude Code's `projects` folder and Codex's `sessions` folder, newest first, at most
@@ -465,26 +584,21 @@ pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Opti
     let (from, count) = part.unwrap_or((0, budget));
     let mut out = vec![];
     let mut next = from.min(total);
-    for (agent, path, at) in files.into_iter().skip(from).take(count) {
-        next += 1;
-        let s = if agent == "claude" { claude_session(&path, at) } else { codex_session(&path, at) };
-        let Some(s) = s else { continue };
+    let part: Vec<_> = files.into_iter().skip(from).take(count).collect();
+    let one = |i: usize| {
+        let (agent, path, at) = &part[i];
+        let s = if *agent == "claude" { claude_session(path, *at) } else { codex_session(path, *at) }?;
         if folder.is_some_and(|f| s.cwd.as_deref().map(|c| c.trim_end_matches('/')) != Some(f)) {
-            continue;
+            return None;
         }
-        let hit = if words.is_empty() {
-            None
-        } else {
-            match search(&s, words) {
-                Some(hit) => hit,
-                None => continue,
-            }
-        };
-        out.push((s, hit));
-        if out.len() >= limit {
-            break;
-        }
-    }
+        let hit = if words.is_empty() { None } else { search(&s, words)? };
+        Some((s, hit))
+    };
+    in_order(part.len(), one, |found| {
+        next += 1;
+        out.extend(found);
+        out.len() < limit
+    });
     Listing { sessions: out, next, total }
 }
 
@@ -606,38 +720,13 @@ fn has_word(turn: &Value, words: &[String]) -> bool {
 
 /// The file offset of the first line, in the last `max` bytes of a log, whose message has one of the words.
 fn hit_offset(path: &Path, agent: &str, words: &[String], max: u64) -> Option<u64> {
-    let mut f = std::fs::File::open(path).ok()?;
-    let len = f.metadata().ok()?.len();
-    let mut at = len.saturating_sub(max);
-    f.seek(SeekFrom::Start(at)).ok()?;
-    let mut r = BufReader::new(f);
-    let mut b = Vec::new();
-    if at > 0 {
-        at += r.read_until(b'\n', &mut b).ok()? as u64;
-    }
-    let raw_ok = words.iter().all(|w| !w.contains(['"', '\\']));
-    loop {
-        b.clear();
-        let n = r.read_until(b'\n', &mut b).ok()?;
-        if n == 0 {
-            return None;
-        }
-        let line_at = at;
-        at += n as u64;
-        if raw_ok {
-            let low: Vec<u8> = b.iter().map(u8::to_ascii_lowercase).collect();
-            if !words.iter().any(|w| memchr::memmem::find(&low, w.as_bytes()).is_some()) {
-                continue;
-            }
-        }
-        let Ok(l) = std::str::from_utf8(&b) else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(l.trim_end()) else { continue };
-        let Some(text) = message_text(agent, &v) else { continue };
-        let low = text.to_lowercase();
-        if words.iter().any(|w| low.contains(w.as_str())) {
-            return Some(line_at);
-        }
-    }
+    let (data, start) = tail_bytes(path, max).ok()?;
+    let any = raw_pattern(&words.iter().collect::<Vec<_>>())?;
+    let found = lines_with(&data, &any).find(|(_, line)| {
+        let text = serde_json::from_slice::<Value>(line).ok().and_then(|v| message_text(agent, &v)).unwrap_or_default().to_lowercase();
+        words.iter().any(|w| text.contains(w.as_str()))
+    });
+    found.map(|(at, _)| start + at as u64)
 }
 
 /// How many messages before a hit `history-show --query` shows, so the hit is read in its place.
@@ -806,6 +895,14 @@ mod tests {
         assert!(cut(&long, &[]).starts_with("aaa"), "no words: from the start");
         let near = format!("worktree{}", "b".repeat(5000));
         assert!(cut(&near, &words).starts_with("worktree"));
+    }
+
+    #[test]
+    fn logs_read_side_by_side_come_in_their_order() {
+        let mut got = vec![];
+        in_order(50, |i| { std::thread::sleep(std::time::Duration::from_micros(((50 - i) % 7) as u64 * 200)); i }, |i| { got.push(i); got.len() < 20 });
+        assert_eq!(got, (0..20).collect::<Vec<_>>(), "the first 20, in order, and no more");
+        in_order(0, |i| i, |_| panic!("nothing to do"));
     }
 
     #[test]

@@ -1194,6 +1194,7 @@ dependencies = [
  "pulldown-cmark",
  "qrcode",
  "rand_core 0.6.4",
+ "regex",
  "rust-embed",
  "serde",
  "serde_json",
