@@ -119,11 +119,79 @@ pub fn run<Tz: chrono::TimeZone>(
     Ok(Some(state))
 }
 
+/// How far past a page's end `page` reads for what the log says about it, and how much at a time.
+const AHEAD: u64 = tail::BYTES;
+const AHEAD_STEP: u64 = 256 * 1024;
+
+/// The rows of a page: the lines of `range`, which end at `end`. A page may end anywhere in a turn, so the lines
+/// after it are read too (`AHEAD` at most), only for what they say about the page: the results of its calls and
+/// questions (a call answered on the next line does not wait for the owner), and whether its last turn goes on (then
+/// it has no footer yet). A call that the log still leaves waiting after them stays a request to the owner. Their own
+/// rows are not given. A page that ends where the log does is as `rows` gives it.
+fn page<Tz: chrono::TimeZone>(path: &Path, range: &tail::Range, end: u64, pictures: bool, now: &Date, tz: &Tz) -> std::io::Result<Vec<rows::FeedRow>> {
+    let mut p = herdr_core::ConversationParser::new();
+    for (l, at) in range.lines.iter().zip(&range.offsets) {
+        p.feed_at(l, Some(*at));
+    }
+    let mut items = p.items();
+    let (mut at, mut goes_on, mut waiting) = (end, false, std::collections::HashSet::new());
+    // The log read on without a page end, only while a call or question of the page waits: it says if one still does.
+    let mut whole = None;
+    while at < range.size && at - end < AHEAD {
+        let (after, next) = tail::read_after(path, at, AHEAD_STEP, None)?;
+        if next <= at {
+            break; // a line still being written
+        }
+        if at == end {
+            waiting = p.waiting();
+            whole = (!waiting.is_empty()).then(|| p.clone());
+            p.end_page();
+            items = p.items();
+        }
+        at = next;
+        let n = items.len();
+        for (l, at) in after.lines.iter().zip(&after.offsets) {
+            p.feed_at(l, Some(*at));
+            if let Some(w) = &mut whole {
+                w.feed_at(l, Some(*at));
+            }
+        }
+        let all = p.items();
+        // A pi log can go on from an earlier entry: the page is then of a branch no longer shown, and stays as it was.
+        if all.len() < n || all.iter().zip(&items).any(|(a, b)| a.id != b.id) {
+            whole = None;
+            break;
+        }
+        goes_on = all.get(n).is_some_and(|it| !matches!(it.kind, herdr_core::ItemKind::UserText(_)));
+        let known = all.len() > n;
+        items = all;
+        items.truncate(n);
+        if known && waiting.is_disjoint(&p.waiting()) {
+            break;
+        }
+    }
+    let asks = whole.and_then(|w| match w.items().pop()?.kind {
+        herdr_core::ItemKind::PermissionRequest(r) => Some(r.tool_use_id),
+        _ => None,
+    });
+    if asks.is_some_and(|id| waiting.contains(&id)) {
+        p.reopen_page(items.len());
+        items = p.items();
+    }
+    let items = if pictures { items } else { tail::without_pictures(items) };
+    let mut rs = rows::rows(&items, now, tz);
+    if goes_on && rs.last().is_some_and(|r| r.k == "footer") {
+        rs.pop();
+    }
+    Ok(rs)
+}
+
 /// `feed --before <start>`: the rows of the 2 MB before `start`. A range with no rows (large lines that are not chat)
 /// takes the 2 MB before it too, up to `tail::SEARCH_MAX` back. Keeps no state.
 pub fn older<Tz: chrono::TimeZone>(path: &Path, before: u64, pictures: bool, out: &mut JsonLines, now: &Date, tz: &Tz) -> std::io::Result<()> {
     let mut range = tail::read_before(path, before, tail::BYTES)?;
-    let mut rs = rows::rows(&parsed(&range, pictures), now, tz);
+    let end = before.min(range.size);
+    let mut rs = page(path, &range, end, pictures, now, tz)?;
     while rs.is_empty() && range.start > 0 && before - range.start < tail::SEARCH_MAX {
         let more = tail::read_before(path, range.start, tail::BYTES)?;
         if more.start >= range.start {
@@ -133,7 +201,7 @@ pub fn older<Tz: chrono::TimeZone>(path: &Path, before: u64, pictures: bool, out
         range.offsets.splice(0..0, more.offsets);
         range.start = more.start;
         // Parsed whole: a tool result in the later part still finds its call.
-        rs = rows::rows(&parsed(&range, pictures), now, tz);
+        rs = page(path, &range, end, pictures, now, tz)?;
     }
     out.emit_value(json!({"type": "older", "path": path.to_string_lossy(), "start": range.start, "count": rs.len()}));
     for r in &rs {
@@ -149,7 +217,7 @@ pub fn older<Tz: chrono::TimeZone>(path: &Path, before: u64, pictures: bool, out
 #[allow(clippy::too_many_arguments)]
 pub fn newer<Tz: chrono::TimeZone>(path: &Path, start: u64, until: Option<u64>, pictures: bool, out: &mut JsonLines, now: &Date, tz: &Tz) -> std::io::Result<()> {
     let (mut range, mut end) = tail::read_after(path, start, tail::BYTES, until)?;
-    let mut rs = rows::rows(&parsed(&range, pictures), now, tz);
+    let mut rs = page(path, &range, end, pictures, now, tz)?;
     let stop = until.unwrap_or(range.size).min(range.size);
     while rs.is_empty() && end < stop && end - start < tail::SEARCH_MAX {
         let (more, next) = tail::read_after(path, end, tail::BYTES, until)?;
@@ -159,7 +227,7 @@ pub fn newer<Tz: chrono::TimeZone>(path: &Path, start: u64, until: Option<u64>, 
         range.lines.extend(more.lines);
         range.offsets.extend(more.offsets);
         end = next;
-        rs = rows::rows(&parsed(&range, pictures), now, tz);
+        rs = page(path, &range, end, pictures, now, tz)?;
     }
     out.emit_value(json!({"type": "newer", "path": path.to_string_lossy(), "start": range.start, "end": end, "more": end < stop, "count": rs.len()}));
     for r in &rs {

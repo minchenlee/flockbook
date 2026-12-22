@@ -72,6 +72,16 @@ func checksHistory() {
     check(found("\"login\"").isEmpty && History.search(claudeProjects: claude, codexSessions: codex, agent: "codex", typed: "w", limit: 1).map(\.sessionID) == ["0199-bbbb"]
           && History.listing(claudeProjects: claude, codexSessions: codex, agent: "codex", limit: 1).sessions.map(\.sessionID) == ["0199-bbbb"],
           "history search: one agent's only, taken before the limit")
+    let other = write("claude/projects/-w-lang/7777-ffff.jsonl", [
+        #"{"type":"user","cwd":"/w/lang","sessionId":"7777-ffff","message":{"role":"user","content":"start"}}"#,
+        #"{"type":"assistant","cwd":"/w/lang","sessionId":"7777-ffff","uuid":"l1","message":{"role":"assistant","content":[{"type":"text","text":"Привет, Élan İzmir"}]}}"#,
+    ], age: 200_001)
+    for q in ["Привет", "привет", "ПРИВЕТ", "Élan", "élan", "İzmir", "привет élan"] {
+        check(found(q) == ["7777-ffff"], "history search: case ignored outside ASCII too (\(q): \(found(q)))")
+    }
+    check(History.hitOffset(path: other, words: History.words("ПРИВЕТ")) ?? 0 > 0, "history: the preview finds a word outside ASCII in the log, whatever its case")
+    check(found("приветы").isEmpty, "history search: not a longer word")
+    try? fm.removeItem(atPath: other)
     check(found("", limit: 1).count == 1 && found("w", limit: 1).count == 1, "history search: the limit; nothing typed lists")
 
     if let c = all.first, let x = all.last {

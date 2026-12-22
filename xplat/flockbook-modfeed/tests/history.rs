@@ -191,3 +191,42 @@ fn show_with_a_query_starts_a_few_messages_before_the_first_hit() {
     assert_eq!(last.last().unwrap()["text"], "step 99", "no query: the end");
     assert_eq!(last.last().unwrap().get("hit"), None);
 }
+
+/// Words are found whatever their case is, in every alphabet: the same text typed as it stands must be found too.
+#[test]
+fn query_ignores_case_outside_ascii() {
+    let t = home();
+    let p = t.path().join(".claude/projects/-w-app/55555555-eeee.jsonl");
+    write(&p, &[
+        json!({"type": "user", "cwd": "/w/app", "message": {"role": "user", "content": "start"}}),
+        json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Привет, Élan. ΟΔΟΣ İzmir"}]}}),
+        json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "the end"}]}}),
+    ]);
+    for q in ["Привет", "привет", "ПРИВЕТ", "Élan", "élan", "ΟΔΟΣ", "οδος", "İzmir", "привет élan end"] {
+        let v = run(t.path(), &["history", "--query", q]);
+        let ids: Vec<&str> = sessions(&v).iter().map(|l| l["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["55555555-eeee"], "{q}");
+        assert!(sessions(&v)[0]["match"].as_str().unwrap().contains("Привет"), "{q}: the line it is in");
+        let v = run(t.path(), &["history-show", "--path", p.to_str().unwrap(), "--query", q]);
+        assert!(v.iter().any(|l| l["hit"] == true), "{q}: opens at its message");
+    }
+}
+
+/// The name is read from the last 64 KB of a long log, which may start inside a character.
+#[test]
+fn a_name_given_late_is_found_when_the_read_starts_inside_a_character() {
+    let t = home();
+    let p = t.path().join(".claude/projects/-w-app/66666666-ffff.jsonl");
+    for pad in 0..3 {
+        let long = |n: usize| json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "測".repeat(n)}]}});
+        write(&p, &[
+            json!({"type": "user", "cwd": "/w/app", "message": {"role": "user", "content": "first words"}}),
+            long(100_000),
+            long(100_000),
+            json!({"type": "custom-title", "customTitle": format!("改名{}", "x".repeat(pad))}),
+        ]);
+        let v = run(t.path(), &["history"]);
+        let title = v.iter().find(|l| l["id"] == "66666666-ffff").unwrap()["title"].clone();
+        assert_eq!(title, json!(format!("改名{}", "x".repeat(pad))));
+    }
+}

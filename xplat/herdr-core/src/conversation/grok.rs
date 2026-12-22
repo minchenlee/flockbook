@@ -15,6 +15,13 @@ pub struct GrokState {
     open: Option<(String, usize, String)>,
 }
 
+impl GrokState {
+    /// The next chunk begins a message of its own.
+    pub(super) fn end_text(&mut self) {
+        self.open = None;
+    }
+}
+
 static EMPTY: std::sync::OnceLock<Obj> = std::sync::OnceLock::new();
 
 fn empty() -> &'static Obj {
