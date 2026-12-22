@@ -83,6 +83,29 @@ final class PinDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
     check(try HubTLS.load(from: bad) == nil, "tls: a stored certificate with a non-ASCII DNS name is not loaded (made again)")
     check(try HubTLS.load(from: dir)?.fingerprint == id.fingerprint, "tls: a stored certificate with valid names still loads")
 
+    // A key whose private number begins with a zero byte (1 in 256) cannot be imported from the system openssl's p12.
+    // New certificates never use one; a stored one (older versions) is not loaded, so a new one is made.
+    let zero = dir.appendingPathComponent("zerokey")
+    try FileManager.default.createDirectory(at: zero, withIntermediateDirectories: true)
+    let zeroKey = try P256.Signing.PrivateKey(rawRepresentation: Data([0] + [UInt8](repeating: 7, count: 31)))
+    try Data(zeroKey.pemRepresentation.utf8).write(to: zero.appendingPathComponent("key.pem"))
+    let zeroCert = Process()
+    zeroCert.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+    zeroCert.arguments = ["req", "-x509", "-new", "-key", zero.path + "/key.pem", "-out", zero.path + "/cert.pem", "-days", "2", "-subj", "/CN=t"]
+    zeroCert.standardError = FileHandle.nullDevice; zeroCert.standardOutput = FileHandle.nullDevice
+    try zeroCert.run(); zeroCert.waitUntilExit()
+    var noIdentity = false
+    do { _ = try HubTLS.fromPEM(cert: zero.appendingPathComponent("cert.pem"), key: zero.appendingPathComponent("key.pem"), into: zero) }
+    catch HubTLS.Failure.noIdentity { noIdentity = true }
+    check(noIdentity, "tls: a key that begins with a zero byte gives no identity (if this fails, the system now imports it)")
+    check(try HubTLS.load(from: zero) == nil, "tls: a stored certificate with such a key is not loaded (made again)")
+    let remade = try HubTLS.selfSigned(in: zero, names: ["127.0.0.1"])
+    check(try HubTLS.load(from: zero)?.fingerprint == remade.fingerprint, "tls: the certificate made in its place loads")
+    var offered = [zeroKey, zeroKey, P256.Signing.PrivateKey()]
+    while offered[2].rawRepresentation.first == 0 { offered[2] = P256.Signing.PrivateKey() }
+    let good = offered[2].rawRepresentation
+    check(HubTLS.importableKey { offered.removeFirst() }.rawRepresentation == good, "tls: keys that begin with a zero byte are passed over")
+
     // An EC pair with explicit curve parameters (LibreSSL's default) would crash the in-memory import: refused first.
     let ex = dir.appendingPathComponent("explicit")
     try FileManager.default.createDirectory(at: ex, withIntermediateDirectories: true)

@@ -28,13 +28,13 @@ test("one tab per tab of the shown space: named, else its agent, else its number
   assert.deepEqual(log.order, ["t1", "t2", "t3"]);
 });
 
-test("status marks: spinner while working, check when done, dot when blocked, ring when idle", () => {
+test("status marks: spinner while working, a disc with a check when done, one with ! when blocked, a ring when idle", () => {
   const el = new TopView(fakeCx()).render(fakeCx());
   const kids = (id) => byId(el, id).kids;
   assert.ok(kids("tab-tb-t1").some((k) => k.tag === "svg" && k._a.path.endsWith("spinner.svg") && k._a.spin === 900));
-  assert.ok(kids("tab-tb-t2").some((k) => k.tag === "svg" && k._a.path.endsWith("check.svg")));
-  assert.ok(kids("tab-tb-t3").some((k) => k.tag === "div" && k._a.bg === "#blocked"));
-  assert.ok(kids("tab-tb-sh").some((k) => k.tag === "div" && k._a.border_color === "#dim"));
+  assert.ok(kids("tab-tb-t2").some((k) => k.tag === "svg" && k._a.path.endsWith("mark-done.svg") && k._a.text_color === "#done"));
+  assert.ok(kids("tab-tb-t3").some((k) => k.tag === "svg" && k._a.path.endsWith("mark-blocked.svg") && k._a.text_color === "#blocked"));
+  assert.ok(kids("tab-tb-sh").some((k) => k.tag === "svg" && k._a.path.endsWith("mark-idle.svg") && k._a.text_color === "#dim"));
 });
 
 test("a click on a tab selects it: the chat for an agent tab, its terminals for a shell tab", () => {

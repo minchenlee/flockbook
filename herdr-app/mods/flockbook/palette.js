@@ -6,8 +6,9 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { theme, props, spaces, closeOverlay, run, shared, setShared } from "herdr";
 import * as sidecar from "./sidecar.js";
-import { tabLabel, tabAgents, agentName, openTab, currentTerminal, icon, KEY_PALETTE } from "./state.js";
+import { tabLabel, tabAgents, agentName, openTab, currentTerminal, icon, KEY_PALETTE, KEY_RECENT } from "./state.js";
 import { command, statusMark } from "./top.js";
+import { emptyScreen, keycap, keyHints } from "./ui.js";
 import { openItem, term } from "./resources.js";
 import { openQuotaCard, quotaLines } from "./quota.js";
 import { setting } from "./config.js";
@@ -17,18 +18,20 @@ import { prFor, prLine } from "./prstatus.js";
 export const ROW_H = 34, SHOWN = 9, HEAD_H = 24;
 // The Flockbook commands: what the keys in keys.json do, by name.
 export const COMMANDS = [
-  { c: "needs", label: "Needs you", keys: "⌘⇧I", icon: "bell" },
+  { c: "next", label: "Next agent that needs you", keys: "⌘J", icon: "bell" },
+  { c: "needs", label: "Needs you", keys: "⌘⇧I", icon: "inbox" },
   { c: "overview", label: "Overview", keys: "⌘⇧\\", icon: "grid" },
-  { c: "history", label: "History", keys: "⌘⇧H", icon: "message" },
+  { c: "history", label: "History", keys: "⌘⇧H", icon: "history" },
   { c: "resources", label: "Resources", keys: "⌘⇧R", icon: "link" },
   { c: "terminal", label: "Agent's terminal", keys: "⌃`", icon: "terminal" },
+  { c: "stop", label: "Stop the agent's turn", keys: "⌘.", icon: "close" },
   { c: "sidebar", label: "Show or hide the sidebar", keys: "⌘B", icon: "sidebar" },
   { c: "find", label: "Find in chat", keys: "⌘F", icon: "search" },
   { c: "settings", label: "Flockbook settings", keys: "⌘⇧,", icon: "sliders" },
   { c: "text-larger", label: "Chat text: larger", keys: "⌥⌘=", icon: "plus" },
   { c: "text-smaller", label: "Chat text: smaller", keys: "⌥⌘-", icon: "arrow-down" },
   { c: "usage", label: "Usage left", keys: "", icon: "ring-o-75" },
-  { run: "tab.new", label: "New tab", keys: "⌘T", icon: "plus" },
+  { run: "tab.new", label: "New tab", keys: "⌘T", icon: "compose" },
   { run: "space.new", label: "New workspace", keys: "⌘⇧N", icon: "folder" },
   { run: "app.settings", label: "Herdr settings", keys: "⌘,", icon: "gear" },
 ];
@@ -78,9 +81,14 @@ export function entries(extra = []) {
       const a = tabAgents(tab.id)[0] ?? null;
       const title = tabLabel(tab);
       out.push({ id: `tab-${tab.id}`, kind: "tab", title, status: tab.status ?? null,
+        active: Boolean(s.active && tab.active), tab: tab.id,
         sub: [s.name, a && agentName(a) !== title ? agentName(a) : null].filter(Boolean).join(" · "), go: () => openTab(s.id, tab) });
     }
   }
+  // Where you most likely go first: the tabs that wait for you, then the ones shown last (Enter alone goes back to
+  // the one before), then the rest; the tab on screen last.
+  const seen = shared(KEY_RECENT) ?? [], place = (e) => (e.active ? 1e6 : e.status === "blocked" ? -1 : seen.includes(e.tab) ? seen.indexOf(e.tab) : 1e5);
+  out.sort((a, b) => place(a) - place(b));
   const tabs = (n) => (n === 1 ? "1 tab" : `${n} tabs`);
   for (const s of spaces()) out.push({ id: `space-${s.id}`, kind: "space", title: s.name, sub: [s.folder ? shortFolder(s.folder) : null, tabs((s.tabs ?? []).filter((t) => !t.settled).length)].filter(Boolean).join(" · "), go: () => run("space.select", { id: s.id }) });
   for (const c of COMMANDS) {
@@ -157,7 +165,7 @@ export function windowOf(rows, at, top = null) {
   return out;
 }
 
-const KIND_ICON = { space: "grid", command: "sliders", pr: "branch", issue: "message", link: "globe", doc: "file-text", cmd: "terminal", session: "message" };
+const KIND_ICON = { space: "grid", command: "sliders", pr: "branch", issue: "message", link: "globe", doc: "file-text", cmd: "terminal", session: "history" };
 
 export class PaletteView {
   constructor(cx) {
@@ -226,25 +234,25 @@ export class PaletteView {
       .when(i !== this.at, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click((_e, cx) => this.go(e, cx))
       .child(h_flex().w(18).flex_none().justify_center().child(mark(e)))
-      .child(div().flex_none().max_w(300).truncate().text_size(13.5).text_color(t.foreground).child(e.title))
+      .child(div().flex_none().max_w(300).truncate().text_size(13.5).when(i === this.at, (el) => el.font_weight(500)).text_color(t.foreground).child(e.title))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(e.kind === "command" ? "" : e.sub ?? ""))
-      .when(e.kind === "command" && Boolean(e.sub), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(e.sub)));
-    return v_flex().id("palette").size_full().p(10).gap(8)
+      .when(e.kind === "command" && Boolean(e.sub), (el) => el.child(keycap(t, e.sub)));
+    return v_flex().id("palette").size_full()
       .on_key_down((e, cx) => {
         const k = e?.key;
         if (k === "down" || k === "arrowdown") { cx.stop_propagation?.(); this.move(1, cx); }
         else if (k === "up" || k === "arrowup") { cx.stop_propagation?.(); this.move(-1, cx); }
         else if (k === "escape") { cx.stop_propagation?.(); this.close(); }
       })
-      .child(h_flex().id("palette-field").h(38).px(12).gap(8).items_center().flex_none().rounded(10).bg(t.background).border(1).border_color(t.border)
-        .child(svg(icon("search")).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().text_size(14).text_color(t.foreground))))
-      .child(v_flex().id("palette-list").flex_1().min_h(0).gap(1)
+      .child(h_flex().id("palette-field").h(50).px(18).gap(12).items_center().flex_none().border_b(1).border_color(t.border)
+        .child(svg(icon("search")).size(16).flex_none().text_color(t.muted))
+        .child(div().flex_1().min_w(0).child(Input.new(this.input).w_full().text_size(15).text_color(t.foreground))))
+      .child(v_flex().id("palette-list").flex_1().min_h(0).px(8).py(6).gap(1)
         .children(shown.map((x) => (x.head ? head(x.head) : row(x.e, x.i))))
-        .when(!rows.length, (el) => el.child(div().p(12).text_size(13).text_color(t.muted).child("Nothing matches."))))
-      .child(h_flex().h(20).px(6).flex_none().text_size(11.5).text_color(t.dim)
+        .when(!rows.length, (el) => el.child(emptyScreen(t, { name: "search", title: "Nothing matches", line: "Try a part of a tab, a workspace or a command." }))))
+      .child(h_flex().h(36).px(16).items_center().flex_none().border_t(1).border_color(t.border).text_size(11.5).text_color(t.muted)
         .child(div().flex_1().child(shown.filter((x) => x.e).length < rows.length ? `${this.at + 1} of ${rows.length}` : ""))
-        .child("↑↓ move · Enter go · Esc close"));
+        .child(keyHints(t, [[["↑", "↓"], "move"], [["↩"], "go"], [["esc"], "close"]])));
   }
 }
 

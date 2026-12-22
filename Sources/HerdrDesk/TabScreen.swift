@@ -561,7 +561,7 @@ struct SearchView: View {
          if !hits.isEmpty { Section("Tabs") {
           ForEach(hits) { h in
             HStack(spacing: 8) {
-                StatusGlyph(status: h.tab.status)
+                StatusGlyph(status: h.tab.status).frame(width: 18)
                 // Explicit styles: the list's default dims the text in a window that is not key (as the sidebar).
                 Text(h.tab.label).foregroundStyle(.primary)
                 if let a = h.tab.primaryAgent { Text(a.name).foregroundStyle(.secondary) }
@@ -577,10 +577,10 @@ struct SearchView: View {
          if !commands.isEmpty { Section("Commands") {
           ForEach(commands) { c in
             HStack(spacing: 8) {
-                Image(systemName: "command").foregroundStyle(.secondary).frame(width: 16)
+                Image(systemName: c.symbol).foregroundStyle(.secondary).frame(width: 18)
                 Text(c.title).foregroundStyle(.primary)
                 Spacer()
-                Text(c.keys).foregroundStyle(.secondary)
+                KbdGroup(caps: c.caps)
             }
             .background { CoveredList() }
             .listRowInsets(EdgeInsets(top: 0, leading: ScreenColumn.margin(area.width) + 8, bottom: 0, trailing: ScreenColumn.margin(area.width) + 8))

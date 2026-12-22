@@ -22,6 +22,8 @@
     "cmd-ctrl-shift-right": "flockbook.move-right",
     "ctrl-`": "flockbook.terminal",
     "cmd-shift-i": "flockbook.needs",
+    "cmd-j": "flockbook.next",
+    "cmd-.": "flockbook.stop",
     "cmd-shift-r": "flockbook.resources",
     "cmd-b": "flockbook.sidebar",
     "cmd-k": "flockbook.palette",

@@ -201,8 +201,8 @@ export class FindBar {
         .when(Boolean(l.searching), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(l.searching)))
         .when(Boolean(count), (el) => el.child(div().id("find-count").flex_none().text_size(12).text_color(t.muted).child(count)))
         // The newest is at the bottom: ↑ goes up the chat (older, as Enter), ↓ down (newer, as ⇧Enter).
-        .child(button("find-prev", "↑", (cx) => this.go(1, cx)))
-        .child(button("find-next", "↓", (cx) => this.go(-1, cx)))
+        .child(button("find-prev", svg(icon("chevron-up")).size(14), (cx) => this.go(1, cx)))
+        .child(button("find-next", svg(icon("chevron-down")).size(14), (cx) => this.go(-1, cx)))
         .child(button("find-close", svg(icon("close")).size(12), (cx) => this.close(cx))));
   }
 }

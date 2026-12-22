@@ -2,11 +2,14 @@
 // box to reply in. Enter sends through the sidecar's `send`; "+" or a drop attaches files.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Textarea, TextareaState } from "gpui-base";
-import { theme, panes, home, exec, window } from "herdr";
+import { theme, panes, home, appHome, exec, window } from "herdr";
 import { agentName, icon, SPIN_MS } from "./state.js";
 import * as sidecar from "./sidecar.js";
+import { fill, on as onColor } from "./ui.js";
 import { setting } from "./config.js";
 import { takeFill } from "./prstatus.js";
+import { Drafts } from "./drafts.js";
+import { Outbox, isCommand } from "./outbox.js";
 
 export const STATUS_MS = 5000;
 
@@ -106,6 +109,35 @@ function bindSlash(cx) {
   } catch { /* no keys for the list: a click on a row and Enter still complete */ }
 }
 
+// ↑ in an empty box brings back what you sent before in this conversation, as a shell does; ↑ again goes further back,
+// ↓ comes forward, and past the newest the box is empty again. Only while the box is empty or holds a recalled text
+// as it was: in a text of your own the arrows move the cursor.
+export const RECALL_CONTEXT = "FlockbookRecall";
+export const RECALL = { up: "flockbook_recall_up", down: "flockbook_recall_down" };
+let recallBound = false;
+function bindRecall(cx) {
+  if (recallBound || typeof cx?.bind_keys !== "function") return;
+  try {
+    cx.bind_keys([["up", RECALL.up], ["down", RECALL.down]].map(([keystroke, action]) => ({ keystroke, action, context: `${RECALL_CONTEXT} > Input` })));
+    recallBound = true;
+  } catch { /* no keys: the arrows move the cursor as before */ }
+}
+const CUT = 20000;   // the helper cuts a row's text there: such a text is not whole
+// Your messages in `rows`, newest first, each once.
+export function sentTexts(rows) {
+  const out = [];
+  for (const r of (rows ?? []).slice().reverse()) {
+    const text = r.k === "user" && r.from == null ? String(r.text ?? "") : "";
+    if (text.trim() && text.length < CUT && !out.includes(text)) out.push(text);
+  }
+  return out;
+}
+
+// The agents one Escape stops (the helper's interrupt.rs).
+export const STOPS = ["claude", "codex", "pi", "omp"];
+const STOPPING_MS = 6000;
+const PASTE_KEEP_MS = 24 * 3600000;   // the helper removes pasted pictures after a day
+
 // The name being typed after a leading "/", or null: the text has a space (or is not a "/" name).
 export function slashQuery(text) {
   const m = /^\/([^\s]*)$/.exec(String(text ?? ""));
@@ -191,6 +223,7 @@ export class Composer {
     this.input.set_auto_grow?.(1, 8);
     bindPaste(_cx);
     bindSlash(_cx);
+    bindRecall(_cx);
     // A paste that found no text, when the binding above is missing: the clipboard's image, if any.
     this.input.on("paste_other", (_e, cx) => cx.spawn((cx) => this.paste(cx, undefined)));
     // Enter sends. On Shift+Enter the box puts the new line in itself (at the cursor, over a selection);
@@ -225,6 +258,13 @@ export class Composer {
     this.seen = null;
     // (address, cx): the send found a new conversation of the same agent; the chat reads its feed again (set by the chat).
     this.onNewConversation = null;
+    this.rows = () => [];        // (address) → the chat's rows (set by the chat)
+    this.outbox = new Outbox();  // sent, and not in the log yet
+    this.kept = new Drafts();    // the drafts file
+    this.keptPath = new Map();   // address → the conversation its draft is kept under
+    this.recalled = null;        // { list, i, text } while the box holds a recalled message
+    this.canStop = false;        // the helper has `interrupt`
+    this.stopping = null;        // { address, at } after a press on Stop
     this.onSend = null;          // (address, cx): a message goes out (the chat leaves a jump window)
     this.files = [];
     this.sending = false;
@@ -242,6 +282,7 @@ export class Composer {
     this.agent = agent ?? null;
     const a = agent?.address ?? null;
     if (a !== this.address) {
+      this.keepDraft();
       if (this.address) this.drafts.set(this.address, { text: this.input.value(), files: this.files });
       const d = (a && this.drafts.get(a)) || { text: "", files: [] };
       this.drafts.delete(a);
@@ -252,6 +293,78 @@ export class Composer {
     const fill = takeFill(a);
     if (fill) { const cur = this.input.value(); this.setText(cur.trim() ? `${cur.replace(/\s+$/, "")}\n\n${fill}` : fill); this.empty = false; }
     return a ? this : null;
+  }
+
+  // Keeps the shown agent's text under its conversation. The first time that conversation is known, a text kept from
+  // before a restart comes back, if the box is empty.
+  keepDraft() {
+    const a = this.address, path = a ? this.seen?.(a)?.path ?? null : null;
+    if (!path || !this.kept.loaded || this.sending) return false;
+    const was = this.keptPath.get(a);
+    let back = false;
+    if (was !== path) {
+      if (was) this.kept.set(was, "", []);   // a new conversation here (`/clear`): the text goes with the box
+      this.keptPath.set(a, path);
+      const d = this.kept.get(path);
+      if (d && !this.input.value().trim() && !this.files.length) {
+        const pasted = `${appHome()}/flockbook/paste/`, old = Date.now() - d.at > PASTE_KEEP_MS;
+        this.setText(d.text); this.files = d.files.filter((f) => !(old && f.startsWith(pasted)));
+        this.empty = !d.text.trim(); this.slashClosed = d.text; back = true;
+      }
+    }
+    this.kept.set(path, this.input.value(), this.files);
+    return back;
+  }
+
+  // On the chat's tick: the drafts file, and the messages on their way.
+  async tick(cx) {
+    await this.kept.load();
+    if (this.keepDraft()) cx.notify();
+    const a = this.address, working = this.agent?.status === "working";
+    if (this.stopping && (this.stopping.address !== a || !working || Date.now() - this.stopping.at > STOPPING_MS)) { this.stopping = null; cx.notify(); }
+    if (a && this.outbox.of(a).length) {
+      if (this.outbox.settle(a, this.rows(a), { working, kind: this.seen?.(a)?.agent })) cx.notify();
+      await this.outbox.poll(cx, a, working);
+    }
+    await this.kept.save();
+  }
+
+  // Whether ↑ and ↓ recall now.
+  recalling() {
+    const v = this.input.value();
+    return v === "" ? !this.files.length : this.recalled?.text === v;
+  }
+  recallKey(by, cx) {
+    if (!this.recalling()) return;
+    if (this.input.value() === "" || !this.recalled) {
+      if (by < 0) return;
+      const list = sentTexts(this.rows(this.address));
+      this.recalled = { list, i: -1, text: "" };
+    }
+    const r = this.recalled, i = Math.max(-1, Math.min(r.list.length - 1, r.i + by));
+    if (i === r.i) return;
+    r.i = i; r.text = i < 0 ? "" : r.list[i];
+    this.setText(r.text); this.empty = !r.text.trim(); this.slashClosed = r.text;
+    if (i < 0) this.recalled = null;
+    cx.notify();
+  }
+
+  stoppable() { return this.canStop && this.agent?.status === "working" && STOPS.includes(this.seen?.(this.address)?.agent); }
+
+  // Stops the turn the agent works on. The helper checks once more that it is this agent and that it works.
+  // `only`: the agent it is meant for (⌘.), when the box may show another by now.
+  async stop(cx, only = this.address) {
+    const a = this.address;
+    if (!a || a !== only || !this.stoppable() || this.stopping) return;
+    this.stopping = { address: a, at: Date.now() }; this.note = null; cx.notify();
+    const r = await sidecar.interrupt(a, this.seen?.(a) ?? null);
+    const done = r.lines.find((l) => l.type === "done");
+    if (this.address !== a) return;
+    if (r.error || (done?.result !== "sent" && done?.result !== "unconfirmed")) {
+      this.stopping = null;
+      if (done?.result !== "not-working") this.note = { text: r.error?.message ?? done?.message ?? "The agent was not stopped.", bad: true };
+    }
+    cx.notify();
   }
 
   // Asks the helper for the shown agent's commands (at most every CMDS_MS), if it has `commands`. An agent it lists
@@ -339,6 +452,8 @@ export class Composer {
       const before = JSON.stringify(this.status.get(a) ?? null);
       this.status.set(a, line);
       if (JSON.stringify(line) !== before) cx.notify();
+      const can = await sidecar.hasCommand("interrupt");
+      if (can !== this.canStop) { this.canStop = can; cx.notify(); }
     } finally { this.statusBusy = false; }
   }
 
@@ -385,7 +500,8 @@ export class Composer {
     const s = text !== this.slashClosed ? this.slashFor(text) : null;
     if (s && !s.items.some((c) => c.name === s.query)) return this.complete(s, s.items[s.pick], cx);
     const files = b.files;
-    this.sending = true; this.note = null;
+    this.sending = true; this.note = null; this.recalled = null;
+    const out = isCommand(text) ? null : this.outbox.add(a, text, withFiles(text, files), this.rows(a));
     this.onSend?.(a, cx);
     b.setText(""); b.files = [];
     cx.notify();
@@ -395,15 +511,31 @@ export class Composer {
       const moved = sidecar.agentChanged(done), fresh = sidecar.newConversation(done);
       // Only "sent" and "unconfirmed" (it may still arrive) mean the text went out; any other result did not send.
       if (r.error || !done || (done.result !== "sent" && done.result !== "unconfirmed")) {
+        if (out) this.outbox.drop(out);
         // Put the text back, unless the box moved to another agent or something new was typed.
         if (this.address === a && !b.input.value()) { b.setText(text); b.files = files; }
         else if (this.address !== a) this.drafts.set(a, { text, files });
         this.note = { text: fresh ? sidecar.NEW_CONVERSATION : moved ? sidecar.AGENT_CHANGED : (r.error?.message ?? done?.message) || "The message was not sent.", bad: true };
         if (fresh) this.onNewConversation?.(a, cx);
-      } else if (done.result === "unconfirmed") {
-        this.note = { text: "Sent. The agent did not confirm it yet.", bad: false };
+      } else {
+        if (out) this.outbox.sent(out);
+        // Another agent came into the box meanwhile: the draft on file is the sent text, or what was typed after it.
+        const path = this.address !== a ? this.keptPath.get(a) : null;
+        if (path) { const d = this.drafts.get(a); this.kept.set(path, d?.text ?? "", d?.files ?? []); }
+        if (done.result === "unconfirmed") this.note = { text: "Sent. The agent did not confirm it yet.", bad: false };
+        this.onSent?.(a);
       }
     } finally { this.sending = false; cx.notify(); }
+  }
+
+  // Beside Send, not in its place: a message can still go out while the agent works.
+  stopButton(t) {
+    const busy = Boolean(this.stopping);
+    return h_flex().id("stop").tooltip("Stop this turn (⌘.)").h(30).px(12).gap(6).items_center().flex_none().rounded(15).text_size(12.5).font_weight(500)
+      .bg(fill(t, busy ? 1 : 2)).text_color(busy ? t.dim : t.foreground)
+      .when(!busy, (el) => el.hover((s) => s.bg(fill(t, 3))).on_click((_e, cx) => cx.spawn((cx) => this.stop(cx))))
+      .child(div().size(9).flex_none().rounded(2).bg(busy ? t.dim : t.foreground))
+      .child(busy ? "Stopping…" : "Stop");
   }
 
   render(agent, t) {
@@ -414,10 +546,10 @@ export class Composer {
     const s = this.slash();
     const shown = s ? s.items.slice(s.top, s.top + SLASH_ROWS) : [];
     const row = (c, j) => h_flex().id(`slash-${s.top + j}`).w_full().h(ROW_PX).px(10).gap(10).items_center().rounded(8)
-      .when(s.top + j === s.pick, (el) => el.bg(t.hover))
+      .when(s.top + j === s.pick, (el) => el.bg(t.selected))
       .hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => this.complete(s, c, cx))
-      .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child(s.kind === "arg" ? c.name : `/${c.name}`))
+      .child(div().flex_none().text_size(13).font_weight(500).text_color(t.foreground).child(s.kind === "arg" ? c.name : `/${c.name}`))
       .when(Boolean(c.hint), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(c.hint)))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(c.description || ""))
       // Sent bare, it opens a screen in the terminal (a picker, settings): it goes out only with a value.
@@ -427,26 +559,30 @@ export class Composer {
         .child(`${s.top + 1}–${s.top + shown.length} of ${s.items.length}`)
       : null;
     const empty = !b.input.value().trim() && !b.files.length;
-    const tag = (x) => h_flex().h(22).px(8).gap(4).items_center().rounded(11).flex_none().text_size(11.5)
-      .bg(x.warn ? t.blocked : t.chrome).text_color(x.warn ? t.background : t.muted).border(1).border_color(x.warn ? t.blocked : t.border)
+    const tag = (x) => h_flex().h(22).px(8).gap(5).items_center().rounded(7).flex_none().text_size(11.5)
+      .bg(x.warn ? t.blocked : fill(t, 1)).text_color(x.warn ? onColor(t.blocked, t) : t.muted)
       .when(x.kind === "branch", (el) => el.child(svg(icon("branch")).size(11)))
       .when(x.kind === "cwd", (el) => el.child(svg(icon("folder")).size(11)))
       .child(div().max_w(220).truncate().child(x.text));
-    const fileChip = (p, i) => h_flex().id(`file-${i}`).h(24).pl(8).pr(4).gap(4).items_center().rounded(8).bg(t.chrome).text_size(12).text_color(t.foreground)
+    const fileChip = (p, i) => h_flex().id(`file-${i}`).h(26).pl(8).pr(4).gap(6).items_center().rounded(8).bg(fill(t, 2)).text_size(12).text_color(t.foreground)
+      .child(svg(icon("doc")).size(12).flex_none().text_color(t.muted))
       .child(div().max_w(180).truncate().child(base(p)))
       .child(div().id(`file-x-${i}`).size(16).flex().items_center().justify_center().rounded(4).text_color(t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.files = this.files.filter((f) => f !== p); cx.notify(); }).child("×"));
-    return v_flex().id("composer").w_full().px(16).pb(14).pt(6).gap(6).items_center()
+        .on_click((_e, cx) => { this.files = this.files.filter((f) => f !== p); cx.notify(); }).child(svg(icon("close")).size(10)));
+    return v_flex().id("composer").w_full().px(16).pb(14).pt(10).gap(8).items_center()
       .key_context(PASTE_CONTEXT)
       .on_action(PASTE_ACTION, (_e, cx) => { const text = cx.read_from_clipboard?.(); cx.spawn((cx) => this.paste(cx, text)); })
       .when(setting("status_row") !== "hide", (el) => el.child(h_flex().id("tags").w_full().max_w(800).gap(5).items_center().overflow_x_scroll().children(tags.map(tag))))
-      .when(Boolean(s), (el) => el.child(v_flex().id("slash").w_full().max_w(800).p(4).gap(0).rounded(12).bg(t.raised)
+      .when(Boolean(s), (el) => el.child(v_flex().id("slash").w_full().max_w(800).p(5).gap(0).rounded(13).bg(t.raised)
         .border(1).border_color(t.border).shadow_sm().on_scroll_wheel((e, cx) => this.slashWheel(e, cx))
         .children(shown.map(row)).when(Boolean(more), (l) => l.child(more))))
-      .child(v_flex().id("box").w_full().max_w(800).rounded(16).bg(t.raised).border(1).border_color(t.border).shadow_sm().px(12).pt(10).pb(8).gap(6)
+      .child(v_flex().id("box").w_full().max_w(800).rounded(18).bg(t.raised).border(1).border_color(t.border).shadow_sm().px(12).pt(12).pb(10).gap(8)
         .when(this.files.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(this.files.map(fileChip))))
         .child(div().id("slash-keys").w_full()
           .when(Boolean(s), (el) => el.key_context(SLASH_CONTEXT))
+          .when(!s && this.recalling(), (el) => el.key_context(RECALL_CONTEXT))
+          .on_action(RECALL.up, (_e, cx) => this.recallKey(1, cx))
+          .on_action(RECALL.down, (_e, cx) => this.recallKey(-1, cx))
           .on_action(SLASH.up, (_e, cx) => this.slashKey("up", cx))
           .on_action(SLASH.down, (_e, cx) => this.slashKey("down", cx))
           .on_action(SLASH.complete, (_e, cx) => this.slashKey("complete", cx))
@@ -457,12 +593,15 @@ export class Composer {
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => cx.spawn((cx) => this.pickFiles(cx))).child(svg(icon("plus")).size(15))))
           .child(div().flex_1())
-          .when(Boolean(branch), (el) => el.child(h_flex().gap(4).items_center().text_size(12).text_color(t.muted)
+          // The tag row names the branch; without that row it is here.
+          .when(Boolean(branch) && setting("status_row") === "hide", (el) => el.child(h_flex().gap(4).items_center().text_size(12).text_color(t.muted)
             .child(svg(icon("branch")).size(12)).child(div().max_w(200).truncate().child(branch.text))))
-          .child(div().id("send").size(28).flex_none().flex().items_center().justify_center().rounded(14)
-            .bg(empty || this.sending ? t.chrome : t.accent).text_color(empty || this.sending ? t.dim : t.background)
+          .when(this.stoppable(), (el) => el.child(this.stopButton(t)))
+          .child(div().id("send").size(30).flex_none().flex().items_center().justify_center().rounded(15)
+            .bg(empty || this.sending ? fill(t, 2) : t.accent).text_color(empty || this.sending ? t.dim : onColor(t.accent, t))
+            .when(!empty && !this.sending, (el) => el.hover((s) => s.opacity(0.88)))
             .on_click((_e, cx) => cx.spawn((cx) => this.submit(cx)))
-            .child(this.sending ? svg(icon("spinner")).size(13).spin(SPIN_MS) : svg(icon("send")).size(14)))))
+            .child(this.sending ? svg(icon("spinner")).size(13).spin(SPIN_MS) : svg(icon("send")).size(15)))))
       .when(Boolean(this.note), (el) => el.child(div().id("send-note").w_full().max_w(800).text_size(12)
         .text_color(this.note.bad ? t.blocked : t.muted).child(this.note.text)));
   }

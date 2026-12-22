@@ -64,6 +64,8 @@ Die Installation überschreibt nie, was du hast: Gibt es schon ein Layout, einen
 | `⌘B` | Seitenleiste ein- oder ausblenden |
 | `⌘K` | Befehlspalette |
 | `⌘⇧I` | Needs you |
+| `⌘J` | Zum nächsten Agent, der auf dich wartet |
+| `⌘.` | Den laufenden Schritt des Agents stoppen |
 | `⌘⇧\` | Overview |
 | `⌘⇧H` | History (wenn die History-Einstellung an ist) |
 | `⌘⇧R` | Resources |

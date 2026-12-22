@@ -151,7 +151,7 @@ The paths below are in the herdr-app home: `~/.config/herdr-app` by default, els
    - `layouts/flockbook.json`
    - `mods/flockbook/` (the whole folder)
    - `themes/flockbook.json`, `themes/flockbook-light.json`, `themes/flockbook-mac.json` and `themes/flockbook-mac-light.json`
-   - `flockbook/` (the whole folder). It holds the helper (`bin/`), the helpers for other machines (`remote/`), `install.json`, your Flockbook settings (`config.json`), pasted images (`paste/`), the Phone page's files (`serve/`, `uploads/`) and the helper's state, such as `cache.json`, `answered/`, `resources/`, `search/`, `history.idx`, `glance.json`, `glance-marks.json`, `remote.json`, `summary.json`, `summary-usage.jsonl` and `update-check.json`.
+   - `flockbook/` (the whole folder). It holds the helper (`bin/`), the helpers for other machines (`remote/`), `install.json`, your Flockbook settings (`config.json`), pasted images (`paste/`), the Phone page's files (`serve/`, `uploads/`) and the helper's state, such as `cache.json`, `answered/`, `resources/`, `search/`, `history.idx`, `glance.json`, `glance-marks.json`, `drafts.json` (text you typed and did not send), `remote.json`, `summary.json`, `summary-usage.jsonl` and `update-check.json`.
    - `layouts/.state/flockbook.json`, if it is there. Flockbook reads it to know if the sidebar was open.
 5. In `keys.json`, remove the `"layout:flockbook"` section. The install adds keys only to that section. If you added your own keys to it, remove only the Flockbook keys: they are listed in [keys.json](keys.json). A key that you set before the install kept your command, so it is yours.
 6. If you used the Phone page, also delete `~/.flockbook/serve/` and, on macOS, `~/Library/Logs/flockbook-modfeed-serve.log`.

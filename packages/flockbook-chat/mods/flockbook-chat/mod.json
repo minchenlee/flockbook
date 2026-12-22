@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "overlay": { "kind": "popup", "width": 2, "height": 2 },
+  "palette": [
+    { "title": "Flockbook: Chat", "command": "mod.open", "args": { "name": "flockbook-chat" }, "words": "chat conversation read reply transcript messages claude codex agent markdown" }
+  ]
+}

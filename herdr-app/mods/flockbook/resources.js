@@ -24,7 +24,9 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, shared, setShared, openOverlay, closeOverlay, exec, window } from "herdr";
+import { MOD } from "./modname.js";
 import { currentAgent, machineOf, icon, showScreen, sidebarShown, viewOnScreen, SPIN_MS } from "./state.js";
+import { fill } from "./ui.js";
 import * as sidecar from "./sidecar.js";
 import { GUTTER, columnWidth } from "./estimate.js";
 
@@ -51,7 +53,7 @@ const GAP = 12, TOP = 60;             // under the 56 px bar
 export const RES_TOP = TOP;
 export const KEY_FIND_ON = "flockbook.find.on"; // the chat's find bar is open (findbar.js): the window starts under it
 export const FIND_PILL_H = 32;        // the find bar's height (findbar.js)
-export const INPUT_GUESS = 160;       // the chat input's height before chat.js has measured it (one line, status row: about 150)
+export const INPUT_GUESS = 174;       // the chat input's height before chat.js has measured it (one line, status row: about 164)
 const MIN_PANEL = 260;                // less room right of the column: PANEL_W wide over the chat
 export const KEY_INPUT_H = "flockbook.input.height"; // the chat input's height (chat.js), for the window's bottom
 const INPUT_W = 800, INPUT_SIDE = 16; // the chat input: max_w(800) inside px(16) (composer.js)
@@ -437,11 +439,19 @@ export function placeNow(expanded = []) {
 // Opens the window at `p`, then closes `old` (a refit): the new one is open before the old one goes, and the old
 // one's close() sees that it is no longer the open one. No `key`: Herdr opens a keyed window where that key's
 // window was (dropped there, or the one it replaces), not at `p.at`.
+// On its own (the Flockbook Resources mod in another layout) there is no chat to place it beside, and Herdr gives
+// mods no window size: it opens centered, PANEL_W wide and most of the window's height, and stays where you drag it
+// (its `key`). It is not opened again to fit.
+export const ALONE = MOD !== "flockbook";
+const ALONE_H = 0.8;   // a share of the window
 function openPanel(p, extra = {}, old = null) {
   if (shared(KEY_RUN) !== RUN) setShared(KEY_RUN, RUN);
   setShared(KEY_FRAME, p);
-  const id = openOverlay({ mod: "flockbook", props: { view: "resources", drawer: p.drawer, ...extra }, kind: "window", frame: "none",
-    at: p.at, width: p.width, height: p.height });
+  const id = ALONE
+    ? openOverlay({ mod: MOD, props: { view: "resources", drawer: false, ...extra }, kind: "window", frame: "none", key: MOD,
+      width: PANEL_W, height: ALONE_H })
+    : openOverlay({ mod: MOD, props: { view: "resources", drawer: p.drawer, ...extra }, kind: "window", frame: "none",
+      at: p.at, width: p.width, height: p.height });
   setShared(KEY_OPEN, id);
   if (old && old !== id) closeOverlay(old);
 }
@@ -454,7 +464,7 @@ export function toggleResources() {
   if (open && panelOpen()) { setShared(KEY_OPEN, null); closeOverlay(open); return; }
   if (open) closeOverlay(open);   // left from before a restart
   setShared(KEY_SCOPE, shared(KEY_SCOPE) ?? "agent");
-  openPanel(placeNow());
+  openPanel(ALONE ? null : placeNow());
 }
 
 // The empty window's title and line: no agent, the helper there cannot list them (`error`), or nothing yet.
@@ -463,7 +473,8 @@ export function emptyText(address, error = null, d = undefined) {
   const m = machineOf(address) ?? "this machine";
   if (!address) return ["No agent here", "Open an agent's tab to see what it pointed you to."];
   if (error === "old") return ["Helper too old", `The Flockbook helper on ${m} is too old to list resources. Update it to see them here.`];
-  if (error === "nohelper") return ["No Flockbook helper", "Install the Flockbook helper to see resources here: curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh"];
+  // On its own (a gallery mod, not the Flockbook layout), the install puts in the helper alone.
+  if (error === "nohelper") return ["No Flockbook helper", `Install the Flockbook helper to see resources here: curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh${MOD === "flockbook" ? "" : " -s -- --helper-only"}`];
   if (error === "missing") return ["No helper there", `${m} has no Flockbook helper yet. Install it from the chat to see resources here.`];
   if (error === "nolog") return ["Can't find this chat's log", "Resources show up here once the agent's conversation has a log."];
   if (error === "unreadable") return ["Can't read this chat's log", "Flockbook could not open the agent's log. It tries again in a moment."];
@@ -517,7 +528,7 @@ export class ResourcesView {
   // The window's size changed (the list does not change it: one height): open it again at its new size (no way to
   // resize an open window). At most once a tick.
   refit() {
-    if (!isWindow() || !panelOpen()) return;
+    if (ALONE || !isWindow() || !panelOpen()) return;
     const p = placeNow([...this.expanded]);
     if (!needsRefit(shared(KEY_FRAME), p, this.inside || this.hover !== null)) return;
     openPanel(p, { refit: true, focus: Boolean(this.h?.is_focused?.()), seenAtOpen: this.seenAtOpen, expanded: [...this.expanded], openPrs: [...this.openPrs] }, props()?.overlay ?? shared(KEY_OPEN));
@@ -558,7 +569,7 @@ export class ResourcesView {
 
     const header = h_flex().id("res-head").h(46).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
       .child(div().text_size(13).font_weight(600).text_color(t.foreground).child("Resources"))
-      .child(div().id("res-scope").h(22).px(8).flex().items_center().rounded(11).bg(t.selected).text_size(11.5).text_color(t.muted).child("This agent"))
+      .child(div().id("res-scope").h(22).px(8).flex().items_center().rounded(6).bg(fill(t, 2)).text_size(11.5).text_color(t.muted).child("This agent"))
       .child(div().flex_1())
       // The count (owner 11-25: here, not in a footer, so the list has the room).
       .child(div().id("res-count").flex_none().text_size(11.5).text_color(t.muted)
@@ -594,8 +605,8 @@ export class ResourcesView {
           .child(div().text_size(11.5).text_color(t.foreground).child(`${c.author ? `${c.author}: ` : ""}${c.text}`))))
         .when((ps.threads?.unresolved ?? 0) > (ps.threads?.items ?? []).length, (el) => el.child(small(`and ${ps.threads.unresolved - ps.threads.items.length} more unresolved`)))
         .when(!prNeedsWork(ps), (el) => el.child(small(ps.state === "open" ? "Nothing waits on this pull request." : "This pull request is not open.")))
-        .when(prNeedsWork(ps) && Boolean(address), (el) => el.child(h_flex().pt(3).child(div().id(`res-pr-hand-${it.id}`).h(24).px(10).flex().items_center().rounded(6)
-          .bg(t.raised).border(1).border_color(t.border).text_size(11.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .when(prNeedsWork(ps) && Boolean(address), (el) => el.child(h_flex().pt(3).child(div().id(`res-pr-hand-${it.id}`).h(26).px(10).flex().items_center().rounded(7)
+          .bg(fill(t, 2)).text_size(12).font_weight(500).text_color(t.foreground).hover((s) => s.bg(fill(t, 3)))
           .tooltip("Puts what is wrong in the reply box. Nothing is sent.")
           .on_mouse_down("left", stop)
           .on_click((_e, cx) => { cx?.stop_propagation?.(); fillReply(address, handText(ps)); this.note = { id: it.id, text: "In the reply box. Read it, then send.", ok: true }; cx?.notify?.(); })
@@ -610,7 +621,7 @@ export class ResourcesView {
           cx?.spawn?.(async (acx) => { const p = await pending; this.note = p.why ? { id: it.id, text: p.why } : p.copy ? { id: it.id, text: "Copied.", ok: true } : null; acx?.notify?.(); });
         })
         .when(fresh, (el) => el.child(div().id(`res-new-${it.id}`).absolute().left(1).top(16).size(6).rounded(3).bg(t.accent)))
-        .child(div().size(22).flex_none().mt(1).rounded(6).bg(t.raised).flex().items_center().justify_center()
+        .child(div().size(22).flex_none().mt(1).rounded(6).bg(fill(t, 2)).flex().items_center().justify_center()
           .when(gone, (el) => el.opacity(0.5)).child(svg(icon(iconOf(it))).size(12).text_color(t.muted)))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(h_flex().gap(6).items_center()

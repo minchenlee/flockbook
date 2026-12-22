@@ -115,6 +115,12 @@ export const send = (terminal, text, files = [], seen = null) => call("send", ["
   ...(seen?.agent ? ["--expect-kind", seen.agent] : []), ...(seen?.path ? ["--expect-path", seen.path] : []),
   "--cache", cachePath()]);
 
+// Stops the turn the agent works on (one Escape), on the person's press only. `seen`: as for send.
+export const interrupt = (terminal, seen = null) => call("interrupt", ["--terminal", terminal,
+  ...(seen?.agent ? ["--expect-kind", seen.agent] : []), ...(seen?.path ? ["--expect-path", seen.path] : []), "--cache", cachePath()]);
+// The agent's own queue: messages it has not taken yet (docs/protocol.md, queued). Reads only.
+export const queue = (terminal) => call("queue", ["--terminal", terminal, "--cache", cachePath()]);
+
 // The sidecar's "changed" reply when another agent took the pane: nothing was sent.
 export const AGENT_CHANGED = "Another agent is in this pane now. Nothing was sent.";
 export const agentChanged = (done) => done?.result === "changed" && /another agent/i.test(done?.message ?? "");

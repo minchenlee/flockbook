@@ -6,6 +6,8 @@ import { theme, props, run, openOverlay, closeOverlay, agents, shared, setShared
 import { openTerminal, showScreen, shownScreen, showAgent, openTab, showSettings, KEY_SCREEN, KEY_REMOVE, machineOf } from "./state.js";
 import { setting } from "./config.js";
 import { openPicture } from "./sidecar.js";
+import { danger } from "./ui.js";
+import { MOD } from "./modname.js";
 import { notify } from "herdr";
 
 const ROW_H = 28, PAD = 6, WIDTH = 220;
@@ -17,7 +19,7 @@ export function openMenu(items, at = "pointer") {
   const list = items.filter(Boolean);
   if (!list.length) return null;
   const seps = list.filter((i) => i.sep).length;
-  return openOverlay({ mod: "flockbook", props: { view: "menu", items: list }, kind: "popup", at,
+  return openOverlay({ mod: MOD, props: { view: "menu", items: list }, kind: "popup", at,
     width: WIDTH, height: PAD * 2 + list.length * ROW_H + seps * 9 + 2 });
 }
 
@@ -97,7 +99,7 @@ export class MenuView {
     for (const [i, item] of (p.items ?? []).entries()) {
       if (item.sep) rows.push(div().h(1).mx(6).my(4).bg(t.border));
       rows.push(h_flex().id(`menu-${i}`).h(ROW_H).px(10).items_center().rounded(6).text_size(13)
-        .text_color(item.danger ? t.blocked : t.foreground).hover((s) => s.bg(t.hover))
+        .text_color(item.danger ? danger(t) : t.foreground).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { closeOverlay(p.overlay); if (item.act === "copy") cx?.write_to_clipboard?.(item.args?.text ?? ""); else act(item); })
         .child(div().truncate().child(item.label)));
     }

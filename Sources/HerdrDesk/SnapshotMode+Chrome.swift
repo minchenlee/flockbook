@@ -119,7 +119,7 @@ import SwiftUI
         step("title keeps the part before \" · \" (\(WorkspaceSummary.title(ws("[ME] Meadow Migration · Discovery", []))))",
              WorkspaceSummary.title(ws("[ME] Meadow Migration · Discovery", [])) == "Meadow Migration")
         let busy = ws("A", [.blocked, .working, .working, .done, .idle])
-        step("tooltip carries the detail (\(WorkspaceSummary.tooltip(busy)))", WorkspaceSummary.tooltip(busy) == "A · 1 need you · 2 working · 1 done · 5 tabs")
+        step("tooltip carries the detail (\(WorkspaceSummary.tooltip(busy)))", WorkspaceSummary.tooltip(busy) == "A · 1 needs you · 2 working · 1 done · 5 tabs")
         AppDefaults.store.removeObject(forKey: AppSettings.allowInputKey)
         print("sidebar-test: \(failures == 0 ? "PASS" : "FAIL x\(failures)")")
         NSApp.terminate(nil)

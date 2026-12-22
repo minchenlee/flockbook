@@ -20,6 +20,9 @@ beforeEach(() => {
 test("tab marks: up to 5 shown, else 3 and +N; monograms", () => {
   assert.equal(tabMarks([tab(1, "done"), tab(2, null)]).shown.length, 1);
   assert.deepEqual([tabMarks(Array(6).fill(tab(1, "done"))).shown.length, tabMarks(Array(6).fill(tab(1, "done"))).more], [3, 3]);
+  // The 3 that matter most, in the tabs' order: a tab that waits is never behind the "+N".
+  const many = ["done", null, null, "working", null, "blocked"].map((s, i) => ({ ...tab(i, s), agents: ["t1"] }));
+  assert.deepEqual(tabMarks(many).shown.map((x) => x.status), ["done", "working", "blocked"]);
   assert.equal(monogram("flock book"), "FB");
   assert.equal(monogram("api"), "AP");
 });
@@ -41,7 +44,7 @@ test("side: Needs you badge, one row per space, clicks run herdr commands", () =
 test("needs: blocked agents of every space; pick one; open its chat", () => {
   const v = new NeedsView(fakeCx());
   let el = v.render(fakeCx());
-  assert.match(textOf(byId(el, "needs-list")), /Needs you · 2/);
+  assert.match(textOf(byId(el, "needs-list")), /Needs you 2/);
   assert.ok(byId(el, "need-t1") && byId(el, "need-t3") && !byId(el, "need-t2"));
   assert.match(textOf(byId(el, "needs-detail")), /fix login/);
   const cx = fakeCx();

@@ -6,7 +6,8 @@ import { theme, spaces, run, openOverlay, closeOverlay, props, shared, setShared
 import { KEY_SIDE_W } from "./resources.js";
 import { openMenu, spaceItems } from "./menu.js";
 import { needing, showNeeds, showOverview, showHistory, showSettings, shownScreen, icon, showSpace, toggleSidebar, sidebarShown, peekClosed, PEEK_W, PEEK_GAP, SPRING } from "./state.js";
-import { statusMark, lightsRoom, BAR_H } from "./top.js";
+import { lightsRoom, BAR_H } from "./top.js";
+import { statusMark, countBadge, monogramChip, sectionLabel } from "./ui.js";
 import { updateLine } from "./settings.js";
 import { updateSeen, setting } from "./config.js";
 import { dragger, dropPlace } from "./drag.js";
@@ -15,11 +16,14 @@ import { dragger, dropPlace } from "./drag.js";
 // sidebar draw from the same one.
 const drag = dragger("y");
 
-// Status marks for a space's tabs: all of them up to 5, else the first 3 and "+N".
+// Status marks for a space's tabs, in their order: all of them up to 5, else the 3 that matter most (needs you,
+// working, done, then idle) and "+N", so a tab that waits is never behind the "+N".
+const URGENCY = { blocked: 3, working: 2, done: 1 };
 export function tabMarks(tabs) {
   const live = tabs.filter((t) => t.status);
   if (live.length <= 5) return { shown: live, more: 0 };
-  return { shown: live.slice(0, 3), more: live.length - 3 };
+  const keep = new Set(live.map((_t, i) => i).sort((a, b) => (URGENCY[live[b].status] ?? 0) - (URGENCY[live[a].status] ?? 0) || a - b).slice(0, 3));
+  return { shown: live.filter((_t, i) => keep.has(i)), more: live.length - 3 };
 }
 
 // Two letters for the monogram: the first letters of the first two words, else the first two letters.
@@ -63,8 +67,7 @@ export class SideView {
     // Drawn in the open sidebar (docked or floating): seen, so the top bar's dot goes (once per version).
     if (update && (this.floating || sidebarShown())) updateSeen();
     const waiting = needing().length;
-    const badge = waiting ? div().px(6).h(18).rounded(9).flex().items_center().text_size(11).font_semibold()
-      .bg(t.blocked).text_color(t.background).child(String(waiting)) : null;
+    const badge = waiting ? countBadge(t, waiting) : null;
 
     // Every row: 10 px in, a 22 px icon or monogram column, then the label, so the labels, the
     // "Workspaces" heading and the right edges (badge, marks, +) line up.
@@ -91,12 +94,13 @@ export class SideView {
         // The line in the 1 px gap between rows, above or below this one.
         .when(Boolean(line), (el) => el.child(div().id("space-drop-line").absolute().left(4).right(4).h(2).rounded(1).bg(t.accent)
           .when(line.after, (l) => l.bottom(-1.5)).when(!line.after, (l) => l.top(-1.5))))
-        .child(div().size(22).flex_none().rounded(6).flex().items_center().justify_center().text_size(10.5).font_semibold()
-          .bg(t.raised).border(1).border_color(t.border).text_color(t.muted).child(monogram(s.name)))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(s.active ? t.foreground : t.muted).child(s.name))
-        .child(h_flex().gap(4).items_center().flex_none()
-          .children(shown.map((tab) => statusMark(tab.status, t) ?? div().size(6).rounded(3).bg(t.dim)))
-          .when(more > 0, (el) => el.child(div().text_size(11).text_color(t.muted).child(`+${more}`))));
+        // A space where nothing waits or works reads quieter.
+        .child(monogramChip(t, monogram(s.name), { strong: s.active }))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).when(s.active, (el) => el.font_weight(500))
+          .text_color(s.active || (s.tabs ?? []).some((x) => x.status === "blocked" || x.status === "working") ? t.foreground : t.muted).child(s.name))
+        .child(h_flex().gap(3).items_center().flex_none()
+          .children(shown.map((tab) => statusMark(tab.status, t, 12)))
+          .when(more > 0, (el) => el.child(div().min_w(18).text_right().text_size(11).text_color(t.muted).child(`+${more}`))));
     };
 
     // The header: the sidebar button right of the window buttons, where the top bar has it while
@@ -118,12 +122,12 @@ export class SideView {
       .relative().left(this.slid ? 0 : -PEEK_W).when(this.slid, (el) => el.spring("left", SPRING));
     return root
       .child(header)
-      .child(row("side-new", "plus", "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
-      .child(row("side-needs", "bell", "Needs you", () => showNeeds(), badge, screen === "needs"))
+      .child(row("side-new", "compose", "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+      .child(row("side-needs", "inbox", "Needs you", () => showNeeds(), badge, screen === "needs"))
       .child(row("side-overview", "grid", "Overview", () => showOverview(), null, screen === "overview"))
-      .when(setting("history") === "on", (el) => el.child(row("side-history", "message", "History", () => showHistory(), null, screen === "history")))
-      .child(h_flex().mt(14).mb(2).px(10).items_center()
-        .child(div().flex_1().text_size(11.5).font_semibold().text_color(t.muted).child("Workspaces"))
+      .when(setting("history") === "on", (el) => el.child(row("side-history", "history", "History", () => showHistory(), null, screen === "history")))
+      .child(h_flex().mt(16).mb(4).px(10).items_center()
+        .child(div().flex_1().child(sectionLabel(t, "Workspaces")))
         .child(div().id("space-new").size(20).rounded(5).flex().items_center().justify_center().text_color(t.muted)
           .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(() => run("space.new"))
           .child(svg(icon("plus")).size(12))))

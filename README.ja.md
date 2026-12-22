@@ -64,6 +64,8 @@ curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/inst
 | `⌘B` | サイドバーの表示・非表示 |
 | `⌘K` | コマンドパレット |
 | `⌘⇧I` | Needs you |
+| `⌘J` | あなたを待っている次のエージェントへ |
+| `⌘.` | エージェントのターンを停止 |
 | `⌘⇧\` | Overview |
 | `⌘⇧H` | History（History の設定がオンのとき） |
 | `⌘⇧R` | Resources |

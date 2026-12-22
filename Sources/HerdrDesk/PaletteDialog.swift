@@ -148,7 +148,11 @@ struct PaletteDialog: View {
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 Divider()
                 if rows.isEmpty {
-                    Text("Nothing matches “\(typed)”").foregroundStyle(.secondary).padding(.vertical, 28)
+                    VStack(spacing: 4) {
+                        Text("Nothing matches “\(typed)”").font(.headline)
+                        Text("Try a part of a tab, a workspace or a command.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 32)
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -173,6 +177,17 @@ struct PaletteDialog: View {
                         }
                     }
                 }
+                Divider()
+                HStack(spacing: 6) {
+                    if !rows.isEmpty { Text("\(chosen + 1) of \(rows.count)").monospacedDigit() }
+                    Spacer()
+                    KbdGroup(caps: ["↑", "↓"]); Text("move").padding(.trailing, 6)
+                    KbdGroup(caps: ["↩"]); Text("go").padding(.trailing, 6)
+                    KbdGroup(caps: ["⎋"]); Text("close")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 14).frame(height: 34)
+                .accessibilityHidden(true)
             }
             .frame(width: 620)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -202,16 +217,39 @@ struct PaletteDialog: View {
 
     @ViewBuilder private func line(_ row: Row, chosen: Bool) -> some View {
         HStack(spacing: 8) {
-            if let s = row.status { StatusGlyph(status: s).frame(width: 16) }
-            else { Image(systemName: Self.icon(row.entry.kind)).foregroundStyle(.secondary).frame(width: 16) }
+            let command = row.entry.kind == .command ? Palette.commands.first { "cmd-\($0.id)" == row.entry.id } : nil
+            if let s = row.status { StatusGlyph(status: s).frame(width: 18) }
+            else { Image(systemName: command?.symbol ?? Self.icon(row.entry.kind)).foregroundStyle(.secondary).frame(width: 18) }
             Text(row.entry.title).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 12)
-            Text(row.entry.sub).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if let command { KbdGroup(caps: command.caps) }
+            else { Text(row.entry.sub).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
         }
         .padding(.horizontal, 10).frame(height: 30)
         .background(chosen ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .padding(.horizontal, 6)
     }
+}
+
+extension Palette.Command {
+    /// Its own symbol, the sidebar's and the toolbar's for the same thing.
+    var symbol: String {
+        switch id {
+        case "needs": "tray"
+        case "overview": "square.grid.2x2"
+        case "history": "clock.arrow.circlepath"
+        case "resources": "link"
+        case "terminal": "apple.terminal"
+        case "sidebar": "sidebar.left"
+        case "find": "magnifyingglass"
+        case "settings": "gearshape"
+        case "new-tab": "square.and.pencil"
+        case "shortcuts": "keyboard"
+        default: "command"
+        }
+    }
+    /// Its keys, one keycap each: "⌘⇧I" is ⌘, ⇧ and I.
+    var caps: [String] { keys.map(String.init) }
 }
 
 /// Makes the palette's field the window's first responder when the dialog shows. SwiftUI's focus alone does not

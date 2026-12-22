@@ -82,6 +82,7 @@ Numbers that change (times, counts, `+128`) use tabular figures (`.monospacedDig
 
 - **Real app: SF Symbols**, hierarchical rendering mode, `.imageScale(.medium)`, weight `.regular`.
 - **HTML mocks: [Lucide](https://lucide.dev) v0.460.0**, ISC license ("Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022."). Chosen because it is the closest open set to SF Symbols: rounded caps and joins, 24-grid, same metaphors. The SVGs are inlined as a `<symbol>` sprite.
+- **Herdr app mod:** Lucide outlines too, in `herdr-app/mods/flockbook/icons/` (stroke 2.1 on the 24 grid, as Herdr draws them small). The shared pieces (state marks, buttons, keycaps, tiles, empty screens) are in `ui.js`; a view does not draw its own.
 - **One stroke:** 1.75 at all sizes. **One size scale:** 14 (inline, chips, sidebar disclosure) · 16 (default, rows, toolbar) · 20 (card icons).
 
 | Purpose | Lucide (mock) | SF Symbol (Swift) |

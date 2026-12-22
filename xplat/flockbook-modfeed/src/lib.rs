@@ -8,6 +8,7 @@ pub mod config;
 pub mod feed;
 pub mod glance;
 pub mod install;
+pub mod interrupt;
 pub mod locate;
 pub mod mdsplit;
 pub mod models;

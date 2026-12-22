@@ -64,6 +64,8 @@ curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/inst
 | `⌘B` | 사이드바 보이기·숨기기 |
 | `⌘K` | 명령 팔레트 |
 | `⌘⇧I` | Needs you |
+| `⌘J` | 나를 기다리는 다음 에이전트로 이동 |
+| `⌘.` | 에이전트의 턴 중지 |
 | `⌘⇧\` | Overview |
 | `⌘⇧H` | History(History 설정이 켜져 있을 때) |
 | `⌘⇧R` | Resources |

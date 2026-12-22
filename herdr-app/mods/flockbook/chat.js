@@ -3,8 +3,8 @@
 // cannot be scrolled from code, and the chat must open at the newest message. Every row shows in full.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { theme, run, shared, setShared, settings, appHome } from "herdr";
-import { currentAgent, currentTerminal, openTerminal, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H } from "./state.js";
+import { theme, run, shared, setShared, settings, appHome, openOverlay, agents } from "herdr";
+import { togglePalette, currentAgent, currentTerminal, openTerminal, bindAgent, boundAddress, agentName, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H, KEY_STOP } from "./state.js";
 import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
 import * as sidecar from "./sidecar.js";
@@ -17,15 +17,17 @@ import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWid
   CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H, PIC_W, PIC_MAX } from "./metrics.js";
 import { Composer } from "./composer.js";
 import { markdownView, codeBlockAt } from "./mdblocks.js";
-import { textScale } from "./config.js";
+import { textScale, setting } from "./config.js";
 
 // Herdr's zoom: line heights round in zoomed px (estimate.js lineHeight).
 const appZoom = () => { const z = Number(settings?.()?.zoom); return z > 0 ? z : 1; };
 import { openMenu, takeOpenPicture } from "./menu.js";
 import { Cards, wanted } from "./cards.js";
 import { startTop, BAR_H } from "./top.js";
+import { button, danger, emptyScreen, fill, tile } from "./ui.js";
 import { HelperUI, isRemoteProblem } from "./helpercard.js";
 import { pollGlance, glanceOn, glanceFor, glancedAt, seenFor, markSeen, summaryFor } from "./glance.js";
+import { outboxView } from "./outbox.js";
 import { arrive, sinceLeft, sinceCard } from "./since.js";
 import { KEY_JUMP, KEY_INPUT_H, term, readingLayout } from "./resources.js";
 import { openViewer } from "./viewer.js";
@@ -33,6 +35,7 @@ import { openViewer } from "./viewer.js";
 const PART2 = "~part2";
 
 export const POLL_MS = 2000;
+const POLL_SENT_MS = 800;   // while a message you sent is not in the log yet
 const CHECK_MS = 400;
 // Older rows load by themselves while all rows fit on screen (with FILL_PX to spare), at most AUTO_OLDER
 // times a chat is opened: a log whose last 2 MB is only tool output can hold no rows for a long way back.
@@ -43,9 +46,13 @@ const JUMP_PAGES = 32;   // Show in chat reads back at most this many 2 MB pages
 
 // A chat chip: a tool chip, a note from another agent, a running call. The caller adds what it shows.
 function chip(t) {
-  return h_flex().h(CHIP_H).px(10).gap(6).items_center().rounded(14).bg(t.chrome).border(1).border_color(t.border)
+  return h_flex().h(CHIP_H).px(11).gap(6).items_center().rounded(14).bg(fill(t, 2))
     .text_size(12.5).text_color(t.muted);
 }
+// Its arrow: down, and up while it is open.
+const arrow = (t, open) => svg(icon(open ? "chevron-up" : "chevron-down")).size(11).flex_none().text_color(t.dim);
+// The line at the left of what an open chip shows: it ties the calls (or the note) to their chip.
+const opened = (t) => v_flex().relative().pl(OPEN_INDENT + 8).child(div().absolute().left(OPEN_INDENT).top(3).bottom(3).w(1).bg(t.border));
 
 // The chip's SF Symbols name, mapped to one of this mod's icons.
 export function chipIcon(symbol) {
@@ -88,7 +95,10 @@ function noteInputHeight(size) {
 export const INSTALL_COMMAND = "curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh";
 
 export class ChatView {
-  constructor(cx) {
+  // `alone`: the Flockbook Chat mod on its own, in a tab of its own (packages/flockbook-chat): { onScreen() } says
+  // whether that tab is shown. No top bar then.
+  constructor(cx, alone = null) {
+    this.alone = alone;
     this.scroll = VirtualListScrollHandle.new();
     this.feeds = new Map();      // address → feed state (emptyFeed)
     this.address = null;         // the agent shown
@@ -102,7 +112,10 @@ export class ChatView {
     this.lastPoll = 0;
     this.composer = new Composer(cx);
     this.composer.seen = (address) => { const f = this.feeds.get(address); return f ? { agent: f.agent ?? null, path: f.path ?? null } : null; };
-    this.top = {}; startTop(cx, this.top, "chat");
+    this.composer.rows = (address) => { const f = this.feeds.get(address); return f ? liveRows(f) : []; };
+    this.composer.onSent = (address) => { if (address === this.address) this.lastPoll = 0; };
+    this.stopSeen = shared(KEY_STOP)?.at;   // a ⌘. from before this copy is done
+    this.top = {}; if (!alone) startTop(cx, this.top, "chat");
     // Thumbnails (pictures.js): asked of the helper from tick, at most 2 at a time.
     this.pictures = new PictureLoader((log, pic, box) => sidecar.picture(log, pic, box), () => appHome());
     this.press = null;   // the last left press in the list, for the click's hit test
@@ -118,13 +131,17 @@ export class ChatView {
     // A jump from before this copy started is done, unless it is recent: Show in chat from another screen makes the chat after the click.
     const j = shared(KEY_JUMP);
     this.jumped = j?.at && Date.now() - j.at < JUMP_WAIT_MS ? null : j?.at ?? null;
-    if (viewOnScreen("chat") !== false && windowUp()) cx.spawn((cx) => this.poll(cx));
+    if (this.placed() !== false && windowUp()) cx.spawn((cx) => this.poll(cx));
     cx.timer.every(CHECK_MS, (cx) => this.tick(cx));
     cx.timer.every(FIND_KEY_MS, (cx) => this.findBar.keys(cx));
     cx.spawn(async () => { if (await loadTiming()) cx.timer.every(1000, () => flush()); });
   }
 
   feed() { return this.address ? this.feeds.get(this.address) : null; }
+
+  // Whether the chat is on screen: its block in the layout (state.js viewOnScreen, null when no layout holds it);
+  // on its own, whether its tab is the one shown.
+  placed() { return this.alone ? this.alone.onScreen() : viewOnScreen("chat"); }
 
   // Every chat opens at its newest message, also one read before.
   switchTo(address) {
@@ -209,7 +226,7 @@ export class ChatView {
     if (a !== this.address) { this.switchTo(a); this.lastPoll = 0; cx.notify(); }
     // Where the chat is: in a layout that holds it, its block says (state.js viewOnScreen); else the screen
     // this mod picked. Not on screen, or the window down: the helper is asked nothing.
-    const placed = viewOnScreen("chat"), up = windowUp();
+    const placed = this.placed(), up = windowUp();
     const screen = placed === null ? shownScreen() : placed ? "chat" : "away";
     const awake = placed !== false && up;
     // Coming back to the chat screen (from Overview, Needs you, a shell tab) also opens at the end. Coming back
@@ -220,11 +237,19 @@ export class ChatView {
       // Back from away (not the first look, which the constructor's read covers): read, status and card now,
       // and a jump waits for that read (wayIn, showJump).
       if (this.screen !== undefined) { this.wayIn = (this.wayIn ?? 0) + 1; this.lastPoll = 0; this.composer.statusAt = 0; this.cardsDue = true; }
+      // From another screen the keyboard is nowhere: the card it waits with, else the reply box, so you can answer or type at once.
+      if (this.screen !== undefined && this.screen !== "chat") this.takeKeys();
       if (this.pendingJump) this.pendingJump.since = this.arriving;   // its wait starts again with the chat on screen
       cx.notify();
     }
     this.screen = screen; this.up = up;
     if (this.helper.changed()) cx.notify();
+    // ⌘. stops the agent it was pressed on, never one switched to since. Pressed with the chat off screen, it does nothing.
+    const stop = shared(KEY_STOP);
+    if (stop && stop.at !== this.stopSeen) {
+      this.stopSeen = stop.at;
+      if (awake && stop.address === this.address && Date.now() - stop.at < 2000) cx.spawn((cx) => this.composer.stop(cx, stop.address));
+    }
     if (!awake) return;
     // "Show in chat" in the Resources window: once, for this agent, when its row is loaded (after the
     // way-in above, which opens at the newest). Taken only with the chat on screen.
@@ -236,13 +261,24 @@ export class ChatView {
     // On the way in, the glance is asked now, not after the usual wait.
     if (screen === "chat") { const force = Boolean(this.arriving) && this.forced !== this.arriving; if (force) this.forced = this.arriving; cx.spawn((cx) => pollGlance(cx, force)); this.see(cx); }
     cx.spawn((cx) => this.composer.pollStatus(cx));
+    const waiting = this.composer.outbox.of(this.address).length;
+    // A bubble under the list came or went: the list's height with it.
+    if (waiting !== this.waiting) { this.waiting = waiting; if (this.follow) this.toNewest(); }
+    cx.spawn((cx) => this.composer.tick(cx));
     const agent = currentAgent();
     const due = this.cardsDue; this.cardsDue = false;
     cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed() ? liveRows(this.feed()) : null), due));
     if (this.wantOlder) { this.wantOlder = false; cx.spawn((cx) => this.loadOlder(cx)); }
     if (this.wantNewer) { this.wantNewer = false; cx.spawn((cx) => this.loadNewer(cx)); }
     cx.spawn((cx) => this.pictures.tick(() => cx.notify()));
-    if (Date.now() - this.lastPoll >= POLL_MS) return this.poll(cx);
+    const soon = this.composer.outbox.of(this.address).some((m) => m.state === "sent");
+    if (Date.now() - this.lastPoll >= (soon ? POLL_SENT_MS : POLL_MS)) return this.poll(cx);
+  }
+
+  takeKeys() {
+    const c = this.cards.card(this.address);
+    if (c && !c.answered && this.cards.focus && this.cards.canFocus()) this.cards.focus.focus();
+    else this.composer.input.focus?.();
   }
 
   // Show in chat (Resources): the row when it is loaded. An older one: read back (--before, JUMP_PAGES at most) to
@@ -250,7 +286,7 @@ export class ChatView {
   showJump(cx) {
     const p = this.pendingJump, f = this.feed();
     // Only with the chat on screen (also when a page read back ends after it was hidden).
-    if (!p || !f || viewOnScreen("chat") === false || !windowUp()) return;
+    if (!p || !f || this.placed() === false || !windowUp()) return;
     // Not read yet (or only an error so far, or no log): wait, JUMP_WAIT_MS at most.
     if (!f.loaded || f.path === null) {
       if (Date.now() - p.since < JUMP_WAIT_MS) return;
@@ -391,7 +427,7 @@ export class ChatView {
       case "user":
         if (row.from != null) return this.agentNote(row, t, md);
         return h_flex().w_full().justify_end().py(ROW_PAD_Y)
-          .child(v_flex().max_w(bubbleWidth(this.colWidth())).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).gap(BUBBLE_GAP).rounded(16).bg(t.raised).text_color(t.foreground)
+          .child(v_flex().max_w(bubbleWidth(this.colWidth())).px(BUBBLE_PAD_X).py(BUBBLE_PAD_Y).gap(BUBBLE_GAP).rounded(18).bg(fill(t, 2)).text_color(t.foreground)
             .child(md(row.text, bubbleTextWidth(this.colWidth())))
             .when(showsPictures(row), (el) => el.child(h_flex().w_full().justify_end().child(this.strip(row, t, stripLayout(row.pics, bubbleTextWidth(this.colWidth()))))))
             .when(!showsPictures(row) && Boolean(row.images), (el) => el.child(div().text_size(IMAGES_FS).text_color(t.muted).child(row.images === 1 ? "1 image" : `${row.images} images`))));
@@ -409,7 +445,7 @@ export class ChatView {
         const what = oneLine(row.text || row.perm?.title || row.perm?.tool) || "a tool";
         const pending = row.perm?.state === "pending";
         return h_flex().w_full().h(CARD_ROW_H).items_center().child(chip(t)
-          .child(pending ? svg(icon("spinner")).size(11).text_color(t.working).spin(SPIN_MS) : svg(icon("check")).size(12).text_color(t.done))
+          .child(pending ? svg(icon("spinner")).size(11).text_color(t.working).spin(SPIN_MS) : svg(icon("check")).size(12).text_color(t.dim))
           .child(div().max_w(Math.floor(this.colWidth() * 0.8)).truncate().child(pending ? `Running · ${what}` : what)));
       }
       case "question":
@@ -420,8 +456,7 @@ export class ChatView {
   }
 
   note(t, text) {
-    return h_flex().w_full().h(CARD_ROW_H).items_center().child(div().px(12).py(6).rounded(10).border(1).border_color(t.border)
-      .text_size(12.5).text_color(t.muted).truncate().child(oneLine(text)));
+    return h_flex().w_full().h(CARD_ROW_H).items_center().child(chip(t).child(svg(icon("question")).size(13).flex_none()).child(div().truncate().child(oneLine(text))));
   }
 
   // A note from another agent: one line, "↳ name: first line", like a tool chip; open, the whole note under it.
@@ -430,9 +465,10 @@ export class ChatView {
     const box = v_flex().w_full().py(CHIP_PAD_Y).gap(CHIP_GAP)
       .child(h_flex().child(chip(t)
         .child(div().max_w(this.colWidth() - 40).truncate().child(`↳ ${noteSender(row.from)}: ${oneLine(row.text)}`))
-        .child(div().flex_none().text_color(t.dim).child(open ? "▴" : "▾"))));
+        .child(arrow(t, open))));
     if (!open) return box;
-    return box.child(div().pl(OPEN_INDENT).text_color(t.muted).child(md(row.text, this.colWidth() - OPEN_INDENT)));
+    return box.child(div().relative().pl(OPEN_INDENT).text_color(t.muted)
+      .child(div().absolute().left(0).top(3).bottom(3).w(1).bg(t.border)).child(md(row.text, this.colWidth() - OPEN_INDENT)));
   }
 
   tools(row, t) {
@@ -445,16 +481,16 @@ export class ChatView {
           .child(svg(chipIcon(c.symbol)).size(13).flex_none())
           .child(oneLine(c.text))
           .when(running, (el) => el.child(svg(icon("spinner")).size(11).text_color(t.working).spin(SPIN_MS)))
-          .child(div().text_color(t.dim).child(open ? "▴" : "▾")))));
+          .child(arrow(t, open)))));
     const pics = showsPictures(row) ? this.strip(row, t, stripLayout(row.pics, this.colWidth(), !open)) : null;
     if (!open) return pics ? box.child(pics) : box;
     const calls = chips.flatMap((c) => c.calls || []);
     // One line a call: a row is CALL_H tall (estimate.js counts it so), and clips whatever does not fit.
-    return box.child(v_flex().pl(OPEN_INDENT).gap(0).children(calls.map((k) => h_flex().h(CALL_H).overflow_hidden().gap(8).items_center().text_size(12)
-      .child(div().flex_none().text_color(t.foreground).child(oneLine(k.name) || "tool"))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(k.summary)))
-      .child(k.error ? div().flex_none().text_color(t.blocked).child("failed")
-        : k.done ? svg(icon("check")).size(12).flex_none().text_color(t.done)
+    return box.child(opened(t).gap(0).children(calls.map((k) => h_flex().h(CALL_H).overflow_hidden().gap(8).items_center().text_size(12)
+      .child(div().flex_none().font_weight(500).text_color(t.foreground).child(oneLine(k.name) || "tool"))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_family("Menlo").text_color(t.muted).child(oneLine(k.summary)))
+      .child(k.error ? div().flex_none().text_color(danger(t)).child("failed")
+        : k.done ? svg(icon("check")).size(12).flex_none().text_color(t.dim)
         : svg(icon("spinner")).size(11).flex_none().text_color(t.working).spin(SPIN_MS)))))
       .when(Boolean(pics), (el) => el.child(pics));
   }
@@ -468,13 +504,13 @@ export class ChatView {
     const box = { w: Math.round(PIC_W * z * 2), h: Math.round(layout.maxH * z * 2) };
     const tiles = layout.tiles.map((tile) => {
       const s = log ? this.pictures.want(log, all[tile.i], box) : { failed: true };
-      const el = div().absolute().left(tile.x).top(tile.y).w(tile.w).h(tile.h).rounded(6).overflow_hidden().bg(t.chrome);
+      const el = div().absolute().left(tile.x).top(tile.y).w(tile.w).h(tile.h).rounded(8).overflow_hidden().bg(fill(t, 2));
       if (s.src) return el.child(image(s.src).w(tile.w).h(tile.h));
       el.border(1).border_color(t.border);
       return s.failed && tile.w >= 64 ? el.flex().items_center().justify_center().px(4).text_size(10.5).text_color(t.dim).child(div().truncate().child("Picture not available")) : el;
     });
     const m = layout.more;
-    if (m) tiles.push(div().absolute().left(m.x).top(m.y).w(m.w).h(m.h).rounded(6).bg(t.chrome).flex().items_center().justify_center()
+    if (m) tiles.push(div().absolute().left(m.x).top(m.y).w(m.w).h(m.h).rounded(8).bg(fill(t, 2)).flex().items_center().justify_center()
       .text_size(12.5).text_color(t.muted).child(`+${m.n}`));
     return div().relative().flex_none().w(layout.w).h(layout.h).children(tiles);
   }
@@ -556,7 +592,7 @@ export class ChatView {
   problem(t, err) {
     if (isRemoteProblem(err)) return this.helper.problem(t, err, machineOf(this.address), this.refresh);
     // Helper on other machines: Never. One plain line: it is off, and where to turn it on.
-    if (err.code === "remote-off") return this.center(t, err.message || "Flockbook does not run its helper on other machines. To change it: Flockbook settings.");
+    if (err.code === "remote-off") return this.center(t, "Not read on other machines", err.message || "Flockbook does not run its helper on other machines. To change it: Flockbook settings.");
     const say = {
       "not-agent": "This terminal runs no agent.",
       "no-terminal": "This agent's terminal is gone.",
@@ -570,26 +606,62 @@ export class ChatView {
     const install = err.code === "no-sidecar" || err.code === "protocol";
     const details = [err.code, err.message].filter(Boolean).join(": ");
     const copy = (what, text) => (cx) => { cx.write_to_clipboard?.(text); this.copied = what; cx.notify?.(); };
-    const button = (id, label, act) => div().id(id).h(28).px(12).flex().items_center().rounded(7).text_size(12.5)
-      .text_color(t.foreground).bg(t.chrome).border(1).border_color(t.border).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => act(cx)).child(label);
     const here = currentTerminal();
+    const command = this.alone ? `${INSTALL_COMMAND} -s -- --helper-only` : INSTALL_COMMAND;
     const actions = [
-      install && button("problem-copy-install", this.copied === "install" ? "Copied" : "Copy install command", copy("install", INSTALL_COMMAND)),
-      !install && err.code !== "not-agent" && err.code !== "no-terminal" && button("problem-retry", "Try again", (cx) => this.refresh(cx)),
-      ["locate", "read", "not-agent"].includes(err.code) && here && button("problem-terminal", "Open terminal", () => openTerminal(here)),
-      details && button("problem-copy", this.copied === "details" ? "Copied" : "Copy details", copy("details", details)),
+      install && button(t, "problem-copy-install", this.copied === "install" ? "Copied" : "Copy install command", copy("install", command), { kind: "primary" }),
+      !install && err.code !== "not-agent" && err.code !== "no-terminal" && button(t, "problem-retry", "Try again", (cx) => this.refresh(cx), { kind: "primary" }),
+      ["locate", "read", "not-agent"].includes(err.code) && here && button(t, "problem-terminal", "Open terminal", () => openTerminal(here)),
+      details && button(t, "problem-copy", this.copied === "details" ? "Copied" : "Copy details", copy("details", details)),
     ].filter(Boolean);
-    return v_flex().id("problem").size_full().items_center().justify_center().gap(10).px(32)
-      .child(div().max_w(560).text_size(13.5).text_color(t.foreground).child(say))
-      .when(install, (el) => el.child(div().id("problem-command").max_w(620).px(10).py(6).rounded(6).bg(t.raised)
-        .border(1).border_color(t.border).text_size(11.5).font_family("Menlo").text_color(t.foreground).child(INSTALL_COMMAND)))
+    return v_flex().id("problem").size_full().items_center().justify_center().gap(14).px(32)
+      .child(tile(t, install ? "tool" : "message", { size: 44 }))
+      .child(div().max_w(460).text_size(15).font_semibold().text_center().text_color(t.foreground).child(say))
+      .when(install, (el) => el.child(div().id("problem-command").max_w(620).px(12).py(8).rounded(10).bg(t.raised)
+        .border(1).border_color(t.border).text_size(11.5).font_family("Menlo").text_color(t.foreground).child(command)))
       .when(actions.length > 0, (el) => el.child(h_flex().gap(8).items_center().children(actions)))
-      .when(Boolean(err.message), (el) => el.child(div().id("problem-details").max_w(560).text_size(11.5).text_color(t.dim).child(err.message)));
+      .when(Boolean(err.message), (el) => el.child(div().id("problem-details").max_w(520).text_size(12).text_center().text_color(t.muted).child(err.message)));
   }
 
-  center(t, text) {
-    return v_flex().size_full().items_center().justify_center().px(24).text_size(13).text_color(t.muted).child(text);
+  center(t, title, line = null, name = "message") { return emptyScreen(t, { name, title, line }); }
+
+  // While the first read of a chat is under way: the shape of a conversation, in the reading column.
+  loading(t) {
+    const pad = this.columnPad(), w = this.colWidth();
+    const bar = (part, h = 12) => div().w(Math.floor(w * part)).h(h).rounded(h > 20 ? 18 : 6).bg(fill(t, h > 20 ? 2 : 1));
+    return v_flex().id("loading").size_full().pl(pad).pr(pad).pt(ROW_PAD_Y).gap(12)
+      .child(h_flex().w_full().justify_end().child(bar(0.46, 42)))
+      .child(div().h(4)).child(bar(0.86)).child(bar(0.92)).child(bar(0.58))
+      .child(div().h(4)).child(bar(0.8)).child(bar(0.34));
+  }
+
+  // No agent in this workspace: the ways on from here.
+  noAgent(t) {
+    return div().id("no-agent").size_full().child(emptyScreen(t, { name: "message", title: "No agent to show", line: "No agent runs in this workspace.", actions: [
+      button(t, "no-agent-new", "Start one", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }), { kind: "primary" }),
+      setting("palette") === "on" && button(t, "no-agent-jump", "Go to another tab", () => togglePalette(), { key: "⌘K" }),
+    ].filter(Boolean) }));
+  }
+
+  // What you sent and the log does not have yet, under the list in the reading column.
+  onTheWay(t) {
+    const items = this.composer.outbox.of(this.address);
+    return items.length ? h_flex().w_full().pt(8).justify_center().child(div().w(this.colWidth()).child(outboxView(items, t, this.colWidth()))) : null;
+  }
+
+  // On its own with no agent: the agents to read, one row each; a click binds this tab to it. Its agent gone:
+  // says so above the list.
+  pickAgent(t) {
+    const list = agents();
+    const gone = boundAddress();
+    const row = (a) => h_flex().id(`pick-${a.address}`).w_full().h(40).px(12).gap(10).items_center().rounded(8)
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { bindAgent(a.address); this.switchTo(a.address); this.lastPoll = 0; cx.notify(); })
+      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(agentName(a)))
+      .child(div().flex_none().text_size(11.5).text_color(t.muted).child(a.space_name ?? ""));
+    return v_flex().id("pick").size_full().items_center().justify_center().gap(8).px(24)
+      .child(div().text_size(15).font_semibold().text_color(t.foreground).child(gone ? "This agent has stopped" : "Pick an agent to read"))
+      .child(div().text_size(12.5).text_color(t.muted).child(list.length ? "Its conversation shows here as a chat, and you can reply from here." : "No agent is running. Start one in a terminal tab."))
+      .child(v_flex().id("pick-list").w(360).gap(2).children(list.map(row)));
   }
 
   list(t, f) {
@@ -654,10 +726,11 @@ export class ChatView {
     const t = theme();
     const f = this.feed();
     let main;
-    if (!f) main = this.center(t, "No agent to show. Start one with +.");
+    if (!f) main = this.alone ? this.pickAgent(t) : this.noAgent(t);
     else if (f.error && !f.rows.length) main = this.problem(t, f.error);
-    else if (!f.loaded) main = this.center(t, "Loading…");
-    else if (!f.rows.length) main = this.center(t, f.path ? "No messages yet." : "Flockbook has not found this agent's log yet. A new agent writes one after its first message.");
+    else if (!f.loaded) main = this.loading(t);
+    else if (!f.rows.length) main = f.path ? this.center(t, "No messages yet", "Write the first one below.")
+      : this.center(t, "No conversation yet", "Flockbook has not found this agent's log. A new agent writes one after its first message.");
     else main = this.list(t, f);
     const stop = (_e, cx) => cx.stop_propagation();
     return watchEdge(v_flex().id("root").relative().size_full().min_w(0).bg(t.background))
@@ -672,6 +745,7 @@ export class ChatView {
       .when(this.findBar.on && !this.findBar.floating(), (el) => el.child(this.findBar.view(t, stop)))
       .child(v_flex().flex_1().min_h(0)
         .child(this.appear.wrap(main, "chat-body", this.address, cx).flex_1().min_h(0).flex().flex_col()))
+      .when(Boolean(f) && Boolean(this.onTheWay(t)), (el) => el.child(this.onTheWay(t)))
       .when(Boolean(this.helper.removeCard(t, this.refresh)), (el) => el.child(h_flex().w_full().px(16).pt(8).justify_center()
         .on_mouse_down("left", stop).child(this.helper.removeCard(t, this.refresh))))
       .when(Boolean(f?.rows.length) && this.away?.address === this.address, (el) => el.child(h_flex().w_full().px(16).pt(8).justify_center()
