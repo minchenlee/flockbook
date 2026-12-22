@@ -172,6 +172,19 @@ impl ConversationParser {
         self.grok.end_text();
     }
 
+    /// Takes back `end_page`, and all items after the page's `n`: its last run of calls is open again, so a call of
+    /// it that still waits is a request to the owner in `items`.
+    pub fn reopen_page(&mut self, n: usize) {
+        self.done.truncate(n);
+        self.run.clear();
+        let Some(key) = self.done.last().and_then(|it| it.id.strip_prefix("tools-")).map(str::to_string) else { return };
+        if let Some(run) = self.runs_by_key.remove(&key) {
+            self.done.pop();
+            self.run = run;
+            self.run_key = key;
+        }
+    }
+
     fn ts(&self, id: Option<&RunEntry>) -> Option<f64> {
         id.and_then(|r| self.call_ts.get(&r.id).copied().flatten())
     }

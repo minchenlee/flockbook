@@ -302,6 +302,29 @@ fn a_page_that_ends_inside_a_turn_reads_as_the_whole_log_does() {
     assert_eq!(kinds(&older(4)), ["user", "tools", "perm", ], "really waiting");
 }
 
+/// A call that still waits when the log is read on is a request to the owner in its page too, whatever lines that are
+/// no answer to it come after the page.
+#[test]
+fn a_call_that_still_waits_after_the_page_stays_a_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("s.jsonl");
+    let quiet = r#"{"type":"file-history-snapshot","messageId":"m1","snapshot":{}}"#.to_string();
+    let head = turn()[..4].to_vec();
+    let end = head.iter().map(|l| l.len() as u64 + 1).sum::<u64>();
+    let kinds = |after: &[String]| {
+        std::fs::write(&f, [&head[..], after].concat().join("\n") + "\n").unwrap();
+        let mut o = JsonLines::new();
+        feed::older(&f, end, false, &mut o, &now(), &Utc).unwrap();
+        page_rows(&o).iter().map(|r| r["k"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let asks = ["user", "tools", "perm"];
+    assert_eq!(kinds(&[quiet.clone()]), asks, "only a line that is not chat follows");
+    assert_eq!(kinds(&vec![quiet.clone(); 40_000]), asks, "no answer as far as the page reads on");
+    assert_eq!(kinds(&[tool("a3", 21, "c3", "git diff"), result("r3", 25, "c3")]), asks, "a call beside it is answered, it is not");
+    assert_eq!(kinds(&[quiet.clone(), result("r2", 20, "c2")]), ["user", "tools"], "answered after a line that is not chat");
+    assert_eq!(kinds(&[quiet, say("a4", 36, "Done.")]), ["user", "tools"], "the turn went on without it, as in the whole log");
+}
+
 /// The same for every agent's log, cut at every line: a page never says a call or a question waits when the log
 /// read whole says it is done.
 #[test]

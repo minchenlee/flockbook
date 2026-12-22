@@ -126,32 +126,40 @@ const AHEAD_STEP: u64 = 256 * 1024;
 /// The rows of a page: the lines of `range`, which end at `end`. A page may end anywhere in a turn, so the lines
 /// after it are read too (`AHEAD` at most), only for what they say about the page: the results of its calls and
 /// questions (a call answered on the next line does not wait for the owner), and whether its last turn goes on (then
-/// it has no footer yet). Their own rows are not given. A page that ends where the log does is as `rows` gives it.
+/// it has no footer yet). A call that the log still leaves waiting after them stays a request to the owner. Their own
+/// rows are not given. A page that ends where the log does is as `rows` gives it.
 fn page<Tz: chrono::TimeZone>(path: &Path, range: &tail::Range, end: u64, pictures: bool, now: &Date, tz: &Tz) -> std::io::Result<Vec<rows::FeedRow>> {
     let mut p = herdr_core::ConversationParser::new();
     for (l, at) in range.lines.iter().zip(&range.offsets) {
         p.feed_at(l, Some(*at));
     }
     let mut items = p.items();
-    let (mut at, mut goes_on, mut waiting) = (end, false, Default::default());
+    let (mut at, mut goes_on, mut waiting) = (end, false, std::collections::HashSet::new());
+    // The log read on without a page end, only while a call or question of the page waits: it says if one still does.
+    let mut whole = None;
     while at < range.size && at - end < AHEAD {
         let (after, next) = tail::read_after(path, at, AHEAD_STEP, None)?;
         if next <= at {
             break; // a line still being written
         }
         if at == end {
+            waiting = p.waiting();
+            whole = (!waiting.is_empty()).then(|| p.clone());
             p.end_page();
             items = p.items();
-            waiting = p.waiting();
         }
         at = next;
         let n = items.len();
         for (l, at) in after.lines.iter().zip(&after.offsets) {
             p.feed_at(l, Some(*at));
+            if let Some(w) = &mut whole {
+                w.feed_at(l, Some(*at));
+            }
         }
         let all = p.items();
         // A pi log can go on from an earlier entry: the page is then of a branch no longer shown, and stays as it was.
         if all.len() < n || all.iter().zip(&items).any(|(a, b)| a.id != b.id) {
+            whole = None;
             break;
         }
         goes_on = all.get(n).is_some_and(|it| !matches!(it.kind, herdr_core::ItemKind::UserText(_)));
@@ -161,6 +169,14 @@ fn page<Tz: chrono::TimeZone>(path: &Path, range: &tail::Range, end: u64, pictur
         if known && waiting.is_disjoint(&p.waiting()) {
             break;
         }
+    }
+    let asks = whole.and_then(|w| match w.items().pop()?.kind {
+        herdr_core::ItemKind::PermissionRequest(r) => Some(r.tool_use_id),
+        _ => None,
+    });
+    if asks.is_some_and(|id| waiting.contains(&id)) {
+        p.reopen_page(items.len());
+        items = p.items();
     }
     let items = if pictures { items } else { tail::without_pictures(items) };
     let mut rs = rows::rows(&items, now, tz);
