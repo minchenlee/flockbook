@@ -305,9 +305,11 @@ public actor SessionResolver {
                 .sorted { ($0.1?.start ?? .distantFuture, $0.0.paneId) < ($1.1?.start ?? .distantFuture, $1.0.paneId) }
             for (n, agent) in ordered {
                 // agy: /new or /resume swaps the presence lock in the same process, so every recheck reads it again.
+                // omp swaps the log it keeps open the same way; with none open, its last one stays.
                 if let old = cache[n.paneId], let path = old.path, old.pid != nil, old.pid == agent?.pid, old.needProcess == n.process,
                    !pidFileChanged(n, old),
-                   n.kind != "agy", !Self.piLike(n.kind) || FileManager.default.fileExists(atPath: path) {
+                   n.kind != "agy", !Self.piLike(n.kind) || FileManager.default.fileExists(atPath: path),
+                   n.kind != "omp" || agent.flatMap({ Self.logPath(openFiles: lsof(Self.subtree($0.pid, procs: procs)), kind: "omp", home: home) }) ?? path == path {
                     cache[n.paneId]?.checked = now
                     cache[n.paneId]?.needPids = n.pids
                     cache[n.paneId]?.needProcess = n.process
@@ -603,8 +605,9 @@ public actor SessionResolver {
     }
 
     /// The one agent log among open files, or nil when there is none or more than one. Grok Build keeps its session's
-    /// `events.jsonl` open, not the conversation: the log is `updates.jsonl` in the same folder. `grokHome`: the agent's
-    /// `GROK_HOME` (default `~/.grok`). `home`: the home folder of the machine the files are on.
+    /// `events.jsonl` open, not the conversation: the log is `updates.jsonl` in the same folder. omp keeps its session's
+    /// log open, and its advisor's and subagents' in the folder named after it: only the first counts. `grokHome`: the
+    /// agent's `GROK_HOME` (default `~/.grok`). `home`: the home folder of the machine the files are on.
     public static func logPath(openFiles: [String], kind: String, grokHome: String? = nil, home: String = NSHomeDirectory()) -> String? {
         if kind == "grok" {
             let sessions = (grokHome ?? home + "/.grok") + "/sessions/"
@@ -622,7 +625,9 @@ public actor SessionResolver {
             case "codex": return p.hasPrefix(home + "/.codex/sessions/") && (p as NSString).lastPathComponent.hasPrefix("rollout-")
             case "cursor": return p.hasPrefix(home + "/.cursor/projects/") && p.contains("/agent-transcripts/")
             case "pi": return p.hasPrefix(home + "/.pi/")
-            case "omp": return p.hasPrefix(home + "/.omp/")
+            case "omp":
+                guard p.hasPrefix(home + "/.omp/"), let r = p.range(of: "sessions/") else { return false }
+                return p[r.upperBound...].split(separator: "/").count == 2
             default: return p.hasPrefix(home + "/.claude/projects/")
             }
         })

@@ -9,4 +9,6 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 
+- omp: a chat resumed after its folder moved, or with an advisor or subagents running, shows its own conversation, not another one from that folder.
+
 ### ⚙️ Changes

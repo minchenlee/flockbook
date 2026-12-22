@@ -525,14 +525,20 @@ impl SessionResolver {
             });
             for (n, agent) in ordered {
                 // agy: /new or /resume swaps the presence lock in the same process, so every recheck reads it again.
+                // omp swaps the log it keeps open the same way; with none open, its last one stays.
                 if let Some(old) = self.cache.get(&n.pane_id) {
                     if let Some(path) = &old.path {
+                        let swapped = || {
+                            let open = agent.as_ref().map(|a| (self.open_files)(&subtree(a.pid, procs))).unwrap_or_default();
+                            log_path(&open, "omp", None, &self.home).is_some_and(|p| p != *path)
+                        };
                         if old.pid.is_some()
                             && old.pid == agent.as_ref().map(|a| a.pid)
                             && !self.pid_file_changed(old)
                             && n.kind != "agy"
                             && (!pi_like(&n.kind) || Path::new(path).exists())
                             && !self.waits_for_log(old)
+                            && !(n.kind == "omp" && swapped())
                         {
                             let e = self.cache.get_mut(&n.pane_id).unwrap();
                             e.checked = now;
@@ -677,7 +683,7 @@ impl SessionResolver {
             };
         }
         if pi_like(&n.kind) {
-            // pi and omp keep no file open: their cwd's session folder
+            // pi keeps no file open, and omp may have none open yet: their cwd's session folder
             let dir = self.pi_dir(&n.kind, &n.cwd, &agent.line);
             let mut files: Vec<(String, Date, Vec<u8>)> = vec![];
             if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -1136,7 +1142,8 @@ pub fn subtree(pid: i32, procs: &[Proc]) -> Vec<i32> {
 }
 
 /// The one agent log among open files, or None when there is none or more than one. Grok Build keeps its session's
-/// `events.jsonl` open: the log is `updates.jsonl` in the same folder. `grok_home`: the agent's `GROK_HOME`
+/// `events.jsonl` open: the log is `updates.jsonl` in the same folder. omp keeps its session's log open, and its
+/// advisor's and subagents' in the folder named after it: only the first counts. `grok_home`: the agent's `GROK_HOME`
 /// (default `~/.grok`). `home`: the home folder of the machine the files are on.
 // TODO(windows): the prefixes are unix paths under `home`; open files are not listed on Windows (empty), so nothing
 // matches there and the resolver falls back to the pid-file / cwd routes.
@@ -1168,7 +1175,10 @@ pub fn log_path(open_files: &[String], kind: &str, grok_home: Option<&str>, home
                 "codex" => p.starts_with(&(home.to_string() + "/.codex/sessions/")) && last_path_component(p).starts_with("rollout-"),
                 "cursor" => p.starts_with(&(home.to_string() + "/.cursor/projects/")) && p.contains("/agent-transcripts/"),
                 "pi" => p.starts_with(&(home.to_string() + "/.pi/")),
-                "omp" => p.starts_with(&(home.to_string() + "/.omp/")),
+                "omp" => p
+                    .strip_prefix(&(home.to_string() + "/.omp/"))
+                    .and_then(|r| r.split_once("sessions/"))
+                    .is_some_and(|(_, r)| r.split('/').count() == 2),
                 _ => p.starts_with(&(home.to_string() + "/.claude/projects/")),
             }
         })
