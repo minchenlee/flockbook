@@ -6,6 +6,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { shared, setShared } from "herdr";
 import { KEY_REMOVE } from "./state.js";
 import * as sidecar from "./sidecar.js";
+import { button as uiButton, on as onColor } from "./ui.js";
 
 const REMOTE = new Set(["remote_helper_missing", "remote_helper_outdated", "remote_helper_unsupported", "remote_failed", "bad_terminal"]);
 export const isRemoteProblem = (err) => REMOTE.has(err?.code);
@@ -27,16 +28,9 @@ export class HelperUI {
     return true;
   }
 
-  button(t, id, label, kind, action) {
-    const primary = kind === "primary", danger = kind === "danger";
-    return div().id(id).h(30).px(14).flex().items_center().rounded(8).text_size(13)
-      .bg(primary ? t.accent : danger ? t.blocked : t.chrome).text_color(primary || danger ? t.background : t.foreground)
-      .border(1).border_color(primary ? t.accent : danger ? t.blocked : t.border)
-      .hover((s) => s.opacity(0.9)).on_click((_e, cx) => action(cx))
-      .child(label);
-  }
+  button(t, id, label, kind, action) { return uiButton(t, id, label, action, { kind }); }
 
-  box(t) { return v_flex().w_full().max_w(620).p(16).gap(10).rounded(14).bg(t.raised); }
+  box(t) { return v_flex().w_full().max_w(620).p(16).gap(12).rounded(16).bg(t.raised).border(1).border_color(t.border).shadow_sm(); }
 
   // The words (and the install card) for a remote error. `refresh(cx)` polls the chat again.
   problem(t, err, at, refresh) {
@@ -61,7 +55,7 @@ export class HelperUI {
     const card = this.box(t).id("helper-card")
       .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(`Install the Flockbook helper on ${i.machine}?`))
       .child(div().text_size(12).text_color(t.muted).child(other ? `${why} This puts the version of this Flockbook beside it.` : why))
-      .when(i.source === "dev", (el) => el.child(div().id("helper-dev").px(8).py(4).rounded(6).bg(t.blocked).text_color(t.background)
+      .when(i.source === "dev", (el) => el.child(div().id("helper-dev").px(8).py(4).rounded(6).bg(t.blocked).text_color(onColor(t.blocked, t))
         .text_size(12).font_semibold().child("Development source (FLOCKBOOK_REMOTE_HELPERS), not a release file")))
       .child(row("Machine", i.machine))
       .child(row("Path", i.path))

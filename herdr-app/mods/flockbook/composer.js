@@ -5,6 +5,7 @@ import { v_flex, h_flex, Textarea, TextareaState } from "gpui-base";
 import { theme, panes, home, exec, window } from "herdr";
 import { agentName, icon, SPIN_MS } from "./state.js";
 import * as sidecar from "./sidecar.js";
+import { fill, on as onColor } from "./ui.js";
 import { setting } from "./config.js";
 import { takeFill } from "./prstatus.js";
 
@@ -414,10 +415,10 @@ export class Composer {
     const s = this.slash();
     const shown = s ? s.items.slice(s.top, s.top + SLASH_ROWS) : [];
     const row = (c, j) => h_flex().id(`slash-${s.top + j}`).w_full().h(ROW_PX).px(10).gap(10).items_center().rounded(8)
-      .when(s.top + j === s.pick, (el) => el.bg(t.hover))
+      .when(s.top + j === s.pick, (el) => el.bg(t.selected))
       .hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => this.complete(s, c, cx))
-      .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child(s.kind === "arg" ? c.name : `/${c.name}`))
+      .child(div().flex_none().text_size(13).font_weight(500).text_color(t.foreground).child(s.kind === "arg" ? c.name : `/${c.name}`))
       .when(Boolean(c.hint), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(c.hint)))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(c.description || ""))
       // Sent bare, it opens a screen in the terminal (a picker, settings): it goes out only with a value.
@@ -427,23 +428,24 @@ export class Composer {
         .child(`${s.top + 1}–${s.top + shown.length} of ${s.items.length}`)
       : null;
     const empty = !b.input.value().trim() && !b.files.length;
-    const tag = (x) => h_flex().h(22).px(8).gap(4).items_center().rounded(11).flex_none().text_size(11.5)
-      .bg(x.warn ? t.blocked : t.chrome).text_color(x.warn ? t.background : t.muted).border(1).border_color(x.warn ? t.blocked : t.border)
+    const tag = (x) => h_flex().h(22).px(8).gap(5).items_center().rounded(7).flex_none().text_size(11.5)
+      .bg(x.warn ? t.blocked : fill(t, 1)).text_color(x.warn ? onColor(t.blocked, t) : t.muted)
       .when(x.kind === "branch", (el) => el.child(svg(icon("branch")).size(11)))
       .when(x.kind === "cwd", (el) => el.child(svg(icon("folder")).size(11)))
       .child(div().max_w(220).truncate().child(x.text));
-    const fileChip = (p, i) => h_flex().id(`file-${i}`).h(24).pl(8).pr(4).gap(4).items_center().rounded(8).bg(t.chrome).text_size(12).text_color(t.foreground)
+    const fileChip = (p, i) => h_flex().id(`file-${i}`).h(26).pl(8).pr(4).gap(6).items_center().rounded(8).bg(fill(t, 2)).text_size(12).text_color(t.foreground)
+      .child(svg(icon("doc")).size(12).flex_none().text_color(t.muted))
       .child(div().max_w(180).truncate().child(base(p)))
       .child(div().id(`file-x-${i}`).size(16).flex().items_center().justify_center().rounded(4).text_color(t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.files = this.files.filter((f) => f !== p); cx.notify(); }).child("×"));
-    return v_flex().id("composer").w_full().px(16).pb(14).pt(6).gap(6).items_center()
+        .on_click((_e, cx) => { this.files = this.files.filter((f) => f !== p); cx.notify(); }).child(svg(icon("close")).size(10)));
+    return v_flex().id("composer").w_full().px(16).pb(14).pt(10).gap(8).items_center()
       .key_context(PASTE_CONTEXT)
       .on_action(PASTE_ACTION, (_e, cx) => { const text = cx.read_from_clipboard?.(); cx.spawn((cx) => this.paste(cx, text)); })
       .when(setting("status_row") !== "hide", (el) => el.child(h_flex().id("tags").w_full().max_w(800).gap(5).items_center().overflow_x_scroll().children(tags.map(tag))))
-      .when(Boolean(s), (el) => el.child(v_flex().id("slash").w_full().max_w(800).p(4).gap(0).rounded(12).bg(t.raised)
+      .when(Boolean(s), (el) => el.child(v_flex().id("slash").w_full().max_w(800).p(5).gap(0).rounded(13).bg(t.raised)
         .border(1).border_color(t.border).shadow_sm().on_scroll_wheel((e, cx) => this.slashWheel(e, cx))
         .children(shown.map(row)).when(Boolean(more), (l) => l.child(more))))
-      .child(v_flex().id("box").w_full().max_w(800).rounded(16).bg(t.raised).border(1).border_color(t.border).shadow_sm().px(12).pt(10).pb(8).gap(6)
+      .child(v_flex().id("box").w_full().max_w(800).rounded(18).bg(t.raised).border(1).border_color(t.border).shadow_sm().px(12).pt(12).pb(10).gap(8)
         .when(this.files.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(this.files.map(fileChip))))
         .child(div().id("slash-keys").w_full()
           .when(Boolean(s), (el) => el.key_context(SLASH_CONTEXT))
@@ -457,12 +459,14 @@ export class Composer {
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => cx.spawn((cx) => this.pickFiles(cx))).child(svg(icon("plus")).size(15))))
           .child(div().flex_1())
-          .when(Boolean(branch), (el) => el.child(h_flex().gap(4).items_center().text_size(12).text_color(t.muted)
+          // The tag row names the branch; without that row it is here.
+          .when(Boolean(branch) && setting("status_row") === "hide", (el) => el.child(h_flex().gap(4).items_center().text_size(12).text_color(t.muted)
             .child(svg(icon("branch")).size(12)).child(div().max_w(200).truncate().child(branch.text))))
-          .child(div().id("send").size(28).flex_none().flex().items_center().justify_center().rounded(14)
-            .bg(empty || this.sending ? t.chrome : t.accent).text_color(empty || this.sending ? t.dim : t.background)
+          .child(div().id("send").size(30).flex_none().flex().items_center().justify_center().rounded(15)
+            .bg(empty || this.sending ? fill(t, 2) : t.accent).text_color(empty || this.sending ? t.dim : onColor(t.accent, t))
+            .when(!empty && !this.sending, (el) => el.hover((s) => s.opacity(0.88)))
             .on_click((_e, cx) => cx.spawn((cx) => this.submit(cx)))
-            .child(this.sending ? svg(icon("spinner")).size(13).spin(SPIN_MS) : svg(icon("send")).size(14)))))
+            .child(this.sending ? svg(icon("spinner")).size(13).spin(SPIN_MS) : svg(icon("send")).size(15)))))
       .when(Boolean(this.note), (el) => el.child(div().id("send-note").w_full().max_w(800).text_size(12)
         .text_color(this.note.bad ? t.blocked : t.muted).child(this.note.text)));
   }

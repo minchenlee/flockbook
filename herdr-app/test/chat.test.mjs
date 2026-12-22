@@ -218,7 +218,7 @@ test("messages for a missing sidecar, a wrong protocol and a non-agent terminal"
   // Issue #17: no log found is not an empty conversation; say the log was not found.
   const nolog = await show(() => jl(header, logLine("c1", null), { type: "splice", at: 0, count: 0 }, end));
   assert.match(nolog, /has not found this agent's log/);
-  assert.doesNotMatch(nolog, /No conversation yet|Send the first message/);
+  assert.doesNotMatch(nolog, /No messages yet|Write the first one/);
 });
 
 test("a problem screen has what to do: copy the install command or the details, try again, open the terminal", async () => {

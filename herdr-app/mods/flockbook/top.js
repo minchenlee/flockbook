@@ -5,8 +5,9 @@ import { h_flex } from "gpui-base";
 import { theme, layout, window, settings, openOverlay, run, setAgentOrder, nextCommand, shared, setShared } from "herdr";
 import { openMenu, tabItems } from "./menu.js";
 import { spaceAgents, spaceTabs, activeTab, currentTerminal, tabLabel, screenFor, showTab, closeTab, openTerminal, showNeeds, icon, tabAgents, shownScreen,
-  SPIN_MS, FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, togglePalette, showHistory, watchEdge, KEY_FIND, viewOnScreen, windowUp } from "./state.js";
+  FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, togglePalette, showHistory, watchEdge, KEY_FIND, viewOnScreen, windowUp } from "./state.js";
 import { loadConfig, pollUpdate, updateDot, stepTextSize } from "./config.js";
+import { statusMark, on as onColor } from "./ui.js";
 import { dragger, dropPlace } from "./drag.js";
 import { toggleResources, pollResources, panelOpen, badgeFor, KEY_ON, KEY_WIN_W, KEY_SIDE_W } from "./resources.js";
 import { hasCommand } from "./sidecar.js";
@@ -18,14 +19,8 @@ function find(node, id) {
   return null;
 }
 
-// The status mark at the start of a tab: a spinner while working, a check when done, a dot when it
-// waits for you, an empty ring otherwise (idle, or no agent).
-export function statusMark(status, t) {
-  if (status === "working") return svg(icon("spinner")).size(13).flex_none().text_color(t.working).spin(SPIN_MS);
-  if (status === "done") return svg(icon("check")).size(13).flex_none().text_color(t.done);
-  if (status === "blocked") return div().size(9).m(2).flex_none().rounded(5).bg(t.blocked);
-  return div().size(12).m(0.5).flex_none().rounded(6).border(1.3).border_color(t.dim);
-}
+// The status mark at the start of a tab (ui.js).
+export { statusMark };
 
 const SYNC_MS = 300;
 
@@ -160,9 +155,9 @@ export function topBar(t, over = false) {
       .child(statusMark(tab.status, t))
       .child(div().max_w(170).truncate().child(tabLabel(tab)))
       .when(on, (el) => el.child(div().id(`close-${tab.id}`).size(18).flex_none().flex().items_center().justify_center().rounded(9)
-        .text_size(15).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", stop)
-        .on_click((_e, cx) => { cx.stop_propagation(); closeTab(tab.id); }).child("×")));
+        .on_click((_e, cx) => { cx.stop_propagation(); closeTab(tab.id); }).child(svg(icon("close")).size(11))));
   };
 
   const strip = capsule("tabs").min_w(0).flex_shrink(1)
@@ -207,7 +202,7 @@ function resourcesButton(t, cur, button) {
   return button("resources", svg(icon("link")).size(15), () => toggleResources(), 30, "Resources (⌘⇧R)").relative()
     .when(on, (b) => b.bg(t.selected).text_color(t.accent))
     .when(n > 0, (b) => b.child(div().id("resources-badge").absolute().top(2).right(1).min_w(15).h(15).px(3).rounded(8).flex().items_center().justify_center()
-      .bg(t.accent).text_color(t.background).text_size(9.5).font_weight(600).child(n > 99 ? "99+" : String(n))));
+      .bg(t.accent).text_color(onColor(t.accent, t)).text_size(9.5).font_weight(600).child(n > 99 ? "99+" : String(n))));
 }
 
 // Puts the bar over a screen's content (absolute, at the top).

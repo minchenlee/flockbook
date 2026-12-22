@@ -29,7 +29,7 @@ test("grouped by status: needs you, working, done, then resting; or by space", (
 test("header counts, cards, and a click opens that tab in its space", () => {
   const v = new OverviewView(fakeCx());
   const el = v.render(fakeCx());
-  assert.match(textOf(el), /4 tabs · 1 working · 1 need you/);
+  assert.match(textOf(el), /4 tabs · 1 working · 1 needs you/);
   assert.match(textOf(byId(el, "ov-tb-t1")), /api/);
   byId(el, "ov-tb-t3")._h.on_click({}, fakeCx());
   assert.deepEqual(log.run, [["space.select", { id: "sp2" }], ["tab.select", { id: "tb-t3" }], ["layout.select", { stack: "screen", child: "chat" }]]);

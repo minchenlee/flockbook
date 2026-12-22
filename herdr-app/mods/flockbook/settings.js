@@ -12,6 +12,7 @@ import { setting, setSetting, loadConfig, configBad, configPath, updateShown, di
 import { icon, settingsClosed } from "./state.js";
 import { pollQuota, quotaAbout } from "./quota.js";
 import { pollPhone, phoneTick, PHONE_TICK_MS, phoneOn, phoneBlocked, phoneChoose, phoneUser, phoneBody, setPhoneOption } from "./phone.js";
+import { button, fill, segment, segments } from "./ui.js";
 
 const PHONE = { title: "Phone page", about: "Read your agents on your phone, through Tailscale." };
 
@@ -88,17 +89,15 @@ const picks = (e) => e?.key === "enter" || e?.key === "space" || e?.key === " ";
 
 // "Flockbook X is out" with Copy (the one-line install) and Not now. Null when there is nothing to say.
 // `full`: the command is written out too (the settings dialog; the sidebar is narrow).
-const smallButton = (t) => (id, label, act) => div().id(id).h(24).px(9).flex().items_center().rounded(6).text_size(12)
-  .text_color(t.foreground).bg(t.chrome).border(1).border_color(t.border).hover((s) => s.bg(t.hover))
-  .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => act(cx)).child(label);
+const smallButton = (t) => (id, label, act) => button(t, id, label, act, { small: true, stop: true });
 
 export function updateLine(t, owner, full = false) {
   const u = updateShown();
   if (!u) return null;
   const small = smallButton(t);
   const copy = (cx) => { cx.write_to_clipboard?.(u.command); owner.copied = u.latest; cx.notify?.(); };
-  return v_flex().id("update-line").w_full().px(10).py(8).gap(6).rounded(8).bg(t.raised).border(1).border_color(t.border)
-    .child(div().text_size(12.5).text_color(t.foreground).child(`Flockbook ${u.latest} is out`))
+  return v_flex().id("update-line").w_full().px(12).py(10).gap(8).rounded(10).bg(t.raised).border(1).border_color(t.border)
+    .child(div().text_size(12.5).font_weight(500).text_color(t.foreground).child(`Flockbook ${u.latest} is out`))
     .when(full, (el) => el.child(div().id("update-command").text_size(11.5).font_family("Menlo").text_color(t.muted).child(u.command)))
     .child(h_flex().gap(6).items_center()
       .child(small("update-copy", owner.copied === u.latest ? "Copied" : "Copy install command", copy))
@@ -218,43 +217,43 @@ export class SettingsView {
     const bad = configBad();
     let stop = SECTIONS.length;
     // The choices: `current` is the chosen value, `pick(value, cx)` acts, `off`: nothing can be picked.
-    const seg = (key, choices, pick, current = setting(key), off = bad) => h_flex().flex_none().p(2).gap(2).rounded(8).bg(t.chrome).border(1).border_color(t.border)
+    const seg = (key, choices, pick, current = setting(key), off = bad) => segments(t)
       .children(choices.map(([value, label, slug]) => {
         const on = current === value;
-        return div().id(`set-${key}-${slug}`).h(26).px(12).flex().items_center().rounded(6).text_size(12.5)
-          .tab_index(++stop).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : off ? t.dim : t.muted)
-          .when(on, (el) => el.font_semibold())
-          .when(!off, (el) => el.hover((x) => x.bg(on ? t.selected : t.hover)))
+        return segment(t, on, { off }).id(`set-${key}-${slug}`).tab_index(++stop)
           .focus((x) => x.border(1).border_color(t.accent))
           .on_click((_e, cx) => { if (!off) pick(value, cx); })
           .on_key_down((e, cx) => { if (picks(e) && !off) { cx.stop_propagation?.(); pick(value, cx); } })
           .child(label);
       }));
-    const heading = (text) => div().pt(18).pb(2).text_size(11.5).text_color(t.muted).child(text);
+    // A part's rows: one card, a line between them.
+    const group = (rows) => v_flex().w_full().rounded(12).bg(fill(t, 1)).border(1).border_color(t.border)
+      .children(rows.flatMap((r, i) => (i ? [div().h(1).mx(16).bg(t.border), r] : [r])));
+    const heading = (text) => div().pt(20).pb(8).px(2).text_size(11).font_semibold().text_color(t.muted).child(text);
     // `line`: each "\n" starts a new line of its own.
     const about = (title, line) => v_flex().flex_1().min_w(0).gap(3)
-      .child(div().text_size(13.5).text_color(t.foreground).child(title))
+      .child(div().text_size(13.5).font_weight(500).text_color(t.foreground).child(title))
       .children(String(line ?? "").split("\n").map((l, i) => div().when(i > 0, (el) => el.pt(3)).text_size(12).text_color(t.muted).child(l)));
-    const row = (s) => h_flex().id(`set-${s.key}`).w_full().py(14).gap(24).items_center().border_b(1).border_color(t.border)
+    const row = (s) => h_flex().id(`set-${s.key}`).w_full().px(16).py(14).gap(24).items_center()
       .child(about(s.title, s.about))
       .child(seg(s.key, s.choices, (v, cx) => this.choose(s.key, v, cx)));
     const note = (text) => div().text_size(12).text_color(t.muted).child(text);
     // A row with a wide control: the title and its line, then the control under them, then `under`.
-    const stacked = (key, title, line, control, under = []) => v_flex().id(`set-${key}`).w_full().py(14).gap(10).border_b(1).border_color(t.border)
+    const stacked = (key, title, line, control, under = []) => v_flex().id(`set-${key}`).w_full().px(16).py(14).gap(10)
       .child(about(title, line)).child(h_flex().w_full().child(control)).children(under);
     const byRow = (s) => stacked(s.key, s.title, s.about, seg(s.key, s.choices, (v, cx) => this.choose(s.key, v, cx)), [note(s.notes[setting(s.key)])]);
     // The model: the field, and under it the program's models (those that match what is typed). A click picks one.
     const modelRow = () => {
       const by = setting("summary_by"), saved = setting("summary_model"), got = shared(KEY_MODELS)?.[by];
       const all = got?.models ?? [], hits = modelMatches(all, this.model.value(), saved), shown = hits.slice(0, MODELS_SHOWN);
-      const pick = (id, name, text, on) => h_flex().id(id).w_full().h(28).px(10).gap(10).items_center().rounded(6).tab_index(++stop)
+      const pick = (id, name, text, on) => h_flex().id(id).w_full().h(28).px(10).gap(10).items_center().rounded(7).tab_index(++stop)
         .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((x) => x.bg(t.hover)))
         .focus((x) => x.border(1).border_color(t.accent))
         .on_click((_e, cx) => this.pickModel(name, cx))
         .on_key_down((e, cx) => { if (picks(e)) { cx.stop_propagation?.(); this.pickModel(name, cx); } })
         .child(div().flex_none().text_size(12).font_family("Menlo").text_color(t.foreground).child(name || "Default"))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(text));
-      const field = h_flex().id("set-summary_model-field").w(360).h(30).flex_none().px(10).items_center().rounded(6)
+      const field = h_flex().id("set-summary_model-field").w(360).h(30).flex_none().px(10).items_center().rounded(8)
         .bg(t.background).border(1).border_color(t.border).text_size(12).child(this.modelInput());
       const under = [];
       if (all.length) {
@@ -285,11 +284,11 @@ export class SettingsView {
       .child("config.json could not be read (it is not valid JSON), so the defaults apply. Fix the file or remove it to change these here."));
     for (const [h, keys] of sec.parts ?? []) {
       body.child(heading(h));
-      for (const k of keys.filter(shows)) body.child(rowFor(k));
+      body.child(group(keys.filter(shows).map(rowFor)));
     }
     if (sec.id === "phone") {
       body.child(heading("PHONE PAGE"))
-        .child(v_flex().id("set-phone").w_full().py(14).gap(12).border_b(1).border_color(t.border)
+        .child(v_flex().id("set-phone").w_full().px(16).py(14).gap(12).rounded(12).bg(fill(t, 1)).border(1).border_color(t.border)
           .child(h_flex().w_full().gap(24).items_center()
             .child(about(PHONE.title, PHONE.about))
             .child(seg("phone", [[false, "Off", "off"], [true, "On", "on"]], (v, cx) => phoneChoose(v, cx), phoneOn(), phoneBlocked())))

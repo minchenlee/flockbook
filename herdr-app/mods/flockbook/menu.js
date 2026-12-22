@@ -6,6 +6,7 @@ import { theme, props, run, openOverlay, closeOverlay, agents, shared, setShared
 import { openTerminal, showScreen, shownScreen, showAgent, openTab, showSettings, KEY_SCREEN, KEY_REMOVE, machineOf } from "./state.js";
 import { setting } from "./config.js";
 import { openPicture } from "./sidecar.js";
+import { danger } from "./ui.js";
 import { notify } from "herdr";
 
 const ROW_H = 28, PAD = 6, WIDTH = 220;
@@ -97,7 +98,7 @@ export class MenuView {
     for (const [i, item] of (p.items ?? []).entries()) {
       if (item.sep) rows.push(div().h(1).mx(6).my(4).bg(t.border));
       rows.push(h_flex().id(`menu-${i}`).h(ROW_H).px(10).items_center().rounded(6).text_size(13)
-        .text_color(item.danger ? t.blocked : t.foreground).hover((s) => s.bg(t.hover))
+        .text_color(item.danger ? danger(t) : t.foreground).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { closeOverlay(p.overlay); if (item.act === "copy") cx?.write_to_clipboard?.(item.args?.text ?? ""); else act(item); })
         .child(div().truncate().child(item.label)));
     }

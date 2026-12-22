@@ -25,6 +25,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, shared, setShared, openOverlay, closeOverlay, exec, window } from "herdr";
 import { currentAgent, machineOf, icon, showScreen, sidebarShown, viewOnScreen, SPIN_MS } from "./state.js";
+import { fill } from "./ui.js";
 import * as sidecar from "./sidecar.js";
 import { GUTTER, columnWidth } from "./estimate.js";
 
@@ -51,7 +52,7 @@ const GAP = 12, TOP = 60;             // under the 56 px bar
 export const RES_TOP = TOP;
 export const KEY_FIND_ON = "flockbook.find.on"; // the chat's find bar is open (findbar.js): the window starts under it
 export const FIND_PILL_H = 32;        // the find bar's height (findbar.js)
-export const INPUT_GUESS = 160;       // the chat input's height before chat.js has measured it (one line, status row: about 150)
+export const INPUT_GUESS = 174;       // the chat input's height before chat.js has measured it (one line, status row: about 164)
 const MIN_PANEL = 260;                // less room right of the column: PANEL_W wide over the chat
 export const KEY_INPUT_H = "flockbook.input.height"; // the chat input's height (chat.js), for the window's bottom
 const INPUT_W = 800, INPUT_SIDE = 16; // the chat input: max_w(800) inside px(16) (composer.js)
@@ -558,7 +559,7 @@ export class ResourcesView {
 
     const header = h_flex().id("res-head").h(46).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
       .child(div().text_size(13).font_weight(600).text_color(t.foreground).child("Resources"))
-      .child(div().id("res-scope").h(22).px(8).flex().items_center().rounded(11).bg(t.selected).text_size(11.5).text_color(t.muted).child("This agent"))
+      .child(div().id("res-scope").h(22).px(8).flex().items_center().rounded(6).bg(fill(t, 2)).text_size(11.5).text_color(t.muted).child("This agent"))
       .child(div().flex_1())
       // The count (owner 11-25: here, not in a footer, so the list has the room).
       .child(div().id("res-count").flex_none().text_size(11.5).text_color(t.muted)
@@ -594,8 +595,8 @@ export class ResourcesView {
           .child(div().text_size(11.5).text_color(t.foreground).child(`${c.author ? `${c.author}: ` : ""}${c.text}`))))
         .when((ps.threads?.unresolved ?? 0) > (ps.threads?.items ?? []).length, (el) => el.child(small(`and ${ps.threads.unresolved - ps.threads.items.length} more unresolved`)))
         .when(!prNeedsWork(ps), (el) => el.child(small(ps.state === "open" ? "Nothing waits on this pull request." : "This pull request is not open.")))
-        .when(prNeedsWork(ps) && Boolean(address), (el) => el.child(h_flex().pt(3).child(div().id(`res-pr-hand-${it.id}`).h(24).px(10).flex().items_center().rounded(6)
-          .bg(t.raised).border(1).border_color(t.border).text_size(11.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .when(prNeedsWork(ps) && Boolean(address), (el) => el.child(h_flex().pt(3).child(div().id(`res-pr-hand-${it.id}`).h(26).px(10).flex().items_center().rounded(7)
+          .bg(fill(t, 2)).text_size(12).font_weight(500).text_color(t.foreground).hover((s) => s.bg(fill(t, 3)))
           .tooltip("Puts what is wrong in the reply box. Nothing is sent.")
           .on_mouse_down("left", stop)
           .on_click((_e, cx) => { cx?.stop_propagation?.(); fillReply(address, handText(ps)); this.note = { id: it.id, text: "In the reply box. Read it, then send.", ok: true }; cx?.notify?.(); })
@@ -610,7 +611,7 @@ export class ResourcesView {
           cx?.spawn?.(async (acx) => { const p = await pending; this.note = p.why ? { id: it.id, text: p.why } : p.copy ? { id: it.id, text: "Copied.", ok: true } : null; acx?.notify?.(); });
         })
         .when(fresh, (el) => el.child(div().id(`res-new-${it.id}`).absolute().left(1).top(16).size(6).rounded(3).bg(t.accent)))
-        .child(div().size(22).flex_none().mt(1).rounded(6).bg(t.raised).flex().items_center().justify_center()
+        .child(div().size(22).flex_none().mt(1).rounded(6).bg(fill(t, 2)).flex().items_center().justify_center()
           .when(gone, (el) => el.opacity(0.5)).child(svg(icon(iconOf(it))).size(12).text_color(t.muted)))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(h_flex().gap(6).items_center()

@@ -10,3 +10,5 @@ One short line: what this release is about.
 ### 🐛 Bug Fixes
 
 ### ⚙️ Changes
+
+- Herdr app mod: a cleaner look on every screen. One set of buttons, keycaps and state marks; Overview puts what waits and what works in cards and the rest in quiet lines; approval and question cards, Needs you, Settings, the ⌘K palette and the empty screens are redrawn. The sidebar shows the three tabs that matter most, so one that waits for you is never behind the "+N".

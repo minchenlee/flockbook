@@ -70,12 +70,12 @@ test("question card: one question at a time; a one-choice pick goes on; Back; Se
   const cx = fakeCx(); const c = new Cards();
   await c.poll(cx, "t1", true);
   let el = c.view("t1", T);
-  assert.match(textOf(el), /question 1 of 2.*Pick a color\?.*Red.*Recommended/);
+  assert.match(textOf(el), /Question 1 of 2.*Pick a color\?.*Red.*Recommended/);
   assert.doesNotMatch(textOf(el), /Which sizes/);
   assert.equal(byId(el, "card-next")._h.on_click, undefined, "Next is off until the question has an answer");
   byId(el, "card-q0-o1")._h.on_click({}, cx);
   el = c.view("t1", T);
-  assert.match(textOf(el), /question 2 of 2.*Which sizes\?/);
+  assert.match(textOf(el), /Question 2 of 2.*Which sizes\?/);
   byId(el, "card-back")._h.on_click({}, cx); await cx.settle();
   assert.match(textOf(c.view("t1", T)), /Pick a color/);
   byId(c.view("t1", T), "card-dot-1")._h.on_click({}, cx);
@@ -101,7 +101,7 @@ test("a question with unread ones: Show all reads every question (card --all), t
   assert.ok(acts.some((a) => a.includes("--all")));
   await c.poll(cx, "t1", true, true);   // the screen still shows one question; the full card stays
   el = c.view("t1", T);
-  assert.match(textOf(el), /question 1 of 2/);
+  assert.match(textOf(el), /Question 1 of 2/);
   assert.ok(byId(el, "card-next"));
 });
 
@@ -187,7 +187,7 @@ test("two views of one card: Show all in one, both show every question", async (
   byId(a.view("t1", T), "card-all")._h.on_click({}, cx); await cx.settle();
   await b.poll(cx, "t1", true, true); await cx.settle();
   assert.equal(alls, 1);
-  assert.match(textOf(b.view("t1", T)), /question 1 of 2/);
+  assert.match(textOf(b.view("t1", T)), /Question 1 of 2/);
 });
 
 test("own answer: a row like the options; clicks and keys in it stay in the text box", async () => {
