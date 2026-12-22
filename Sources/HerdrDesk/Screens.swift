@@ -223,7 +223,7 @@ struct OverviewView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(greeting).font(.largeTitle.bold())
-                        Text("\(all.count) tabs · \(working.count) working · \(blocked.count) need you")
+                        Text(Self.summary(tabs: all.count, working: working.count, blocked: blocked.count))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -262,6 +262,14 @@ struct OverviewView: View {
         }
     }
 
+    /// "7 tabs · 3 working · 1 needs you"; what there is none of is left out.
+    static func summary(tabs: Int, working: Int, blocked: Int) -> String {
+        var parts = [tabs == 1 ? "1 tab" : "\(tabs) tabs"]
+        if working > 0 { parts.append("\(working) working") }
+        if blocked > 0 { parts.append(needYouText(blocked)) }
+        return parts.joined(separator: " · ")
+    }
+
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: Date())
         return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
@@ -269,7 +277,7 @@ struct OverviewView: View {
 
     private func workspaceSection(_ ws: Workspace) -> some View {
         var parts: [String] = []
-        if ws.blockedCount > 0 { parts.append("\(ws.blockedCount) need you") }
+        if ws.blockedCount > 0 { parts.append(needYouText(ws.blockedCount)) }
         if ws.workingCount > 0 { parts.append("\(ws.workingCount) working") }
         let calm = ws.tabs.count - ws.blockedCount - ws.workingCount
         if calm > 0 { parts.append("\(calm) resting") }
@@ -287,7 +295,11 @@ struct OverviewView: View {
     @ViewBuilder private func section(_ title: String, _ rows: [(Workspace, Tab)]) -> some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.headline)
+                HStack(spacing: 6) {
+                    Text(title).font(.headline)
+                    Text("\(rows.count)").font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                        .accessibilityLabel("\(rows.count) \(rows.count == 1 ? "tab" : "tabs")")
+                }
                 cards(rows)
             }
         }
@@ -298,7 +310,8 @@ struct OverviewView: View {
             ForEach(rows, id: \.1.id) { ws, t in
                 Button { model.select(tab: t, in: ws) } label: {
                     HStack(spacing: 10) {
-                        StatusGlyph(status: t.status, size: 16).unreadDot(model.unread.contains(t.id))
+                        // One width for every state's symbol, so the names line up from card to card.
+                        StatusGlyph(status: t.status, size: 16).unreadDot(model.unread.contains(t.id)).frame(width: 20)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(t.primaryAgent?.name ?? t.label).font(.headline).lineLimit(1)

@@ -245,7 +245,7 @@ enum WorkspaceSummary {
     }
     static func tooltip(_ ws: Workspace) -> String {
         var parts = [Monogram.displayName(ws.label)]
-        if ws.blockedCount > 0 { parts.append("\(ws.blockedCount) need you") }
+        if ws.blockedCount > 0 { parts.append(needYouText(ws.blockedCount)) }
         if ws.workingCount > 0 { parts.append("\(ws.workingCount) working") }
         let done = ws.tabs.filter { $0.status == .done }.count
         if done > 0 { parts.append("\(done) done") }
