@@ -256,3 +256,82 @@ fn pictures_only_when_asked() {
     assert_eq!((p.format, p.width, p.height, p.offset, p.index), ("png", 3, 4, Some(pre.len() as u64 + 2), 0), "the line after an empty one");
     assert_eq!(p.digest.len(), 16);
 }
+
+/// The rows of a page (`older` or `newer`), without its first line.
+fn page_rows(o: &JsonLines) -> Vec<serde_json::Value> {
+    o.lines[1..].iter().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+fn calls(rows: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    rows.iter().flat_map(|r| r["chips"].as_array().cloned().unwrap_or_default()).flat_map(|c| c["calls"].as_array().cloned().unwrap_or_default()).collect()
+}
+
+/// A page of older rows may end anywhere in a turn. What the log says after it still counts: a call answered on the
+/// next line is not one that waits for the owner, and a turn that goes on has no footer yet.
+#[test]
+fn a_page_that_ends_inside_a_turn_reads_as_the_whole_log_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("s.jsonl");
+    let mut t = turn();
+    t.push(user("u2", 60, "Thanks"));
+    std::fs::write(&f, t.join("\n") + "\n").unwrap();
+    let end = |n: usize| t[..n].iter().map(|l| l.len() as u64 + 1).sum::<u64>();
+    let older = |n: usize| {
+        let mut o = JsonLines::new();
+        feed::older(&f, end(n), false, &mut o, &now(), &Utc).unwrap();
+        page_rows(&o)
+    };
+    let kinds = |rs: &[serde_json::Value]| rs.iter().map(|r| r["k"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // Ends between a call and its result.
+    let rs = older(4);
+    assert_eq!(kinds(&rs), ["user", "tools"], "no request for the owner, no footer: {rs:?}");
+    assert!(calls(&rs).len() == 2 && calls(&rs).iter().all(|c| c["done"] == true && c["output"] == "ok"), "both calls have their result: {rs:?}");
+    // Ends between two calls, and with the turn's last line.
+    assert_eq!(kinds(&older(5)), ["user", "tools"]);
+    assert_eq!(kinds(&older(8)), ["user", "tools", "assistant", "footer"], "the turn is over: its footer");
+    // The same for a page read forward (the jump window), up to the tail and up to a byte count.
+    for (until, bytes_like_end) in [(Some(end(4)), true), (None, false)] {
+        let mut o = JsonLines::new();
+        feed::newer(&f, 0, until, false, &mut o, &now(), &Utc).unwrap();
+        let rs = page_rows(&o);
+        assert!(!kinds(&rs).contains(&"perm".to_string()), "{rs:?}");
+        assert_eq!(kinds(&rs).last().map(String::as_str), Some(if bytes_like_end { "tools" } else { "user" }));
+    }
+    // A call with no result at the log's end still waits: the page ends where the log does.
+    std::fs::write(&f, t[..4].join("\n") + "\n").unwrap();
+    assert_eq!(kinds(&older(4)), ["user", "tools", "perm", ], "really waiting");
+}
+
+/// The same for every agent's log, cut at every line: a page never says a call or a question waits when the log
+/// read whole says it is done.
+#[test]
+fn a_page_cut_at_any_line_agrees_with_the_whole_log_for_every_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Tests/HerdrKitTests/Fixtures");
+    let mut cuts = 0;
+    for name in ["session", "codex", "grok", "pi", "agy", "agy-order", "cursor", "question", "question-codex", "queued"] {
+        let text = std::fs::read_to_string(fixtures.join(format!("{name}.jsonl"))).unwrap();
+        let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+        let f = dir.path().join(format!("{name}.jsonl"));
+        std::fs::write(&f, lines.join("\n") + "\n").unwrap();
+        let size = std::fs::metadata(&f).unwrap().len();
+        let read = |before: u64| {
+            let mut o = JsonLines::new();
+            feed::older(&f, before, false, &mut o, &now(), &Utc).unwrap();
+            page_rows(&o)
+        };
+        let whole = read(size);
+        let waits = |rs: &[serde_json::Value]| -> Vec<String> {
+            rs.iter().filter(|r| r["perm"]["state"] == "pending" || r["question"]["state"] == "pending").map(|r| r["id"].to_string()).collect()
+        };
+        let mut before = 0;
+        for l in &lines[..lines.len() - 1] {
+            before += l.len() as u64 + 1;
+            cuts += 1;
+            for w in waits(&read(before)) {
+                assert!(waits(&whole).contains(&w), "{name} cut at {before}: {w} waits in the page, not in the whole log");
+            }
+        }
+    }
+    assert!(cuts > 100, "{cuts}");
+}
