@@ -198,6 +198,26 @@ test("coming on screen reads the list at once, and a search starts by itself whe
   command("history");
 });
 
+test("a search left for other words is done again when its words come back", async () => {
+  const exec = fake.exec;
+  let v = null; const from = [];
+  fake.exec = (c, args) => {
+    if (!args.includes("--query")) return exec(c, args);
+    const at = Number(args[args.indexOf("--from") + 1]);
+    from.push(at);
+    if (from.length === 1) v.input.set_value("other");
+    return jl(header("history"), { ...S[1], match: "x" }, { type: "scanned", next: at + 100, total: 200 }, end);
+  };
+  v = new HistoryView(fakeCx());
+  v.input.set_value("orm");
+  await v.search(fakeCx(), "orm");
+  v.input.set_value("orm");
+  assert.equal(v.foundFor("orm"), false, "half a search is not kept");
+  await v.search(fakeCx(), "orm");
+  assert.deepEqual(from, [0, 0, 100]);
+  assert.ok(v.foundFor("orm"));
+});
+
 test("⌘⇧H again goes back to the chat", () => {
   command("history");
   assert.equal(fake.shared["flockbook.screen"] ?? log.run.at(-1)[1].child, "history");

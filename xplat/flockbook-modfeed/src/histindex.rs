@@ -23,7 +23,7 @@ const MAX_BITS: usize = 1 << 20;
 const MIN_BITS: usize = 1 << 9;
 /// Pieces of one word that are looked at: enough to leave out nearly every log without it.
 const PROBES: usize = 12;
-/// An index that is this much behind (bytes logs grew by) is made again.
+/// An index is made again when a search reads this much that is not in it (bytes of the logs written since).
 const BEHIND: u64 = 1 << 20;
 /// No second indexer starts this soon after one.
 const AGAIN: Duration = Duration::from_secs(10);
@@ -62,8 +62,6 @@ pub struct Entry {
     stamp: Stamp,
     /// The messages before this offset (a line start) are in `bits` and `lines`.
     done: u64,
-    /// `ends_of` the log up to `done`: a log that was written anew is not taken for one that grew.
-    ends: u64,
     /// Where they are in the file, from `base`: offset and length.
     bits: (u64, usize),
     lines: (u64, usize),
@@ -84,9 +82,6 @@ pub struct Index {
 pub struct Known<'a> {
     index: &'a Index,
     entry: &'a Entry,
-    /// The log as it is now is the one in the index.
-    pub same: bool,
-    size: u64,
 }
 
 fn read_at(f: &File, buf: &mut [u8], at: u64) -> std::io::Result<()> {
@@ -109,14 +104,6 @@ fn span(f: &File, at: u64, n: usize) -> std::io::Result<Vec<u8>> {
     let mut b = vec![0; n];
     read_at(f, &mut b, at)?;
     Ok(b)
-}
-
-/// A mark of the first and the last bytes before `done`. An agent only adds to a log, so the same ends are the same log.
-fn ends_of(f: &File, done: u64) -> std::io::Result<u64> {
-    let n = done.min(256);
-    let mut b = span(f, 0, n as usize)?;
-    b.extend(span(f, done - n, n as usize)?);
-    Ok(hash(&b))
 }
 
 /// FNV-1a, eight bytes at a time: a check for a file that was cut or mixed up, not against anyone.
@@ -205,42 +192,39 @@ impl Index {
         let mut logs = HashMap::with_capacity(text.len() / 256);
         let mut from = 0;
         for line in text.split_terminator('\n') {
-            let mut f = line.splitn(10, '\t');
+            let mut f = line.splitn(9, '\t');
             let mut num = || f.next()?.parse::<u64>().ok();
-            let (size, at, done, ends) = (num()?, num()?, num()?, num()?);
+            let (size, at, done) = (num()?, num()?, num()?);
             let (bits, lines) = ((num()?, num()? as usize), (num()?, num()? as usize));
             let path = f.next()?;
             let said = f.next()?;
             let end = from + line.len();
-            logs.insert(path.to_string(), Entry { stamp: Stamp { size, at }, done, ends, bits, lines, said: (end - said.len(), end) });
+            logs.insert(path.to_string(), Entry { stamp: Stamp { size, at }, done, bits, lines, said: (end - said.len(), end) });
             from = end + 1;
         }
         Some(Index { text, logs, file, base: 32 + len })
     }
 
-    /// What it says about the log at `path`, which is now as `now` says. None: not in it, or another log now.
+    /// What it says about the log at `path`, which is now as `now` says. None: not in it, or written since: whether
+    /// it only grew cannot be told without reading it.
     pub fn get(&self, path: &Path, now: Stamp) -> Option<Known<'_>> {
         let entry = self.logs.get(path.to_str()?)?;
-        let same = entry.stamp == now;
-        if !same && (now.size < entry.done || File::open(path).and_then(|f| ends_of(&f, entry.done)).ok()? != entry.ends) {
-            return None;
-        }
-        Some(Known { index: self, entry, same, size: now.size })
+        (entry.stamp == now).then_some(Known { index: self, entry })
     }
 
     /// Whether the logs in `now` are far enough from what is in here for it to be made again.
     pub fn behind<'a>(&self, now: impl Iterator<Item = (&'a Path, Stamp)>) -> bool {
-        let (mut n, mut grew) = (0, 0u64);
+        let (mut n, mut read) = (0, 0u64);
         for (path, s) in now {
             n += 1;
             match path.to_str().and_then(|p| self.logs.get(p)) {
-                Some(e) => grew += if s.size < e.done { BEHIND } else { s.size - e.done },
+                Some(e) => read += if s == e.stamp { 0 } else { s.size },
                 None if indexable(path) => return true,
                 None => n -= 1,
             }
         }
         // A log that is gone leaves the index too.
-        grew >= BEHIND || n < self.logs.len()
+        read >= BEHIND || n < self.logs.len()
     }
 
     fn part(&self, (at, n): (u64, usize)) -> std::io::Result<Vec<u8>> {
@@ -253,13 +237,13 @@ impl Known<'_> {
         &self.index.text[self.entry.said.0..self.entry.said.1]
     }
 
-    /// The log's list line (of the log in the index: only right while `same`). Some(None): not a conversation.
+    /// The log's list line. Some(None): not a conversation.
     pub fn session(&self, agent: &'static str, path: &Path, at: i64) -> Option<Option<Session>> {
         let said: Option<Said> = serde_json::from_str(self.said()).ok()?;
         Some(said.map(|s| Session { agent, id: s.id, cwd: s.cwd, title: s.title, at, path: path.to_path_buf(), auto: s.auto, branch: s.branch }))
     }
 
-    /// Its messages, changed files and commands (of the log in the index: only right while `same`).
+    /// Its messages, changed files and commands.
     pub fn counts(&self) -> Option<[usize; 3]> {
         serde_json::from_str::<Option<Said>>(self.said()).ok()??.counts
     }
@@ -281,9 +265,9 @@ impl Known<'_> {
         Ok(b.as_chunks::<12>().0.iter().map(|c| (u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]), u32::from_le_bytes([c[8], c[9], c[10], c[11]]) as usize)).collect())
     }
 
-    /// The part of the log after the messages in the index: what was written since, or a last line with no newline.
+    /// The part of the log after the messages in the index: a last line with no newline.
     pub fn rest(&self) -> (u64, u64) {
-        (self.entry.done, self.size)
+        (self.entry.done, self.entry.stamp.size)
     }
 }
 
@@ -329,8 +313,7 @@ fn make(agent: &'static str, path: &Path, stamp: Stamp) -> Option<Made> {
     if let Some(s) = said.as_mut().filter(|_| from == 0 && done == stamp.size && stamp.size <= history::COUNT_BYTES) {
         s.counts = Some(counts.all());
     }
-    let ends = ends_of(&File::open(path).ok()?, done).ok()?;
-    let line = format!("{}\t{}\t{done}\t{ends}\t@\t{}\t{}\n", stamp.size, stamp.at, path.to_str()?, serde_json::to_string(&said).ok()?);
+    let line = format!("{}\t{}\t{done}\t@\t{}\t{}\n", stamp.size, stamp.at, path.to_str()?, serde_json::to_string(&said).ok()?);
     Some(Made { line, bits: bits.small(), lines })
 }
 
@@ -349,7 +332,7 @@ pub fn update(dir: &Path, claude: &Path, codex: &Path) -> std::io::Result<()> {
         let l = &logs[i];
         let kept = old.as_ref().and_then(|o| Some((o, o.logs.get(l.path.to_str()?).filter(|e| e.stamp == l.stamp)?)));
         let kept = kept.and_then(|(o, e)| {
-            let line = format!("{}\t{}\t{}\t{}\t@\t{}\t{}\n", l.stamp.size, l.stamp.at, e.done, e.ends, l.path.to_str()?, &o.text[e.said.0..e.said.1]);
+            let line = format!("{}\t{}\t{}\t@\t{}\t{}\n", l.stamp.size, l.stamp.at, e.done, l.path.to_str()?, &o.text[e.said.0..e.said.1]);
             Some(Made { line, bits: o.part(e.bits).ok()?, lines: o.part(e.lines).ok()? })
         });
         kept.or_else(|| make(l.agent, &l.path, l.stamp))

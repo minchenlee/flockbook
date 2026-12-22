@@ -30,7 +30,7 @@ fn index_path(home: &Path) -> PathBuf {
 /// The same answers with the index and without, for lists, searches and each log.
 fn same(home: &Path, when: &str) {
     let mut asks: Vec<Vec<String>> = vec![vec![], vec!["--limit".into(), "3".into()], vec!["--folder".into(), "/w/p1".into()], vec!["--agent".into(), "codex".into()]];
-    let queries = ["parser", "ÉCOLE", "搜尋", "搜", "i̇stanbul", "x", "zebra parser", "\"quoted\" word", "late-word", "/w/p2", "nowhere", "pad pad", "out-only", "title-word"];
+    let queries = ["parser", "ÉCOLE", "搜尋", "搜", "i̇stanbul", "x", "zebra parser", "\"quoted\" word", "late-word", "/w/p2", "nowher", "pad pad", "out-only", "title-word"];
     asks.extend(queries.iter().map(|q| vec!["--query".to_string(), q.to_string()]));
     for a in &asks {
         let args: Vec<&str> = std::iter::once("history").chain(a.iter().map(String::as_str)).collect();
@@ -121,6 +121,10 @@ fn answers_are_the_same_with_and_without_the_index() {
     write(&log(h, 6), &text(&claude(7, 1)), 8);
     let was = std::fs::read_to_string(log(h, 7)).unwrap();
     write(&log(h, 7), &was.replace("zebra", "parse"), 9);
+    // Only the middle written anew, the size as it was.
+    let was = std::fs::read_to_string(log(h, 10)).unwrap();
+    let mid = was.len() / 2 + was[was.len() / 2..].find("number").unwrap();
+    write(&log(h, 10), &format!("{}nowher{}", &was[..mid], &was[mid + 6..]), 16);
     // New, gone, and empty.
     write(&log(h, 20), &text(&claude(3, 5)), 10);
     std::fs::remove_file(log(h, 8)).unwrap();

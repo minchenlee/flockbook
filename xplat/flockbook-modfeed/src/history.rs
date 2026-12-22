@@ -715,7 +715,7 @@ pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Opti
     let query = Query::new(words);
     let one = |i: usize| {
         let (f, k) = (&rest[i], known[i].as_ref());
-        let s = match k.filter(|k| k.same).and_then(|k| k.session(f.agent, &f.path, ms(f.at))) {
+        let s = match k.and_then(|k| k.session(f.agent, &f.path, ms(f.at))) {
             Some(s) => s,
             None => session_of(f.agent, &f.path, f.at),
         }?;
@@ -731,7 +731,7 @@ pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Opti
         out.len() < limit
     };
     // Threads only for what takes long: reading logs. What the index answers is quicker than starting them.
-    let open: Vec<bool> = known[..n].iter().map(|k| k.as_ref().is_none_or(|k| !k.same || !words.is_empty() && words.iter().all(|w| k.may_have(w)))).collect();
+    let open: Vec<bool> = known[..n].iter().map(|k| k.as_ref().is_none_or(|k| !words.is_empty() && words.iter().all(|w| k.may_have(w)))).collect();
     if open.iter().filter(|&&o| o).count() < 8 {
         (0..n).all(|i| take(one(i)));
     } else {
@@ -928,8 +928,8 @@ pub fn info(agent: &str, path: &Path, known: Option<&Known>) -> Value {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX);
     let mut line = json!({"type": "info", "started": started, "branch": s.as_ref().and_then(|s| s.branch.clone()), "first": first,
         "messages": null, "edited": null, "commands": null});
-    // As counted for the index, when the log is still the one counted.
-    let counted = known.filter(|k| k.same).and_then(|k| k.counts());
+    // As counted for the index.
+    let counted = known.and_then(|k| k.counts());
     if let Some([messages, edited, commands]) = counted.or_else(|| (size <= COUNT_BYTES).then(|| count(agent, path))) {
         line["messages"] = json!(messages);
         line["edited"] = json!(edited);

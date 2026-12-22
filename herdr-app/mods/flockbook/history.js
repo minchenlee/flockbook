@@ -275,8 +275,8 @@ export class HistoryView {
         if (!scanned || scanned.next >= scanned.total || f.sessions.length >= PAGE) break;
         this.progress = { done: scanned.next, total: scanned.total };
         from = scanned.next;
-        // Other words are typed by now: the rest of this search is for nobody.
-        if (this.input.value().trim() !== q) return;
+        // Other words are typed by now: the rest of this search is for nobody. Typed again, it starts anew.
+        if (this.input.value().trim() !== q) { this.found = null; return; }
         cx?.notify?.();
       }
       f.done = true;
