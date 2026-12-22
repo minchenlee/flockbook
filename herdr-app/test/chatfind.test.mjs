@@ -57,7 +57,9 @@ test("⌘F opens the bar; a search counts and marks; Enter jumps into an older p
   assert.equal(v.findBar.can, true);
   v.findBar.input.set_value("Find"); v.findBar.input._h.change({}, cx);
   v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
-  const s = asked.find((a) => a[0] === "search");
+  // The bar opened: the conversation is made ready; then the search.
+  const [ready, s] = asked.filter((a) => a[0] === "search");
+  assert.ok(ready.includes("--ready")); assert.equal(arg(ready, "--q"), null);
   assert.equal(arg(s, "--q"), "Find"); assert.equal(arg(s, "--before"), null);
   // The newest match is shown, in its row, and marked.
   // All read: counted from the top, so the newest of 2 is 2.

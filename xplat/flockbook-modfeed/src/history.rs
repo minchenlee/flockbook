@@ -3,6 +3,7 @@
 //! wrote, when it last changed, and the command that takes it up again). `history-show` reads one log's messages.
 //! Files are only read; nothing goes to an agent and nothing is asked on a network.
 
+use crate::histindex::{Index, Known, Stamp};
 use crate::protocol::JsonLines;
 use crate::tail;
 use herdr_core::model::ItemKind;
@@ -34,24 +35,34 @@ fn ms(t: SystemTime) -> i64 {
     t.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// Regular `.jsonl` files right in `dir` (links are not followed) that `keep` takes, with their change time.
-fn logs(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<(PathBuf, SystemTime)> {
+/// A log on disk.
+pub struct Log {
+    pub agent: &'static str,
+    pub path: PathBuf,
+    /// When it last changed.
+    pub at: SystemTime,
+    pub stamp: Stamp,
+}
+
+/// Regular `.jsonl` files right in `dir` (links are not followed) that `keep` takes.
+fn logs(agent: &'static str, dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<Log> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     rd.filter_map(|e| e.ok())
         .filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(".jsonl") && keep(n)))
         .filter_map(|e| {
-            let m = std::fs::symlink_metadata(e.path()).ok()?;
+            // Of the entry itself, not of what a link names.
+            let m = e.metadata().ok()?;
             if !m.file_type().is_file() {
                 return None;
             }
-            Some((e.path(), m.modified().ok()?))
+            Some(Log { agent, path: e.path(), at: m.modified().ok()?, stamp: Stamp::of(&m)? })
         })
         .collect()
 }
 
 fn dirs(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
-    rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())).collect()
+    rd.filter_map(|e| e.ok()).filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect()
 }
 
 /// The first lines of a log, up to `HEAD_BYTES`, as text.
@@ -331,8 +342,9 @@ fn codex_session(path: &Path, at: SystemTime) -> Option<Session> {
     Some(Session { agent: "codex", id, cwd, title: first, at: ms(at), path: path.to_path_buf(), auto, branch })
 }
 
-fn codex_logs(sessions: &Path) -> Vec<(PathBuf, SystemTime)> {
-    dirs(sessions).iter().flat_map(|y| dirs(y)).flat_map(|m| dirs(&m)).flat_map(|d| logs(&d, |n| n.starts_with("rollout-"))).collect()
+/// A log's session, read from the log. None: it is not a conversation.
+pub fn session_of(agent: &str, path: &Path, at: SystemTime) -> Option<Session> {
+    if agent == "claude" { claude_session(path, at) } else { codex_session(path, at) }
 }
 
 /// How much of a log's end `--query` reads (the newest messages); a longer log's start is not searched.
@@ -373,9 +385,19 @@ fn lines_with<'a>(data: &'a [u8], re: &'a regex::bytes::Regex) -> impl Iterator<
     })
 }
 
+/// False: `message_text` gives nothing for this line, seen without reading it as JSON (most of a log is tool output).
+pub fn may_be_message(agent: &str, line: &str) -> bool {
+    if agent != "claude" {
+        return line.contains("\"message\"");
+    }
+    // A user line whose content is a tool's result, with no text beside it.
+    let result = line.contains("\"content\":[{\"tool_use_id\"") || line.contains("\"content\":[{\"type\":\"tool_result\"");
+    !result || line.contains("\"text\"")
+}
+
 /// The text of one log line that is a message the person wrote or the agent answered (not a tool's output, not
 /// what an agent's wrapper put in); None for other lines.
-fn message_text(agent: &str, v: &Value) -> Option<String> {
+pub fn message_text(agent: &str, v: &Value) -> Option<String> {
     let parts = if agent == "claude" {
         let kind = v.get("type").and_then(Value::as_str)?;
         if !(kind == "user" || kind == "assistant") || v.get("isMeta").and_then(Value::as_bool) == Some(true) {
@@ -463,49 +485,141 @@ pub fn without_tags(line: &str) -> String {
     out.trim().to_string()
 }
 
+/// The typed words, made ready once for every log.
+struct Query<'a> {
+    words: &'a [String],
+    /// `raw_pattern` of each word.
+    raw: Vec<Option<regex::bytes::Regex>>,
+}
+
+impl<'a> Query<'a> {
+    fn new(words: &'a [String]) -> Query<'a> {
+        Query { words, raw: words.iter().map(|w| raw_pattern(&[w])).collect() }
+    }
+}
+
 /// Whether every word is in the session's title, folder, id or agent name, or in its messages. Some(None): the
 /// words are all in the first four; Some(Some(line)): the messages were needed, and `line` is where the first of
 /// those words is. None: some word is in neither.
 pub fn search(s: &Session, words: &[String]) -> Option<Option<String>> {
-    search_in(s, words, QUERY_BYTES)
+    search_in(s, &Query::new(words), QUERY_BYTES, None)
 }
 
-/// `search`, reading at most the last `max` bytes of the log.
-fn search_in(s: &Session, words: &[String], max: u64) -> Option<Option<String>> {
-    let name = if s.agent == "claude" { "claude code" } else { s.agent };
-    let hay = format!("{} {} {} {name}", s.title.as_deref().unwrap_or(""), s.cwd.as_deref().unwrap_or(""), s.id).to_lowercase();
-    let mut left: Vec<&String> = words.iter().filter(|w| !hay.contains(w.as_str())).collect();
-    if left.is_empty() {
-        return Some(None);
-    }
-    let data = tail_bytes(&s.path, max).ok()?.0;
-    // A word that is nowhere in the log: no line is read as JSON.
-    for w in &left {
-        if !raw_pattern(&[w])?.is_match(&data) {
-            return None;
-        }
-    }
-    let any = raw_pattern(&left)?;
-    let mut first: Option<String> = None;
-    for (_, line) in lines_with(&data, &any) {
+/// The words still looked for in a log, and where the first one found is.
+struct Left<'a> {
+    agent: &'static str,
+    words: Vec<&'a String>,
+    first: Option<String>,
+}
+
+impl Left<'_> {
+    /// Looks at one log line. True: every word was found.
+    fn look(&mut self, line: &[u8]) -> bool {
         // A line that is not UTF-8 is skipped and the rest are still searched.
-        let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
-        let Some(text) = message_text(s.agent, &v) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
+        let Some(text) = message_text(self.agent, &v) else { return false };
         let low = text.to_lowercase();
-        left.retain(|w| match low.find(w.as_str()) {
+        let first = &mut self.first;
+        self.words.retain(|w| match low.find(w.as_str()) {
             Some(i) => {
                 if first.is_none() {
-                    first = Some(snippet(&around(&text, unlowered(&text, i))));
+                    *first = Some(snippet(&around(&text, unlowered(&text, i))));
                 }
                 false
             }
             None => true,
         });
-        if left.is_empty() {
-            return Some(first);
-        }
+        self.words.is_empty()
     }
-    None
+}
+
+/// `search`, reading at most the last `max` bytes of the log. `known`: what the index says about the log; only the
+/// message lines it names are read then, and what was written after them.
+fn search_in(s: &Session, q: &Query, max: u64, known: Option<&Known>) -> Option<Option<String>> {
+    let name = if s.agent == "claude" { "claude code" } else { s.agent };
+    let hay = format!("{} {} {} {name}", s.title.as_deref().unwrap_or(""), s.cwd.as_deref().unwrap_or(""), s.id).to_lowercase();
+    let missing: Vec<usize> = (0..q.words.len()).filter(|&i| !hay.contains(q.words[i].as_str())).collect();
+    if missing.is_empty() {
+        return Some(None);
+    }
+    let raw: Vec<&regex::bytes::Regex> = missing.iter().map(|&i| q.raw[i].as_ref()).collect::<Option<_>>()?;
+    let mut left = Left { agent: s.agent, words: missing.iter().map(|&i| &q.words[i]).collect(), first: None };
+    if let Some(found) = known.and_then(|k| search_known(s, k, &raw, &mut left, max)) {
+        return found.then_some(left.first);
+    }
+    let data = tail_bytes(&s.path, max).ok()?.0;
+    // A word that is nowhere in the log: no line is read as JSON.
+    if raw.iter().any(|r| !r.is_match(&data)) {
+        return None;
+    }
+    let found = lines_any(&data, &raw).any(|line| left.look(line));
+    found.then_some(left.first)
+}
+
+/// The lines of `data` that one of `raw` finds something in.
+fn lines_any<'a>(data: &'a [u8], raw: &'a [&regex::bytes::Regex]) -> Box<dyn Iterator<Item = &'a [u8]> + 'a> {
+    if let [one] = raw {
+        return Box::new(lines_with(data, one).map(|(_, l)| l));
+    }
+    let mut next: Vec<_> = raw.iter().map(|r| lines_with(data, r).peekable()).collect();
+    Box::new(std::iter::from_fn(move || {
+        let at = next.iter_mut().filter_map(|n| n.peek().map(|l| l.0)).min()?;
+        let mut line = None;
+        for n in &mut next {
+            line = n.next_if(|l| l.0 == at).or(line);
+        }
+        line.map(|(_, l)| l)
+    }))
+}
+
+/// `search_in` with the index: whether every word was found. None: the log or the index could not be read this way
+/// (`left` is as it was).
+fn search_known(s: &Session, k: &Known, raw: &[&regex::bytes::Regex], left: &mut Left, max: u64) -> Option<bool> {
+    let (done, size) = k.rest();
+    if size - done > max {
+        return None;
+    }
+    // Opened only when something is read: most logs are left out without it.
+    let mut file = None;
+    let mut read = |from: u64, n: usize| {
+        if n == 0 {
+            return Some(vec![]);
+        }
+        let f = match &mut file {
+            Some(f) => f,
+            None => file.insert(std::fs::File::open(&s.path).ok()?),
+        };
+        let mut b = vec![0; n];
+        f.seek(SeekFrom::Start(from)).and_then(|_| f.read_exact(&mut b)).ok().map(|()| b)
+    };
+    let rest = read(done, (size - done) as usize)?;
+    // A word that no message has.
+    if left.words.iter().zip(raw).any(|(w, r)| !k.may_have(w) && !r.is_match(&rest)) {
+        return Some(false);
+    }
+    // As `tail_bytes` cuts: a line that starts right at the cut is left out with it.
+    let cut = size.saturating_sub(max);
+    let lines: Vec<(u64, usize)> = k.lines().ok()?.into_iter().filter(|l| cut == 0 || l.0 > cut).collect();
+    let (mut i, mut step) = (0, 16 * 1024);
+    while i < lines.len() {
+        // The lines that end within `step` bytes, in one read.
+        let from = lines[i].0;
+        let n = lines[i..].iter().take_while(|l| l.0 + l.1 as u64 <= from + step).count().max(1);
+        let last = lines[i + n - 1];
+        // The log got shorter while it was read: nothing more is found in it.
+        let Some(data) = read(from, (last.0 - from) as usize + last.1) else { return Some(false) };
+        for l in &lines[i..i + n] {
+            let at = (l.0 - from) as usize;
+            let line = &data[at..at + l.1];
+            if raw.iter().any(|r| r.is_match(line)) && left.look(line) {
+                return Some(true);
+            }
+        }
+        i += n;
+        step = (step * 2).min(1 << 20);
+    }
+    let found = lines_any(&rest, raw).any(|l| left.look(l));
+    Some(found)
 }
 
 /// How many logs are read side by side (fewer on a computer with fewer cores): each may be `QUERY_BYTES` in memory.
@@ -513,9 +627,9 @@ const SIDE: usize = 4;
 
 /// `work(0)`, `work(1)`, … up to `n`, done a few at a time, each result given to `take` in that order, until it
 /// says false.
-fn in_order<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync, mut take: impl FnMut(T) -> bool) {
+pub fn in_order<T: Send>(n: usize, side: usize, work: impl Fn(usize) -> T + Sync, mut take: impl FnMut(T) -> bool) {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let side = std::thread::available_parallelism().map_or(1, |c| c.get()).min(SIDE).min(n);
+    let side = std::thread::available_parallelism().map_or(1, |c| c.get()).min(side).min(n);
     if side <= 1 {
         (0..n).all(|i| take(work(i)));
         return;
@@ -553,14 +667,14 @@ fn in_order<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync, mut take: impl 
 /// `limit`. `folder`: only those that ran in that folder. Only the newest logs are opened: three times `limit`
 /// with a folder (most are other folders'), else `limit` and a few more for the ones left out.
 pub fn list(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, limit: usize) -> Vec<Session> {
-    list_matching(claude_projects, codex_sessions, folder, None, limit, &[], None).sessions.into_iter().map(|(s, _)| s).collect()
+    list_matching(claude_projects, codex_sessions, folder, None, limit, &[], None, None).sessions.into_iter().map(|(s, _)| s).collect()
 }
 
-/// Every log, newest first, with its agent and change time.
-fn all_logs(claude_projects: &Path, codex_sessions: &Path) -> Vec<(&'static str, PathBuf, SystemTime)> {
-    let mut files: Vec<(&'static str, PathBuf, SystemTime)> = dirs(claude_projects).iter().flat_map(|d| logs(d, |_| true)).map(|(p, t)| ("claude", p, t)).collect();
-    files.extend(codex_logs(codex_sessions).into_iter().map(|(p, t)| ("codex", p, t)));
-    files.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+/// Every log, newest first.
+pub fn all_logs(claude_projects: &Path, codex_sessions: &Path) -> Vec<Log> {
+    let mut files: Vec<Log> = dirs(claude_projects).iter().flat_map(|d| logs("claude", d, |_| true)).collect();
+    files.extend(dirs(codex_sessions).iter().flat_map(|y| dirs(y)).flat_map(|m| dirs(&m)).flat_map(|d| logs("codex", &d, |n| n.starts_with("rollout-"))));
+    files.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.path.cmp(&b.path)));
     files
 }
 
@@ -571,35 +685,59 @@ pub struct Listing {
     pub next: usize,
     /// How many logs there are.
     pub total: usize,
+    /// The index is missing logs, or is far behind them.
+    pub behind: bool,
 }
 
 /// `list` with typed words (`words_of`): every log is looked at, not only the newest, and each session comes with
 /// the line of its messages that matched (None when the title, folder, id or agent name had all the words).
-/// `agent`: only that agent's ("claude" or "codex"). `part`: only the logs from that index on, at most that many (a long search in steps, each answered at once).
-pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, agent: Option<&str>, limit: usize, words: &[String], part: Option<(usize, usize)>) -> Listing {
-    let files: Vec<_> = all_logs(claude_projects, codex_sessions).into_iter().filter(|f| agent.is_none_or(|a| a == f.0)).collect();
+/// `agent`: only that agent's ("claude" or "codex"). `part`: only the logs from that index on, at most that many that
+/// are read whole (a long search in steps, each answered at once); a log the index knows costs next to nothing and is
+/// not counted. `index`: what was kept about the logs (`histindex`); the answer is the same without it.
+#[allow(clippy::too_many_arguments, reason = "one caller with the command's options")]
+pub fn list_matching(claude_projects: &Path, codex_sessions: &Path, folder: Option<&str>, agent: Option<&str>, limit: usize, words: &[String], part: Option<(usize, usize)>, index: Option<&Index>) -> Listing {
+    let mut files = all_logs(claude_projects, codex_sessions);
+    let behind = index.is_none_or(|x| x.behind(files.iter().map(|f| (f.path.as_path(), f.stamp))));
+    files.retain(|f| agent.is_none_or(|a| a == f.agent));
     let total = files.len();
     let folder = folder.map(|f| f.trim_end_matches('/'));
     let budget = if !words.is_empty() { usize::MAX } else if folder.is_some() { limit * 3 + 50 } else { limit + 50 };
     let (from, count) = part.unwrap_or((0, budget));
+    let from = from.min(total);
     let mut out = vec![];
-    let mut next = from.min(total);
-    let part: Vec<_> = files.into_iter().skip(from).take(count).collect();
+    let mut next = from;
+    let rest = &files[from..];
+    let known: Vec<Option<Known>> = rest.iter().map(|f| index.and_then(|x| x.get(&f.path, f.stamp))).collect();
+    let mut reads = 0;
+    let n = if part.is_none() { count.min(rest.len()) } else {
+        known.iter().take_while(|k| { reads += k.is_none() as usize; reads <= count }).count()
+    };
+    let query = Query::new(words);
     let one = |i: usize| {
-        let (agent, path, at) = &part[i];
-        let s = if *agent == "claude" { claude_session(path, *at) } else { codex_session(path, *at) }?;
+        let (f, k) = (&rest[i], known[i].as_ref());
+        let s = match k.filter(|k| k.same).and_then(|k| k.session(f.agent, &f.path, ms(f.at))) {
+            Some(s) => s,
+            None => session_of(f.agent, &f.path, f.at),
+        }?;
         if folder.is_some_and(|f| s.cwd.as_deref().map(|c| c.trim_end_matches('/')) != Some(f)) {
             return None;
         }
-        let hit = if words.is_empty() { None } else { search(&s, words)? };
+        let hit = if words.is_empty() { None } else { search_in(&s, &query, QUERY_BYTES, k)? };
         Some((s, hit))
     };
-    in_order(part.len(), one, |found| {
+    let mut take = |found: Option<_>| {
         next += 1;
         out.extend(found);
         out.len() < limit
-    });
-    Listing { sessions: out, next, total }
+    };
+    // Threads only for what takes long: reading logs. What the index answers is quicker than starting them.
+    let open: Vec<bool> = known[..n].iter().map(|k| k.as_ref().is_none_or(|k| !k.same || !words.is_empty() && words.iter().all(|w| k.may_have(w)))).collect();
+    if open.iter().filter(|&&o| o).count() < 8 {
+        (0..n).all(|i| take(one(i)));
+    } else {
+        in_order(n, SIDE, one, take);
+    }
+    Listing { sessions: out, next, total, behind }
 }
 
 /// An id that is safe as one word of a command: letters, digits, `-` and `_`.
@@ -629,11 +767,13 @@ fn roots(env: &HashMap<String, String>) -> (PathBuf, PathBuf) {
 /// each with `match`, the line of its messages where a word is (null when the messages were not needed).
 /// `part` (`--from`, `--scan`): only that many logs from that index on; a `scanned` line says where the next part
 /// starts. Without a query, a `listed` line says whether older conversations were left out (`more`).
-pub fn run(env: &HashMap<String, String>, folder: Option<&str>, agent: Option<&str>, limit: usize, query: Option<&str>, part: Option<(usize, usize)>, out: &mut JsonLines) {
+/// `dir`: where the index is (`histindex`). True: it should be made again.
+#[allow(clippy::too_many_arguments, reason = "the command's options")]
+pub fn run(env: &HashMap<String, String>, dir: Option<&Path>, folder: Option<&str>, agent: Option<&str>, limit: usize, query: Option<&str>, part: Option<(usize, usize)>, out: &mut JsonLines) -> bool {
     let (claude, codex) = roots(env);
     let words = query.map(words_of).unwrap_or_default();
     let limit = limit.clamp(1, MAX_LIMIT);
-    let found = list_matching(&claude, &codex, folder, agent, limit, &words, part);
+    let found = list_matching(&claude, &codex, folder, agent, limit, &words, part, dir.and_then(Index::read).as_ref());
     let n = found.sessions.len();
     for (s, hit) in found.sessions {
         let (resume, fork) = commands(&s);
@@ -649,6 +789,13 @@ pub fn run(env: &HashMap<String, String>, folder: Option<&str>, agent: Option<&s
     } else if words.is_empty() {
         out.emit_value(json!({"type": "listed", "more": n >= limit && found.next < found.total, "total": found.total}));
     }
+    found.behind
+}
+
+/// `history --index`: makes the index in `dir`.
+pub fn index(env: &HashMap<String, String>, dir: &Path) {
+    let (claude, codex) = roots(env);
+    let _ = crate::histindex::update(dir, &claude, &codex);
 }
 
 /// Whether `path` is a log `history` could have listed: a regular `.jsonl` file whose real place is inside one of
@@ -719,13 +866,31 @@ fn has_word(turn: &Value, words: &[String]) -> bool {
 }
 
 /// The file offset of the first line, in the last `max` bytes of a log, whose message has one of the words.
-fn hit_offset(path: &Path, agent: &str, words: &[String], max: u64) -> Option<u64> {
-    let (data, start) = tail_bytes(path, max).ok()?;
+fn hit_offset(path: &Path, agent: &str, words: &[String], max: u64, known: Option<&Known>) -> Option<u64> {
     let any = raw_pattern(&words.iter().collect::<Vec<_>>())?;
-    let found = lines_with(&data, &any).find(|(_, line)| {
+    let has = |line: &[u8]| {
         let text = serde_json::from_slice::<Value>(line).ok().and_then(|v| message_text(agent, &v)).unwrap_or_default().to_lowercase();
         words.iter().any(|w| text.contains(w.as_str()))
-    });
+    };
+    let mut from = None;
+    if let Some(k) = known {
+        // The messages the index knows, read alone; what it does not know is read below.
+        let (done, size) = k.rest();
+        let cut = size.saturating_sub(max);
+        if words.iter().any(|w| k.may_have(w)) {
+            let mut f = std::fs::File::open(path).ok()?;
+            for (at, n) in k.lines().ok()?.into_iter().filter(|l| cut == 0 || l.0 > cut) {
+                let mut line = vec![0; n];
+                f.seek(SeekFrom::Start(at)).and_then(|_| f.read_exact(&mut line)).ok()?;
+                if any.is_match(&line) && has(&line) {
+                    return Some(at);
+                }
+            }
+        }
+        from = Some(done).filter(|d| *d > cut);
+    }
+    let (data, start) = tail_bytes(path, from.map_or(Ok(max), |d| std::fs::metadata(path).map(|m| m.len().saturating_sub(d) + 1)).ok()?).ok()?;
+    let found = lines_with(&data, &any).find(|(_, line)| has(line));
     found.map(|(at, _)| start + at as u64)
 }
 
@@ -753,7 +918,7 @@ fn patch_files(text: &str, files: &mut std::collections::HashSet<String>) {
 
 /// What the History screen says about a conversation over its messages: when it started, its branch, the first
 /// thing the person wrote, and (for a log up to `COUNT_BYTES`) how many messages, files changed and commands run.
-pub fn info(agent: &str, path: &Path) -> Value {
+pub fn info(agent: &str, path: &Path, known: Option<&Known>) -> Value {
     let lines = head(path);
     let started = lines.iter().find_map(when);
     let s = if agent == "claude" { claude_session(path, SystemTime::UNIX_EPOCH) } else { codex_session(path, SystemTime::UNIX_EPOCH) };
@@ -763,50 +928,83 @@ pub fn info(agent: &str, path: &Path) -> Value {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX);
     let mut line = json!({"type": "info", "started": started, "branch": s.as_ref().and_then(|s| s.branch.clone()), "first": first,
         "messages": null, "edited": null, "commands": null});
-    if size <= COUNT_BYTES {
-        let (mut messages, mut commands) = (0usize, 0usize);
-        let mut files = std::collections::HashSet::new();
-        if let Ok(f) = std::fs::File::open(path) {
-            for l in BufReader::new(f).lines().map_while(Result::ok) {
-                let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
-                if message_text(agent, &v).is_some() {
-                    messages += 1;
-                }
-                if agent == "claude" {
-                    let Some(parts) = v.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) else { continue };
-                    for p in parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("tool_use")) {
-                        match p.get("name").and_then(Value::as_str) {
-                            Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") => {
-                                if let Some(f) = p.get("input").and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path"))).and_then(Value::as_str) {
-                                    files.insert(f.to_string());
-                                }
-                            }
-                            Some("Bash") => commands += 1,
-                            _ => {}
-                        }
-                    }
-                } else if let Some(p) = v.get("payload") {
-                    let kind = p.get("type").and_then(Value::as_str);
-                    let name = p.get("name").and_then(Value::as_str);
-                    match (kind, name) {
-                        (Some("function_call" | "custom_tool_call"), Some("apply_patch")) => {
-                            patch_files(p.get("input").or_else(|| p.get("arguments")).and_then(Value::as_str).unwrap_or(""), &mut files)
-                        }
-                        (Some("function_call"), Some("shell" | "exec_command" | "shell_command" | "container.exec")) | (Some("local_shell_call"), _) => {
-                            let args = p.get("arguments").and_then(Value::as_str).unwrap_or("");
-                            // A patch sent through the shell is a change, not a command.
-                            if args.contains("apply_patch") { patch_files(&args.replace("\\n", "\n"), &mut files) } else { commands += 1 }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
+    // As counted for the index, when the log is still the one counted.
+    let counted = known.filter(|k| k.same).and_then(|k| k.counts());
+    if let Some([messages, edited, commands]) = counted.or_else(|| (size <= COUNT_BYTES).then(|| count(agent, path))) {
         line["messages"] = json!(messages);
-        line["edited"] = json!(files.len());
+        line["edited"] = json!(edited);
         line["commands"] = json!(commands);
     }
     line
+}
+
+fn count(agent: &str, path: &Path) -> [usize; 3] {
+    let mut c = Counts::default();
+    if let Ok(f) = std::fs::File::open(path) {
+        for l in BufReader::with_capacity(1 << 20, f).lines().map_while(Result::ok).filter(|l| may_be_message(agent, l) || may_be_call(agent, l)) {
+            if let Ok(v) = serde_json::from_str::<Value>(&l) {
+                c.look(agent, &v, message_text(agent, &v).is_some());
+            }
+        }
+    }
+    c.all()
+}
+
+/// False: the line has no tool call that `Counts` counts, seen without reading it as JSON.
+pub fn may_be_call(agent: &str, line: &str) -> bool {
+    match agent {
+        "claude" => line.contains("\"tool_use\""),
+        _ => ["\"function_call\"", "\"custom_tool_call\"", "\"local_shell_call\""].iter().any(|k| line.contains(k)),
+    }
+}
+
+/// How many messages a log has, the files its agent changed and the commands it ran.
+#[derive(Default)]
+pub struct Counts {
+    messages: usize,
+    files: std::collections::HashSet<String>,
+    commands: usize,
+}
+
+impl Counts {
+    /// Messages, files, commands.
+    pub fn all(&self) -> [usize; 3] {
+        [self.messages, self.files.len(), self.commands]
+    }
+
+    /// Counts one log line; `message`: whether `message_text` gives its text.
+    pub fn look(&mut self, agent: &str, v: &Value, message: bool) {
+        self.messages += usize::from(message);
+        let (files, commands) = (&mut self.files, &mut self.commands);
+        if agent == "claude" {
+            let Some(parts) = v.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) else { return };
+            for p in parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("tool_use")) {
+                match p.get("name").and_then(Value::as_str) {
+                    Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") => {
+                        if let Some(f) = p.get("input").and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path"))).and_then(Value::as_str) {
+                            files.insert(f.to_string());
+                        }
+                    }
+                    Some("Bash") => *commands += 1,
+                    _ => {}
+                }
+            }
+        } else if let Some(p) = v.get("payload") {
+            let kind = p.get("type").and_then(Value::as_str);
+            let name = p.get("name").and_then(Value::as_str);
+            match (kind, name) {
+                (Some("function_call" | "custom_tool_call"), Some("apply_patch")) => {
+                    patch_files(p.get("input").or_else(|| p.get("arguments")).and_then(Value::as_str).unwrap_or(""), files)
+                }
+                (Some("function_call"), Some("shell" | "exec_command" | "shell_command" | "container.exec")) | (Some("local_shell_call"), _) => {
+                    let args = p.get("arguments").and_then(Value::as_str).unwrap_or("");
+                    // A patch sent through the shell is a change, not a command.
+                    if args.contains("apply_patch") { patch_files(&args.replace("\\n", "\n"), files) } else { *commands += 1 }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A log's messages, oldest first: what the person wrote and what the agent answered (its tool calls are counted,
@@ -814,15 +1012,18 @@ pub fn info(agent: &str, path: &Path) -> Value {
 /// before the first message that has one of its words (read where it is in the log when the end has none), each
 /// such message marked `hit`, and `hits` on `shown`. `earlier`/`later`: messages were left out before/after.
 /// Err: why the log is not read.
-pub fn show(env: &HashMap<String, String>, path: &Path, query: Option<&str>, out: &mut JsonLines) -> Result<(), &'static str> {
+pub fn show(env: &HashMap<String, String>, dir: Option<&Path>, path: &Path, query: Option<&str>, out: &mut JsonLines) -> Result<(), &'static str> {
     let (claude, codex) = roots(env);
     let Some((agent, real)) = listed(path, &claude, &codex) else { return Err("Not a conversation log of Claude Code or Codex on this computer.") };
     let Ok((range, items)) = tail::read_last(&real, tail::items_of) else { return Err("The log could not be read.") };
+    let index = dir.and_then(Index::read);
+    let stamp = std::fs::metadata(&real).ok().and_then(|m| Stamp::of(&m));
+    let known = index.as_ref().zip(stamp).and_then(|(i, s)| i.get(&real, s).or_else(|| i.get(path, s)));
     let words = query.map(words_of).unwrap_or_default();
     let mut turns = turns_of(&items, &words);
     let (mut before_read, mut after_left) = (range.start > 0, false);
     if !words.is_empty() && !turns.iter().any(|t| has_word(t, &words)) {
-        if let Some(at) = hit_offset(&real, agent, &words, QUERY_BYTES) {
+        if let Some(at) = hit_offset(&real, agent, &words, QUERY_BYTES, known.as_ref()) {
             if let (Ok(before), Ok((after, next))) = (tail::read_before(&real, at, 256 * 1024), tail::read_after(&real, at, tail::BYTES, None)) {
                 let lines: Vec<String> = before.lines.into_iter().chain(after.lines).collect();
                 turns = turns_of(&tail::items(&lines), &words);
@@ -845,7 +1046,7 @@ pub fn show(env: &HashMap<String, String>, path: &Path, query: Option<&str>, out
         }
     }
     out.emit_value(json!({"type": "shown", "agent": agent, "earlier": from > 0 || before_read, "later": to < n || after_left, "hits": hits}));
-    out.emit_value(info(agent, &real));
+    out.emit_value(info(agent, &real, known.as_ref()));
     for t in shown {
         out.emit_value(t);
     }
@@ -900,9 +1101,9 @@ mod tests {
     #[test]
     fn logs_read_side_by_side_come_in_their_order() {
         let mut got = vec![];
-        in_order(50, |i| { std::thread::sleep(std::time::Duration::from_micros(((50 - i) % 7) as u64 * 200)); i }, |i| { got.push(i); got.len() < 20 });
+        in_order(50, SIDE, |i| { std::thread::sleep(std::time::Duration::from_micros(((50 - i) % 7) as u64 * 200)); i }, |i| { got.push(i); got.len() < 20 });
         assert_eq!(got, (0..20).collect::<Vec<_>>(), "the first 20, in order, and no more");
-        in_order(0, |i| i, |_| panic!("nothing to do"));
+        in_order(0, SIDE, |i| i, |_| panic!("nothing to do"));
     }
 
     #[test]
@@ -929,8 +1130,8 @@ mod tests {
         let s = Session { agent: "claude", id: "x".into(), cwd: None, title: None, at: 0, path: path.clone(), auto: false, branch: None };
         // Start two bytes into the first line's last character: that line is skipped, the next one found.
         let max = (second.len() + 1 + "テキスト\"}}".len() - 1) as u64;
-        assert_eq!(search_in(&s, &words_of("orm"), max), Some(Some("the ORM is slow".into())));
-        assert_eq!(search_in(&s, &words_of("テキスト"), max), None, "the cut line is not read");
+        assert_eq!(search_in(&s, &Query::new(&words_of("orm")), max, None), Some(Some("the ORM is slow".into())));
+        assert_eq!(search_in(&s, &Query::new(&words_of("テキスト")), max, None), None, "the cut line is not read");
     }
 
     #[test]

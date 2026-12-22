@@ -15,6 +15,7 @@ pub mod paste;
 pub mod picture;
 pub mod protocol;
 pub mod queue;
+pub mod histindex;
 pub mod history;
 pub mod prstatus;
 pub mod quota;

@@ -11,14 +11,18 @@ import * as sidecar from "./sidecar.js";
 import { setting } from "./config.js";
 import { icon, watchEdge, noteWindowHeight, viewOnScreen, windowUp, showScreen, openTab, tabLabel } from "./state.js";
 import { startTop, BAR_H } from "./top.js";
+import { now, typingWait } from "./timing.js";
 import { markdownView, MARK } from "./mdblocks.js";
 import { bubbleWidth, bubbleTextWidth, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, CHIP_H, IMAGES_FS } from "./metrics.js";
 
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 // Each agent's mark in the list: a letter on its own colour.
 export const LIST_W = 340, ROW_H = 52, MATCH_ROW_H = 68, HEAD_H = 30, FOLD_H = 34, MORE_H = 40, RELOAD_MS = 30_000;
-// Typing waits this long before the helper searches the messages (each key does not start a search).
+// Typing waits this long before the helper searches the messages (each key does not start a search): at most. Once
+// a search was quick (the helper's index is made), the next waits less (timing.js `typingWait`).
 export const SEARCH_MS = 350;
+// How often the screen looks whether it came up, or typing stopped.
+export const BEAT_MS = 60;
 // A search asks the helper for this many logs at a time, so what is found shows while the rest is read.
 export const SCAN = 100;
 // The list's first length, and how many more "Show older" adds (the helper takes up to MAX_LIMIT).
@@ -197,7 +201,18 @@ export class HistoryView {
     this.input.on("submit", (_e, cx) => { if (Date.now() - (this.forkedAt ?? 0) > 100) this.primary(cx); });
     try { this.input.focus(); } catch { /* focused on the first click */ }
     cx?.spawn?.(async (cx) => { const r = await readPins(); this.pins = r.pins; this.pinsText = r.text; cx?.notify?.(); });
+    this.took = null;   // how long the last search took, in ms
     cx?.timer?.every?.(1000, (cx) => this.tick(cx));
+    cx?.timer?.every?.(BEAT_MS, (cx) => this.beat(cx));
+  }
+
+  // Coming on screen reads the list at once (when it is due), and a search starts as soon as typing stops: neither
+  // waits for the next tick.
+  beat(cx) {
+    const up = historyOn() && viewOnScreen("history") !== false && windowUp();
+    if (up && !this.up) cx?.spawn?.((cx) => this.tick(cx));
+    this.up = up;
+    if (up) this.searchDue(cx);
   }
 
   // Read only while the screen is shown, again each half minute, and at once when the scope changes.
@@ -223,6 +238,7 @@ export class HistoryView {
         this.total = listed?.total ?? null;
       }
       this.loaded = Date.now();
+      cx?.notify?.();   // the list shows now; which ones are open in a tab comes after
       if (await sidecar.hasCommand("glance")) {
         const g = await sidecar.glance();
         if (!g.error) this.open = openMap(g.lines);
@@ -234,7 +250,7 @@ export class HistoryView {
   // The typed words searched in the messages too, by the helper, once typing stops (SEARCH_MS).
   searchDue(cx, now = Date.now()) {
     const q = this.input.value().trim();
-    if (!q || this.searching || now - this.typedAt < SEARCH_MS || this.foundFor(q)) return;
+    if (!q || this.searching || now - this.typedAt < typingWait(this.took, SEARCH_MS) || this.foundFor(q)) return;
     cx?.spawn?.((cx) => this.search(cx, q));
   }
   // The search, SCAN logs at a time: what is found shows at once, with how far it read. Stop ends it.
@@ -244,6 +260,7 @@ export class HistoryView {
     const scope = this.scope, folder = scope === "folder" ? thisFolder() : null, agent = this.agent;
     const f = { query: q, scope, folder, agent, sessions: [], done: false };
     this.found = f; this.progress = null; this.hitAt = 0; this.from = null;
+    const t0 = now();
     try {
       for (let from = 0; ;) {
         const r = await sidecar.history(folder, PAGE, q, { agent, from, scan: SCAN });
@@ -258,10 +275,13 @@ export class HistoryView {
         if (!scanned || scanned.next >= scanned.total || f.sessions.length >= PAGE) break;
         this.progress = { done: scanned.next, total: scanned.total };
         from = scanned.next;
+        // Other words are typed by now: the rest of this search is for nobody.
+        if (this.input.value().trim() !== q) return;
         cx?.notify?.();
       }
       f.done = true;
     } finally {
+      this.took = now() - t0;
       if (this.searching === token) { this.searching = null; this.progress = null; }
       cx?.notify?.();
     }

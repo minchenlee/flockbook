@@ -12,7 +12,7 @@
 use crate::protocol::JsonLines;
 use crate::{rows, tail};
 use herdr_core::ItemKind;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -99,11 +99,13 @@ fn sig(it: Option<&herdr_core::ConversationItem>) -> Option<(String, usize)> {
     })
 }
 
+type Placed<T> = Vec<(T, (u64, u64))>;
+
 /// The text items of `range`, with the line each is on and the start of the line after the last line that changed
 /// it. `end`: where the range's last line ends. Kept by item id, so a reply streamed over several lines (Grok) ends
 /// at its last piece, and a pi branch switch, which rebuilds the items, keeps where each item was first read. A pi
 /// item's `line` is its own line (`pi_offset`), also when a later switch is what shows it.
-fn texts(range: &tail::Range, end: u64) -> Vec<(herdr_core::ConversationItem, (u64, u64))> {
+fn texts(range: &tail::Range, end: u64) -> Placed<herdr_core::ConversationItem> {
     let mut p = herdr_core::ConversationParser::new();
     let mut pos: HashMap<String, (u64, u64)> = HashMap::new();
     let (mut n, mut last) = (0usize, None);
@@ -145,11 +147,63 @@ fn texts(range: &tail::Range, end: u64) -> Vec<(herdr_core::ConversationItem, (u
         .collect()
 }
 
+/// A message as a search looks at it: the row it is, and its text.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Text {
+    row: String,
+    k: String,
+    ts: Option<i64>,
+    text: String,
+}
+
+/// As `rows::row` gives its text (only that is searched), without the links and pictures it adds.
+fn text(it: &herdr_core::ConversationItem) -> Option<Text> {
+    let (k, text) = rows::text_of(it)?;
+    Some(Text { row: it.id.clone(), k: k.into(), ts: rows::ms(it.timestamp), text: text.to_string() })
+}
+
+/// The messages of `texts`, oldest first, with their places.
+fn found(texts: Placed<herdr_core::ConversationItem>) -> Placed<Text> {
+    texts.into_iter().filter_map(|(it, at)| Some((text(&it)?, at))).collect()
+}
+
+fn lower(q: &str) -> String {
+    q.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// Prints the hits of `q` in one message. True: `limit` is reached.
+fn hit(t: Text, (line, upto): (u64, u64), q: &str, limit: usize, done: &mut Done, out: &mut JsonLines) -> bool {
+    let at = find(&t.text, q);
+    if at.is_empty() {
+        return false;
+    }
+    done.hits += at.len();
+    out.emit(&Hit { kind_tag: "hit", row: t.row, k: t.k, ts: t.ts, line, upto, at });
+    done.capped = done.hits >= limit;
+    done.capped
+}
+
 /// Prints the hits of `q` in the lines before `before` (None: the log's end), newest first, at most `limit`.
 /// `whole`: the log is not read in parts (`resources::in_parts`), so all of it is read now.
 pub fn run(path: &Path, q: &str, before: Option<u64>, bytes: u64, limit: usize, whole: bool, out: &mut JsonLines) -> std::io::Result<Done> {
+    run_in(path, q, before, bytes, limit, whole, None, out)
+}
+
+/// `run`, with a folder where what was read of a part is kept (`Kept`), so the next search in it reads little.
+/// An empty `q` only makes that ready.
+#[allow(clippy::too_many_arguments, reason = "the command's options")]
+pub fn run_in(path: &Path, q: &str, before: Option<u64>, bytes: u64, limit: usize, whole: bool, dir: Option<&Path>, out: &mut JsonLines) -> std::io::Result<Done> {
     let size = std::fs::metadata(path)?.len();
     let end = before.unwrap_or(size).min(size);
+    if whole && q.is_empty() {
+        return Ok(Done { before: 0, size, hits: 0, capped: false });
+    }
+    let keep_at = dir.filter(|_| !whole).map(|d| d.join(format!("{}.json", crate::protocol::fnv1a(&format!("{}\n{before:?}\n{bytes}", path.display())))));
+    if let Some(k) = keep_at.as_deref().and_then(|at| Kept::read(at, path, end, before.is_some())) {
+        if let Some(d) = k.search(path, q, size, end, limit, out)? {
+            return Ok(d);
+        }
+    }
     let range = if whole { tail::read(path, Some(0), size)? } else { tail::read_before(path, end, bytes.max(1))? };
     let mut done = Done { before: if whole { 0 } else { range.start }, size, hits: 0, capped: false };
     if !whole && range.start >= end {
@@ -159,21 +213,169 @@ pub fn run(path: &Path, q: &str, before: Option<u64>, bytes: u64, limit: usize, 
     }
     // A whole read leaves out a last line with no newline yet; a read before `end` ends there.
     let last = if whole { range.offsets.last().zip(range.lines.last()).map_or(0, |(o, l)| o + l.len() as u64 + 1) } else { end };
-    for (it, (line, upto)) in texts(&range, last).into_iter().rev() {
-        // As `rows::row` gives its text (only that is searched), without the links and pictures it adds.
-        let Some((k, text)) = rows::text_of(&it) else { continue };
-        let at = find(&text, q);
-        if at.is_empty() {
-            continue;
+    let all = found(texts(&range, last));
+    if let Some(at) = keep_at {
+        if let Some(d) = Kept::make(path, &range, end, before.is_some(), &all) {
+            crate::resources::keep_bytes(&d, &at);
         }
-        done.hits += at.len();
-        out.emit(&Hit { kind_tag: "hit", row: it.id, k: k.into(), ts: rows::ms(it.timestamp), line, upto, at });
-        if done.hits >= limit {
-            done.capped = true;
+    }
+    for (t, at) in all.into_iter().rev() {
+        if hit(t, at, q, limit, &mut done, out) {
             break;
         }
     }
     Ok(done)
+}
+
+/// A change to what a message's text is, or to `Kept`: what an older helper kept is not used.
+const KEPT_VERSION: u32 = 1;
+/// How far from the end the first try for a place that no later line changes looks.
+const NEAR: u64 = 256 * 1024;
+/// What was written after a kept part is read again at each search; from this much on, the part is made again.
+const AFTER: u64 = 2 * 1024 * 1024;
+
+/// What one part of a log gave, so the next search in it does not read it all: where each message is, and a set of
+/// bits that says which three-byte pieces its text has (`histindex::bits_of`). The text itself is not kept, but for a message that
+/// its own lines alone do not give. Used only for the same file whose bytes look the same (`resources::print`).
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    v: String,
+    path: String,
+    file: String,
+    /// The part's start, and where what is kept ends: lines after `at` are read again.
+    start: u64,
+    at: u64,
+    head: String,
+    near: String,
+    /// How many messages come after this line, in `items`.
+    n: usize,
+    #[serde(skip)]
+    items: Vec<u8>,
+}
+
+fn version() -> String {
+    format!("{KEPT_VERSION} {}", crate::update::release().unwrap_or_default())
+}
+
+/// What these lines (each with its place in the file) give alone.
+fn alone<'a>(lines: impl Iterator<Item = (&'a str, u64)>) -> Vec<Text> {
+    let mut p = herdr_core::ConversationParser::new();
+    lines.for_each(|(l, at)| p.feed_at(l, Some(at)));
+    p.items().iter().filter_map(text).collect()
+}
+
+/// `alone` for the lines in `from..to` of the file.
+fn alone_at(f: &mut std::fs::File, from: u64, to: u64) -> std::io::Result<Vec<Text>> {
+    use std::io::{Read, Seek, SeekFrom};
+    f.seek(SeekFrom::Start(from))?;
+    let mut d = vec![];
+    f.take(to.saturating_sub(from)).read_to_end(&mut d)?;
+    let mut at = from;
+    let lines: Vec<(std::borrow::Cow<str>, u64)> = d
+        .split_inclusive(|c| *c == b'\n')
+        .map(|l| {
+            let o = at;
+            at += l.len() as u64;
+            (String::from_utf8_lossy(l.strip_suffix(b"\n").unwrap_or(l)), o)
+        })
+        .filter(|l| !l.0.is_empty())
+        .collect();
+    Ok(alone(lines.iter().map(|(l, o)| (&**l, *o))))
+}
+
+impl Kept {
+    /// The file: a JSON line, then for each message, oldest first: its place (two u64), its number among those its
+    /// lines give, the length of its bits and of its `Text` when that is kept (three u32), the bits, the text.
+    fn make(path: &Path, range: &tail::Range, end: u64, fixed: bool, all: &Placed<Text>) -> Option<Vec<u8>> {
+        // The end of a log still being written: only what no later line can change is kept.
+        let at = if fixed { end } else { crate::resources::final_to(path, NEAR, end).ok()?.max(range.start) };
+        let (mut items, mut n) = (vec![], 0);
+        let mut last: Option<((u64, u64), Vec<Text>)> = None;
+        for (t, place) in all.iter().take_while(|x| x.1 .0 < at) {
+            if place.1 > at {
+                return None;
+            }
+            if last.as_ref().is_none_or(|l| l.0 != *place) {
+                let i = range.offsets.partition_point(|o| *o < place.0);
+                let lines = range.lines[i..].iter().zip(&range.offsets[i..]).take_while(|(_, o)| **o < place.1);
+                last = Some((*place, alone(lines.map(|(l, o)| (l.as_str(), *o)))));
+            }
+            let nth = last.as_ref().and_then(|l| l.1.iter().position(|a| a == t));
+            let bits = crate::histindex::bits_of(&lower(&t.text));
+            let own = if nth.is_none() { serde_json::to_vec(t).ok()? } else { vec![] };
+            items.extend(place.0.to_le_bytes());
+            items.extend(place.1.to_le_bytes());
+            for x in [nth.unwrap_or(0), bits.len(), own.len()] {
+                items.extend((x as u32).to_le_bytes());
+            }
+            items.extend(bits);
+            items.extend(own);
+            n += 1;
+        }
+        let (head, near) = crate::resources::print(path, at).ok()?;
+        let k = Kept { v: version(), path: path.to_str()?.into(), file: crate::resources::identity(path)?, start: range.start, at, head, near, n, items: vec![] };
+        let mut d = serde_json::to_vec(&k).ok()?;
+        d.push(b'\n');
+        d.extend(items);
+        Some(d)
+    }
+
+    /// The kept part at `file`, when it fits the log now.
+    fn read(file: &Path, path: &Path, end: u64, fixed: bool) -> Option<Kept> {
+        let d = std::fs::read(file).ok()?;
+        let nl = memchr::memchr(b'\n', &d)?;
+        let mut k: Kept = serde_json::from_slice(&d[..nl]).ok()?;
+        let fits = k.v == version() && Some(k.path.as_str()) == path.to_str() && k.at <= end && (if fixed { k.at == end } else { end - k.at <= AFTER })
+            && Some(&k.file) == crate::resources::identity(path).as_ref() && crate::resources::print(path, k.at).ok() == Some((k.head.clone(), k.near.clone()));
+        if !fits {
+            return None;
+        }
+        k.items = d[nl + 1..].to_vec();
+        Some(k)
+    }
+
+    /// Each message: its place, its number there, its bits, its own text (empty: read it). None: the file is not whole.
+    #[allow(clippy::type_complexity, reason = "read in one place")]
+    fn entries(&self) -> Option<Vec<((u64, u64), usize, &[u8], &[u8])>> {
+        let (mut out, mut rest) = (Vec::with_capacity(self.n), &self.items[..]);
+        while !rest.is_empty() {
+            let (h, r) = rest.split_at_checked(28)?;
+            let long = |i: usize| u64::from_le_bytes(h[i..i + 8].try_into().unwrap_or_default());
+            let int = |i: usize| u32::from_le_bytes(h[i..i + 4].try_into().unwrap_or_default()) as usize;
+            let (bits, r) = r.split_at_checked(int(20))?;
+            let (own, r) = r.split_at_checked(int(24))?;
+            out.push(((long(0), long(8)), int(16), bits, own));
+            rest = r;
+        }
+        (out.len() == self.n && out.iter().all(|e| e.2.len().is_power_of_two())).then_some(out)
+    }
+
+    /// `run` over this part and the lines after it. None: it does not hold now (nothing was printed).
+    fn search(&self, path: &Path, q: &str, size: u64, end: u64, limit: usize, out: &mut JsonLines) -> std::io::Result<Option<Done>> {
+        let Some(entries) = self.entries() else { return Ok(None) };
+        let (after, _) = tail::read_after(path, self.at, end - self.at + 1, Some(end))?;
+        let mut done = Done { before: self.start, size, hits: 0, capped: false };
+        if q.is_empty() {
+            return Ok(Some(done));
+        }
+        for (t, at) in found(texts(&after, end)).into_iter().rev() {
+            if hit(t, at, q, limit, &mut done, out) {
+                return Ok(Some(done));
+            }
+        }
+        let low = lower(q);
+        let mut log = std::fs::File::open(path)?;
+        for (place, nth, bits, own) in entries.into_iter().rev() {
+            if !crate::histindex::may_hold(bits, &low) {
+                continue;
+            }
+            let t = if own.is_empty() { alone_at(&mut log, place.0, place.1)?.into_iter().nth(nth) } else { serde_json::from_slice(own).ok() };
+            if t.is_some_and(|t| hit(t, place, q, limit, &mut done, out)) {
+                break;
+            }
+        }
+        Ok(Some(done))
+    }
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ import { textOf, byId, calls as uiCalls } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
 import * as H from "../mods/flockbook/history.js";
-import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS, listRows, projectName, snippetParts, hitMarks, imagesOut, lengthOf, pinsPath, COPIED_MS } from "../mods/flockbook/history.js";
+import { HistoryView, filtered, byDay, dayOf, timeOf, shortFolder, openIn, pickSession, openMap, openTabOf, SEARCH_MS, BEAT_MS, listRows, projectName, snippetParts, hitMarks, imagesOut, lengthOf, pinsPath, COPIED_MS } from "../mods/flockbook/history.js";
 import { SideView } from "../mods/flockbook/side.js";
 import { command } from "../mods/flockbook/top.js";
 import { parseConfig, KEY_CONFIG } from "../mods/flockbook/config.js";
@@ -177,6 +177,25 @@ test("search: the helper looks in the messages too, once typing stops; Esc clear
   assert.equal(v.input.value(), "", "Esc: the search goes first");
   byId(el, "history-screen")._h.on_key_down({ key: "escape" }, fakeCx());
   assert.ok(log.run.some((r) => r[0] === "layout.select" && r[1].child === "chat"), "then back to the chat");
+});
+
+test("coming on screen reads the list at once, and a search starts by itself when typing stops", async () => {
+  const cx = fakeCx();
+  const v = new HistoryView(cx);
+  const beat = cx.timers.find((t) => t.ms === BEAT_MS);
+  const lists = () => calls.filter((c) => c[0] === "history" && !c.includes("--query")).length;
+  const was = lists();
+  command("history");
+  beat.f(cx); beat.f(cx); await cx.settle();
+  assert.equal(lists(), was + 1, "read once, without a wait for the next tick");
+  assert.ok(v.sessions.length);
+  v.input.set_value("orm"); v.typedAt = Date.now();
+  beat.f(cx); await cx.settle();
+  assert.ok(!v.foundFor("orm"), "still typing");
+  v.took = 5; v.typedAt = Date.now() - 41;
+  beat.f(cx); await cx.settle();
+  assert.ok(v.foundFor("orm"), "the last search was quick: it starts 40 ms after the last key");
+  command("history");
 });
 
 test("⌘⇧H again goes back to the chat", () => {
