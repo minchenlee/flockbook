@@ -4,7 +4,7 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, layout, window, settings, openOverlay, run, setAgentOrder, nextCommand, shared, setShared } from "herdr";
 import { openMenu, tabItems } from "./menu.js";
-import { agentName, spaceAgents, spaceTabs, activeTab, currentTerminal, tabLabel, screenFor, showTab, closeTab, openTerminal, showNeeds, icon, tabAgents, shownScreen,
+import { agentName, currentAgent, spaceAgents, spaceTabs, activeTab, currentTerminal, tabLabel, screenFor, showTab, closeTab, openTerminal, showNeeds, icon, tabAgents, shownScreen,
   SPIN_MS, FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, togglePalette, showHistory, watchEdge, KEY_FIND, KEY_STOP, viewOnScreen, windowUp, goNext, waitingElsewhere, noteTab } from "./state.js";
 import { loadConfig, pollUpdate, updateDot, stepTextSize } from "./config.js";
 import { dragger, dropPlace } from "./drag.js";
@@ -50,7 +50,7 @@ export function command(c) {
   if (c === "terminal") return openTerminal(currentTerminal());
   if (c === "needs") return showNeeds();
   if (c === "next") return goNext();
-  if (c === "stop") return setShared(KEY_STOP, Date.now());
+  if (c === "stop") return setShared(KEY_STOP, { address: currentAgent()?.address ?? null, at: Date.now() });
   if (c === "sidebar") return toggleSidebar();
   if (c === "overview") return showOverview();
   if (c === "settings") return showSettings();

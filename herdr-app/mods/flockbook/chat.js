@@ -106,7 +106,7 @@ export class ChatView {
     this.composer.seen = (address) => { const f = this.feeds.get(address); return f ? { agent: f.agent ?? null, path: f.path ?? null } : null; };
     this.composer.rows = (address) => { const f = this.feeds.get(address); return f ? liveRows(f) : []; };
     this.composer.onSent = (address) => { if (address === this.address) this.lastPoll = 0; };
-    this.stopSeen = shared(KEY_STOP);   // a ⌘. from before this copy is done
+    this.stopSeen = shared(KEY_STOP)?.at;   // a ⌘. from before this copy is done
     this.top = {}; startTop(cx, this.top, "chat");
     // Thumbnails (pictures.js): asked of the helper from tick, at most 2 at a time.
     this.pictures = new PictureLoader((log, pic, box) => sidecar.picture(log, pic, box), () => appHome());
@@ -232,6 +232,12 @@ export class ChatView {
     }
     this.screen = screen; this.up = up;
     if (this.helper.changed()) cx.notify();
+    // ⌘. stops the agent it was pressed on, never one switched to since. Pressed with the chat off screen, it does nothing.
+    const stop = shared(KEY_STOP);
+    if (stop && stop.at !== this.stopSeen) {
+      this.stopSeen = stop.at;
+      if (awake && stop.address === this.address && Date.now() - stop.at < 2000) cx.spawn((cx) => this.composer.stop(cx, stop.address));
+    }
     if (!awake) return;
     // "Show in chat" in the Resources window: once, for this agent, when its row is loaded (after the
     // way-in above, which opens at the newest). Taken only with the chat on screen.
@@ -247,8 +253,6 @@ export class ChatView {
     // A bubble under the list came or went: the list's height with it.
     if (waiting !== this.waiting) { this.waiting = waiting; if (this.follow) this.toNewest(); }
     cx.spawn((cx) => this.composer.tick(cx));
-    const stopAt = shared(KEY_STOP);
-    if (stopAt !== this.stopSeen) { this.stopSeen = stopAt; if (Date.now() - stopAt < 2000) cx.spawn((cx) => this.composer.stop(cx)); }
     const agent = currentAgent();
     const due = this.cardsDue; this.cardsDue = false;
     cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed() ? liveRows(this.feed()) : null), due));

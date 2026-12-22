@@ -351,9 +351,10 @@ export class Composer {
   stoppable() { return this.canStop && this.agent?.status === "working" && STOPS.includes(this.seen?.(this.address)?.agent); }
 
   // Stops the turn the agent works on. The helper checks once more that it is this agent and that it works.
-  async stop(cx) {
+  // `only`: the agent it is meant for (⌘.), when the box may show another by now.
+  async stop(cx, only = this.address) {
     const a = this.address;
-    if (!a || !this.stoppable() || this.stopping) return;
+    if (!a || a !== only || !this.stoppable() || this.stopping) return;
     this.stopping = { address: a, at: Date.now() }; this.note = null; cx.notify();
     const r = await sidecar.interrupt(a, this.seen?.(a) ?? null);
     const done = r.lines.find((l) => l.type === "done");

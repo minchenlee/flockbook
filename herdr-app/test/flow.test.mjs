@@ -168,12 +168,33 @@ test("Stop: beside Send while the agent works; one press, one call, for the conv
 });
 test("Stop: not for an agent Flockbook cannot stop; ⌘. reaches the chat on screen once", async () => {
   assert.equal(byId((await composerRig("grok")).view(), "stop"), null);
-  fake.shared[KEY_STOP] = Date.now() - 1;
+  fake.shared[KEY_STOP] = { address: "t1", at: Date.now() - 1 };
   const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); v.render(cx);
   v.tick(cx); await cx.settle(); v.tick(cx); await cx.settle();
   assert.equal(ran("interrupt").length, 0, "a press from before");
   command("stop"); v.tick(cx); await cx.settle(); v.tick(cx); await cx.settle();
   assert.equal(ran("interrupt").length, 1);
+});
+
+test("Stop: ⌘. then another tab before the chat looks: neither agent is stopped by mistake", async () => {
+  fake.agents[1].status = "working";
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); v.render(cx);
+  v.tick(cx); await cx.settle(); v.tick(cx); await cx.settle();
+  command("stop");
+  fake.spaces[0].active = false; fake.spaces[0].tabs[0].active = false; fake.spaces[1].active = true; fake.spaces[1].tabs[0].active = true;
+  for (let i = 0; i < 3; i++) { v.tick(cx); v.render(cx); await cx.settle(); }
+  assert.equal(v.address, "t2");
+  assert.deepEqual(ran("interrupt"), []);
+  const first = fake.shared[KEY_STOP].at; while (Date.now() === first);   // presses are told apart by their millisecond
+  command("stop"); v.tick(cx); await cx.settle();
+  assert.deepEqual(ran("interrupt").map((a) => a[2]), ["t2"], "pressed there, it is that one");
+});
+test("Stop: ⌘. on another screen does nothing, also not when the chat comes back", async () => {
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle(); v.render(cx);
+  v.tick(cx); await cx.settle(); v.tick(cx); await cx.settle();
+  fake.layout = lay("needs"); command("stop"); v.tick(cx); await cx.settle();
+  fake.layout = lay("chat"); v.tick(cx); await cx.settle();
+  assert.deepEqual(ran("interrupt"), []);
 });
 
 test("↑ in an empty box: what you sent, newest first; ↓ forward and out; your own text keeps its arrows", async () => {
