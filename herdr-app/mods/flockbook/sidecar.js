@@ -70,6 +70,8 @@ export const newer = (terminal, after, until, path, pictures = false) => call("f
 // before that place (the last `end`), null for the first one.
 export const search = (terminal, q, before = null, path = null) => call("search", ["--terminal", terminal, "--q", String(q),
   ...(before != null ? ["--before", String(before)] : []), ...(path ? ["--path", path] : []), "--cache", cachePath()]);
+// Makes ready what the first part of a search reads, so the first search is quick (an older helper: an error, no harm).
+export const searchReady = (terminal) => call("search", ["--terminal", terminal, "--ready", "--cache", cachePath()]);
 // One row picture as a file (docs/protocol.md, picture): a thumbnail that fits `box` ({ w, h } px), the viewer's
 // size (`box` "view"), or the picture as it is (`box` null). Resolves the `picture` line, or null when the helper did not answer.
 export const picturesDir = () => `${appHome()}/flockbook/pictures`;

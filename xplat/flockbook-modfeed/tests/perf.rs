@@ -153,7 +153,18 @@ fn perf() {
     }
     stats("resources (first)", &mut rf);
     bench("resources (since)", &["resources", "--terminal", "t1", "--cache", &cache_s, "--since", &rc]);
+    let mut parts = vec![];
+    for _ in 0..n.min(10) {
+        let _ = std::fs::remove_dir_all(dir.path().join("resources"));
+        parts.push(run(&sock, &home, &["resources", "--terminal", "t1", "--cache", &cache_s, "--chunk", "8388608"]).0);
+    }
+    stats("resources (first part shown)", &mut parts);
+    let one = run(&sock, &home, &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle5"]).0;
+    println!("search (the first in this log) {one:.2} ms");
     bench("search (first part)", &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle5"]);
+    bench("search (one hit)", &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle777"]);
+    bench("search (no hit)", &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "zebra"]);
+    bench("search (common word)", &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "parser"]);
 }
 
 /// Where `search`'s time goes, in process: the read, the parse, the rows.

@@ -1204,10 +1204,15 @@ pub struct Kept {
 /// gone) and all but the newest `KEPT`. Only files named as `state_name` names them are removed; in a folder that is a
 /// link nothing is written.
 pub fn keep(k: &Kept, at: &Path) {
+    keep_bytes(&serde_json::to_vec(k).unwrap_or_default(), at);
+}
+
+/// `keep` for any state file (`search` keeps its own in a folder beside this one).
+pub fn keep_bytes(d: &[u8], at: &Path) {
     if at.parent().is_some_and(|d| std::fs::symlink_metadata(d).is_ok_and(|m| !m.is_dir())) {
         return;
     }
-    crate::locate::write_json(k, Some(at));
+    crate::locate::write_bytes(d, Some(at));
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
     let hour = std::time::Duration::from_secs(3600);
     let mut states = vec![];
@@ -1241,7 +1246,7 @@ const KEPT: usize = 64;
 /// What the bytes before `at` look like: a hash of the first 4 KB, and a hash of 16 pieces of 1 KB spread over them
 /// and the 4 KB before `at`. An agent only adds lines to its log; this finds another file at the path, not every
 /// change inside an old line.
-fn print(log: &Path, at: u64) -> std::io::Result<(String, String)> {
+pub(crate) fn print(log: &Path, at: u64) -> std::io::Result<(String, String)> {
     use std::io::{Seek, SeekFrom};
     let mut f = std::fs::File::open(log)?;
     let mut span = |from: u64, to: u64| -> std::io::Result<String> {
@@ -1298,7 +1303,7 @@ pub fn mark_for_rules(log: &Path, size: u64, rules: u32) -> Option<String> {
 /// The file itself: its device, inode and birth time (where the file system has one). A log written again through a
 /// new file (renamed over the old one, or made again) is another file, whatever its bytes. Not the change time: an
 /// append changes it, and every read would then be whole.
-fn identity(log: &Path) -> Option<String> {
+pub(crate) fn identity(log: &Path) -> Option<String> {
     let m = std::fs::metadata(log).ok()?;
     let born = m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos());
     #[cfg(unix)]
@@ -1315,7 +1320,11 @@ fn identity(log: &Path) -> Option<String> {
 /// The state folder beside `cache`, or None when it is a link or not a folder: nothing is read, written or removed
 /// through a link.
 pub fn state_dir(cache: &Path) -> Option<PathBuf> {
-    let d = cache.with_file_name("resources");
+    state_dir_named(cache, "resources")
+}
+
+pub(crate) fn state_dir_named(cache: &Path, name: &str) -> Option<PathBuf> {
+    let d = cache.with_file_name(name);
     match std::fs::symlink_metadata(&d) {
         Ok(m) if !m.is_dir() => None,
         _ => Some(d),
@@ -1600,6 +1609,13 @@ fn part_before(log: &Path, want: u64, end: u64) -> std::io::Result<(u64, Parsed)
         span = span.saturating_mul(2);
     }
     Ok((0, part_items(log, 0, end)?))
+}
+
+/// A line start near `end` that no line written after `end` changes anything before (`next_start` in the last `want`
+/// bytes or so): what the lines before it give is final. 0 when there is none near.
+pub(crate) fn final_to(log: &Path, want: u64, end: u64) -> std::io::Result<u64> {
+    let (from, p) = part_before(log, want, end)?;
+    Ok(next_start(log, &p.items, &p.starts, from, p.end)?.0)
 }
 
 /// `answer_in`, with `chunk` (the mod's `--chunk`): a log that would be read whole from its start (no kept state that

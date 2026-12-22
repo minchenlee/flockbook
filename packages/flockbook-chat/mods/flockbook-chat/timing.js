@@ -6,6 +6,9 @@ import { appHome, readTextFile } from "herdr";
 let on = false;
 const stats = new Map();
 export const now = () => globalThis.performance?.now?.() ?? Date.now();
+// How long after the last key a search starts: twice what the last one took, `most` at most (also before the first), so
+// a quick search follows the typing and a slow one does not start at each key.
+export const typingWait = (took, most) => (took === null ? most : Math.min(most, Math.max(40, took * 2)));
 export const timingOn = () => on;
 
 export async function loadTiming() {
