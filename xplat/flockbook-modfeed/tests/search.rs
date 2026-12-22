@@ -312,3 +312,105 @@ fn jump_window_around_a_hit() {
     let want: Vec<String> = std::iter::once("a100-0".to_string()).chain((101..300).flat_map(|i| [format!("u{i}-0"), format!("a{i}-0")])).collect();
     assert_eq!(after, want, "the rows after the hit, to the tail, once each");
 }
+
+/// `all`, with what each part gave kept in `dir`. Each part gives what reading the same lines gives (a kept part
+/// starts where it did when it was made, so a log that grew has other parts than without `dir`).
+fn all_kept(path: &Path, q: &str, bytes: u64, dir: &Path) -> Vec<Value> {
+    let (mut got, mut before) = (vec![], None);
+    loop {
+        let mut out = JsonLines::new();
+        let d = search::run_in(path, q, before, bytes, search::LIMIT, false, Some(dir), &mut out).unwrap();
+        let (mut plain, end) = (JsonLines::new(), before.unwrap_or(d.size));
+        let span = (end - d.before).max(1) + u64::from(d.before > 0);
+        let e = search::run(path, q, before, span, search::LIMIT, false, &mut plain).unwrap();
+        if !q.is_empty() {
+            assert_eq!((hits(&out), &d), (hits(&plain), &e), "{q} before {before:?}");
+        }
+        got.extend(hits(&out));
+        if d.before == 0 {
+            return got;
+        }
+        before = Some(d.before);
+    }
+}
+
+/// Lines of a conversation that differ by `seed`: messages, calls with a late result, thinking, repeated ids.
+fn mixed(seed: &mut u64, from: usize, n: usize, codex: bool) -> Vec<String> {
+    let mut next = |m: u64| {
+        *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (*seed >> 33) % m
+    };
+    let words = ["Parser", "İstanbul", "搜尋文字", "fix the bug", "ÉCOLE", "x", "zebra stripes", "😀 done", "a\"quoted\" word"];
+    (from..from + n)
+        .map(|i| {
+            let t = (i % 1000) as u32;
+            let text = format!("{} {} {}", words[next(9) as usize], words[next(9) as usize], "pad ".repeat(next(60) as usize));
+            if codex {
+                let (role, kind) = if next(3) == 0 { ("user", "input_text") } else { ("assistant", "output_text") };
+                return json!({"timestamp":ts(t),"type":"response_item","payload":{"type":"message","role":role,"content":[{"type":kind,"text":text}]}}).to_string();
+            }
+            match next(9) {
+                0 | 1 => user(&format!("u{i}"), t, &text),
+                2..=4 => say(&format!("a{i}"), t, &text),
+                5 | 6 => tool(&format!("t{i}"), t, &format!("c{}", i / 3), &text),
+                7 => result(&format!("r{i}"), t, &format!("c{}", (i / 3).saturating_sub(next(2) as usize)), &text),
+                _ => thinking(&format!("h{i}"), t, &text),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn kept_parts_give_the_same_hits() {
+    let queries = ["parser", "i̇stanbul", "İSTANBUL", "搜尋", "搜", "école", "x", "zebra stripes", "😀", "\"quoted\"", "not there", "pad pad"];
+    let mut used = 0;
+    for round in 0..24u64 {
+        let mut seed = round + 1;
+        let codex = round % 4 == 3;
+        let (d, p) = write(&mixed(&mut seed, 0, 80, codex));
+        let dir = d.path().join("search");
+        for step in 0..6 {
+            for q in queries {
+                all_kept(&p, q, 4096, &dir);
+                let want = all(&p, q, 1 << 20, false).0;
+                assert_eq!(all_kept(&p, q, 1 << 20, &dir), want, "round {round} step {step} {q}");
+            }
+            used += std::fs::read_dir(&dir).map_or(0, Iterator::count);
+            let old = std::fs::read_to_string(&p).unwrap();
+            match (round + step) % 4 {
+                // More lines, the last one not whole yet.
+                0 => std::fs::write(&p, format!("{old}{}\n{{\"type\":\"user\",\"uu", mixed(&mut seed, 200, 5, codex).join("\n"))).unwrap(),
+                // The last line ends; more after it.
+                1 => std::fs::write(&p, format!("{old}\n{}\n", mixed(&mut seed, 300, 30, codex).join("\n"))).unwrap(),
+                // Another conversation at the path, shorter.
+                2 => {
+                    std::fs::remove_file(&p).unwrap();
+                    std::fs::write(&p, mixed(&mut seed, 0, 40, codex).join("\n") + "\n").unwrap();
+                }
+                _ => std::fs::write(&p, format!("{old}{}", mixed(&mut seed, 400, 1, codex).join("\n"))).unwrap(),
+            }
+        }
+    }
+    assert!(used > 100, "parts were kept: {used}");
+}
+
+#[test]
+fn kept_parts_are_really_used_and_hold_no_text() {
+    let mut lines: Vec<String> = (0..200).map(|i| say(&format!("a{i}"), i, "some secretword here")).collect();
+    lines.push(user("u1", 300, "last"));
+    let (d, p) = write(&lines);
+    let dir = d.path().join("search");
+    all_kept(&p, "", 1 << 20, &dir);
+    let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(files.len(), 1, "an empty text makes the part ready: {files:?}");
+    let made = std::fs::read(&files[0]).unwrap();
+    assert!(!made.windows(10).any(|w| w == b"secretword"), "no message text in the kept part");
+    let before = std::fs::metadata(&files[0]).unwrap().modified().unwrap();
+    assert_eq!(all_kept(&p, "secretword", 1 << 20, &dir).len(), 200);
+    assert_eq!(std::fs::metadata(&files[0]).unwrap().modified().unwrap(), before, "the kept part was used, not made again");
+    // Cut short or not ours: read as if there was none.
+    std::fs::write(&files[0], &made[..made.len() - 7]).unwrap();
+    assert_eq!(all_kept(&p, "secretword", 1 << 20, &dir).len(), 200);
+    std::fs::write(&files[0], b"junk\njunk").unwrap();
+    assert_eq!(all_kept(&p, "secretword", 1 << 20, &dir).len(), 200);
+}

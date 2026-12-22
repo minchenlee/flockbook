@@ -33,7 +33,7 @@
 //! A terminal `m/tN` on another machine: the command runs there, in the helper there (`remote`). Rust only.
 
 use crate::protocol::{JsonLines, PROTOCOL_VERSION, SIDECAR_VERSION};
-use crate::{cards, config, feed, glance, history, locate, paste, phone, prstatus, queue, quota, remote, status, statusline, summary, update};
+use crate::{cards, config, feed, glance, histindex, history, locate, paste, phone, prstatus, queue, quota, remote, status, statusline, summary, update};
 use herdr_core::hc::{HcClient, HcSession};
 use herdr_core::PaneScreen;
 use herdr_core::resolver::SessionResolver;
@@ -221,18 +221,32 @@ pub fn run(argv: &[String]) -> String {
         }
         "history" | "history-show" => {
             // The conversations Claude Code and Codex kept on this computer. Files are only read.
-            if !config::load(config::dir(home().as_deref()).as_deref()).history {
+            let dir = config::dir(home().as_deref());
+            if !config::load(dir.as_deref()).history {
+                if let Some(d) = &dir {
+                    histindex::forget(d);
+                }
                 return r.fail("history-off", history::HISTORY_OFF);
             }
             let env = herdr_core::hc::session::process_env();
+            if cmd == "history" && has("--index") {
+                // Started by a `history` that found logs not in the index (`histindex::start`); nobody reads the answer.
+                if let Some(d) = &dir {
+                    history::index(&env, d);
+                }
+                return r.finish(true);
+            }
             if cmd == "history" {
                 let limit = opt("--limit").and_then(|l| l.parse().ok()).unwrap_or(history::DEFAULT_LIMIT);
                 let part = opt("--scan").and_then(|n| n.parse::<usize>().ok()).map(|n| (opt("--from").and_then(|f| f.parse().ok()).unwrap_or(0), n.max(1)));
-                history::run(&env, opt("--folder").as_deref(), opt("--agent").as_deref(), limit, opt("--query").as_deref().filter(|q| !q.trim().is_empty()), part, &mut r.out);
+                let behind = history::run(&env, dir.as_deref(), opt("--folder").as_deref(), opt("--agent").as_deref(), limit, opt("--query").as_deref().filter(|q| !q.trim().is_empty()), part, &mut r.out);
+                if let Some(d) = dir.as_deref().filter(|_| behind) {
+                    histindex::start(d);
+                }
                 return r.finish(true);
             }
             let Some(path) = opt("--path") else { return r.fail("usage", "history-show needs --path <log>") };
-            match history::show(&env, Path::new(&path), opt("--query").as_deref().filter(|q| !q.trim().is_empty()), &mut r.out) {
+            match history::show(&env, dir.as_deref(), Path::new(&path), opt("--query").as_deref().filter(|q| !q.trim().is_empty()), &mut r.out) {
                 Ok(()) => r.finish(true),
                 Err(why) => r.fail("read", why),
             }
@@ -368,7 +382,8 @@ pub fn run(argv: &[String]) -> String {
             match cmd.as_str() {
                 "search" => {
                     // Reads only. `--before` (from the last answer) needs `--path`: the log it was read from.
-                    let Some(q) = opt("--q").filter(|q| !q.is_empty()) else { return r.fail("usage", "search needs --q <text>") };
+                    // `--ready`: no text yet; what a search reads is made ready, so the first one is quick.
+                    let Some(q) = opt("--q").filter(|q| !q.is_empty()).or_else(|| has("--ready").then(String::new)) else { return r.fail("usage", "search needs --q <text>") };
                     let before = match opt("--before").map(|b| b.parse::<u64>()) {
                         None => None,
                         Some(Ok(b)) => Some(b),
@@ -383,7 +398,7 @@ pub fn run(argv: &[String]) -> String {
                     let bytes = opt("--bytes").and_then(|b| b.parse().ok()).unwrap_or(crate::search::BYTES);
                     let limit = opt("--limit").and_then(|b| b.parse().ok()).unwrap_or(crate::search::LIMIT).max(1);
                     let whole = !crate::resources::in_parts(&kind);
-                    return match crate::search::run(url, &q, before, bytes, limit, whole, &mut r.out) {
+                    return match crate::search::run_in(url, &q, before, bytes, limit, whole, cache_url.and_then(|c| crate::resources::state_dir_named(c, "search")).as_deref(), &mut r.out) {
                         Ok(d) => r.finish_with(json!({"path": url.to_string_lossy(), "before": d.before, "size": d.size, "hits": d.hits, "more": d.before > 0 && !d.capped, "capped": d.capped})),
                         Err(e) => r.fail("read", &format!("cannot read the log: {e}")),
                     };

@@ -15,4 +15,6 @@ One short line: what this release is about.
 
 ### ⚙️ Changes
 
-- History (Herdr mod): the list opens about 6 times faster and a search of every conversation is 2 to 6 times faster (measured on 1,000 logs, 0.9 GB).
+- History (Herdr mod): an index of your conversations, made in the background, makes the list 19 to 64 times and a search 8 to 116 times faster (measured on 1,000 logs, 0.9 GB). It is one file, `flockbook/history.idx`, without the text of your messages; turning History off removes it.
+- History and Find in chat (Herdr mod): the History list is read as soon as it is shown, and a search starts sooner after you stop typing.
+- Find in chat (Herdr mod): after the first search in a conversation, the next ones are 17 to 57 times faster (measured on a 60 MB log).

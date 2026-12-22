@@ -44,7 +44,7 @@ does not download; `install-isolated.sh` copies the sidecar in.
 |---|---|---|
 | `version` | — | `version` |
 | `feed` | `--terminal <addr>` `[--cursor <c>]` `[--cache <file>]` `[--pictures]` | `log`, then `unchanged`, or `splice` and `row`s |
-| `search` | `--terminal <addr> --q <text>` `[--before <offset> --path <log>]` `[--bytes <n>]` `[--limit <n>]` `[--cache <file>]` (Rust sidecar only) | `hit`s, newest first; `end` has `path`, `before`, `size`, `hits`, `more`, `capped` |
+| `search` | `--terminal <addr> --q <text>` `[--before <offset> --path <log>]` `[--bytes <n>]` `[--limit <n>]` `[--cache <file>]` (Rust sidecar only); `--ready` instead of `--q`: no hits, but the next search in this log is quick | `hit`s, newest first; `end` has `path`, `before`, `size`, `hits`, `more`, `capped` |
 | `status` | `--terminal <addr>` `[--cache <file>]` | `status` |
 | `card` | `--terminal <addr>` `[--answers <json>]` `[--cache <file>]` | `card` |
 | `approve` | `--terminal <addr> --request <id> --allow\|--deny` `[--cache <file>]` | `done` |
@@ -502,6 +502,13 @@ one of the words), and `hits` counts them.
 person's first message, as a title), and for a log up to 32 MB `messages`, `edited` (files changed: Claude Code's
 Edit, Write, MultiEdit and NotebookEdit; Codex's patches) and `commands` (Claude Code's Bash; Codex's shell calls);
 `null` for a longer log.
+
+The helper keeps an index beside the settings (`<app home>/flockbook/history.idx`, for the owner only): each log's
+list line, where its messages are, its counts, and a set of bits that says which three-byte pieces its messages have.
+It has no message text. A list or a search then opens only the logs that changed or can match, and the answer is the
+one it would give without the index (a log whose size or change time is another is read again). A `history` that finds
+the index behind starts `history --index` (its own process, one at a time, at most every 10 s) and does not wait for
+it. With an index, `--scan <n>` counts only the logs that are not in it. History turned off removes the index.
 
 Errors: `history-off`, `read`.
 

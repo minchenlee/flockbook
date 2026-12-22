@@ -12,10 +12,11 @@ import { openWindow, closeWindow, liveRows } from "./feedstate.js";
 import { icon, shownScreen, KEY_FIND } from "./state.js";
 import { findColumn, KEY_FIND_ON, FIND_PILL_H } from "./resources.js";
 import { BAR_H } from "./top.js";
+import { now, typingWait } from "./timing.js";
 
 export const FIND_CONTEXT = "FlockbookFind";
 export const FIND_CLOSE = "flockbook_find_close";
-const TYPE_MS = 250;   // a search starts this long after the last key
+const TYPE_MS = 250;   // a search starts this long after the last key, at most (timing.js typingWait)
 // Open or not, for the Resources window: it starts under the bar when both are in its column.
 const setOn = (on) => { if (Boolean(shared(KEY_FIND_ON)) !== on) setShared(KEY_FIND_ON, on); };
 
@@ -35,6 +36,8 @@ export class FindBar {
     this.s = null;           // the search (find.js newFind), or null
     this.gen = 0;
     this.dirty = false; this.typedAt = 0;
+    this.took = null;        // how long the last search's first part took, in ms
+    this.ready = null;       // the conversation made ready for a search: { address, done }
     this.origin = null;      // where the chat was when the bar opened: { follow, row }
     this.can = null;         // the helper has `search` (null: not asked yet)
     this.reading = null;     // the search whose jump window is being read
@@ -50,7 +53,7 @@ export class FindBar {
   keys(cx) {
     const k = shared(KEY_FIND);
     if (k?.at && k.at !== this.seenKey) { this.seenKey = k.at; this.command(k.c, cx); }
-    if (this.on && this.dirty && Date.now() - this.typedAt >= TYPE_MS) { this.dirty = false; this.start(cx); }
+    if (this.on && this.dirty && Date.now() - this.typedAt >= typingWait(this.took, TYPE_MS)) { this.dirty = false; this.start(cx); }
   }
 
   // Only for the chat on screen: a hidden box must not take the keyboard from a terminal.
@@ -67,11 +70,21 @@ export class FindBar {
       setOn(true);
       this.origin = { follow: this.chat.follow, row: this.chat.firstRow() };
       if (this.input.value().trim()) { this.dirty = true; this.typedAt = 0; }
-      if (this.can !== true) cx.spawn(async (cx) => { this.can = await sidecar.hasCommand("search"); cx.notify(); });
+      if (this.can !== true) cx.spawn(async (cx) => { this.can = await sidecar.hasCommand("search"); cx.notify(); this.makeReady(); });
+      else this.makeReady();
     }
     this.input.focus();
     try { this.input.set_selected_range({ start: 0, end: this.input.value().length }); } catch { /* the cursor stays */ }
     cx.notify();
+  }
+
+  // While the person types: the helper reads the conversation once, so the first search has little to wait for.
+  makeReady() {
+    const address = this.chat.feed()?.address;
+    if (!address || !this.can || this.ready?.address === address) return;
+    const r = { address };
+    r.done = sidecar.searchReady(address).then((a) => { if (!a.error && this.ready === r) this.took = 0; }).catch(() => {});
+    this.ready = r;
   }
 
   // Esc or ×: no bar, no marks, and the chat back where it was (the newest, or the row on top then).
@@ -110,7 +123,11 @@ export class FindBar {
     for (;;) {
       const from = searchFrom(s);
       if (!from || this.s !== s) return;
+      if (this.ready?.address === s.address) await this.ready.done;   // it reads the same lines: twice is slower
+      if (this.s !== s) return;
+      const t0 = now();
       const answer = await sidecar.search(s.address, s.q, from.before, from.path);
+      if (from.before === null) this.took = now() - t0;
       if (this.s !== s) return;
       const had = s.matches.length;
       applySearch(s, answer, from);
