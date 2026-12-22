@@ -36,8 +36,9 @@ The reading view runs inside the Herdr app window, with no change to the app:
 - **Phone page**: read your agents on your phone, allow or answer them, and reply. It goes through Tailscale, so only your own devices reach it, and it can notify you when an agent needs you. Off by default; turn it on in the Flockbook settings.
 - **Tab bar**: one capsule per tab, with its status: working, waiting for you, done or idle.
 - **Approval and question cards**: answer a permission prompt or a question above the reply box.
-- **Needs you** lists every agent that waits. **Overview** shows every tab as a card.
+- **Needs you** lists every agent that waits, and works from the keyboard. The top bar counts the ones out of sight, and ⌘J goes to the next. **Overview** shows every tab as a card.
 - **Sidebar** with your spaces. ⌘B shows and hides it; hidden, it slides out from the window's left edge.
+- **Stop** (⌘.): stops the turn of a working Claude Code, Codex, pi or omp agent.
 - **Terminal**: the agent's real terminal is one key away (⌃`).
 
 <table>
@@ -90,7 +91,7 @@ The paths below are in the herdr-app home: `~/.config/herdr-app` by default, els
    - `layouts/flockbook.json`
    - `mods/flockbook/` (the whole folder)
    - `themes/flockbook.json`, `themes/flockbook-light.json`, `themes/flockbook-mac.json` and `themes/flockbook-mac-light.json`
-   - `flockbook/` (the whole folder). It holds the helper (`bin/`), the helpers for other machines (`remote/`), `install.json`, your Flockbook settings (`config.json`), pasted images (`paste/`), the Phone page's files (`serve/`, `uploads/`) and the helper's state, such as `cache.json`, `answered/`, `resources/`, `glance.json`, `glance-marks.json`, `remote.json`, `summary.json`, `summary-usage.jsonl` and `update-check.json`.
+   - `flockbook/` (the whole folder). It holds the helper (`bin/`), the helpers for other machines (`remote/`), `install.json`, your Flockbook settings (`config.json`), pasted images (`paste/`), the Phone page's files (`serve/`, `uploads/`) and the helper's state, such as `cache.json`, `answered/`, `resources/`, `glance.json`, `glance-marks.json`, `drafts.json` (text you typed and did not send), `remote.json`, `summary.json`, `summary-usage.jsonl` and `update-check.json`.
    - `layouts/.state/flockbook.json`, if it is there. Flockbook reads it to know if the sidebar was open.
 5. In `keys.json`, remove the `"layout:flockbook"` section. The install adds keys only to that section. If you added your own keys to it, remove only the Flockbook keys: they are listed in [herdr-app/keys.json](herdr-app/keys.json). A key that you set before the install kept your command, so it is yours.
 6. If you used the Phone page, also delete `~/.flockbook/serve/` and, on macOS, `~/Library/Logs/flockbook-modfeed-serve.log`.

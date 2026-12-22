@@ -187,6 +187,18 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   screenshot, a browser's Copy Image) is attached as a PNG.
   If the text did not go out, it stays in the box with a red note. "Sent. The agent did not
   confirm it yet." when the core did not answer in time.
+  A sent message stands under the list at once, as a dim bubble with "Sending…", "Sent" or "Queued · the agent reads
+  it when it gets there" (the agent's own queue, asked of the helper every 4 s while a message waits; Claude Code,
+  Codex and Grok Build), until the log has it. Commands ("/compact", "!ls") show no bubble.
+  ↑ in an empty box brings back your messages of this conversation, newest first; ↓ comes forward.
+  Unsent text and files are kept in `<herdr-app home>/flockbook/drafts.json`, under the conversation's log, for 14
+  days: after a restart they come back there, never in another conversation.
+- **Stop**: while a Claude Code, Codex, pi or omp agent works, a "Stop" pill left of the send button, or ⌘., stops the
+  turn (the helper presses Escape once, only when it still is that agent and it still works). "Stopping…" until it has.
+- **The next agent**: with agents waiting that are not on screen, in any workspace, the tools capsule starts with a
+  `blocked` dot and "N waiting". A click or ⌘J goes to the next one; with none waiting, to the next that is done.
+- **Needs you by keyboard**: ↑ ↓ choose, 1-9 answer, Enter sends a question's answer or opens the chat of an approval.
+  Answered, the next one takes its place; keys pressed in the first half second are not taken for it.
 - **Approval card**: 1 allows once, 2 denies (with the card focused). After an answer the buttons
   turn off and the card says "Answer sent. Waiting for the agent." until the prompt leaves.
   "It changed on screen. Here is what it shows now." when the prompt on screen is another one.
@@ -225,7 +237,8 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   - **Command palette** On (the default): ⌘K (`flockbook.palette`) opens a 600 × 430 px dialog: a
     38 px field ("Jump to a tab, a workspace, a pull request or a command"), then 34 px rows, nine
     at a time around the chosen one: every tab of every workspace that is not put away (its status
-    mark, its label, "workspace · agent"), the workspaces, what the shown agent pointed to (the
+    mark, its label, "workspace · agent"; the ones that wait first, then the ones shown last, the one on screen at
+    the end), the workspaces, what the shown agent pointed to (the
     Resources list without the commands it ran, newest first, at most 60: read from the helper when
     the dialog opens), and the Flockbook commands with their keys (Needs you, Overview, Resources,
     Agent's terminal, the sidebar, Find in chat, Flockbook settings, text size, Usage left, New
@@ -278,7 +291,7 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   "Terminal", a round close button). ⌃` again closes it.
 - **Keys** (while this layout shows): ⌘T new tab, ⌘W close tab, ⌘⇧N new space, ⌘1-⌘9 a tab,
   ⌘⇧[ / ⌘⇧] or ⌃Tab / ⌃⇧Tab the tab before or after, ⌘⌥↑ / ⌘⌥↓ the space before or after,
-  ⌘⌃⇧← / ⌘⌃⇧→ move the tab, ⌘K the command palette, ⌘⇧I Needs you, ⌘⇧\ Overview, ⌘⇧H History, ⌘B sidebar, ⌃` terminal,
+  ⌘⌃⇧← / ⌘⌃⇧→ move the tab, ⌘K the command palette, ⌘J the next agent that needs you, ⌘. stop the turn, ⌘⇧I Needs you, ⌘⇧\ Overview, ⌘⇧H History, ⌘B sidebar, ⌃` terminal,
   ⌘= / ⌘- / ⌘0 zoom, ⌘, settings, ⌘⇧, Flockbook settings, ⌘/ help. In the Flockbook settings,
   Tab moves through the sections, then the choices, and Enter or Space picks one.
 
@@ -315,13 +328,13 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   `flockbook.window.width`, `flockbook.sidebar.width`.
 - **herdr functions**: `spaces`, `agents`, `panes`, `focused`, `theme`, `layout`, `window`,
   `settings`, `props`, `run`, `nextCommand`, `setAgentOrder`, `openOverlay`, `closeOverlay`,
-  `exec`, `appHome`, `home`, `readTextFile`, `writeTextFile` (config.json only).
+  `exec`, `appHome`, `home`, `readTextFile`, `writeTextFile` (its own files in `flockbook/`: config.json, drafts.json, history-pins.json, glance-marks.json).
 - **Commands it runs**: `layout.select {stack: "screen", child}`, `layout.show` / `layout.hide
   {id: "sidebar"}`, `tab.select`, `tab.close`, `tab.move`, `tab.rename`, `tab.settle`, `tab.new`,
   `pane.split`, `space.select`, `space.new`, `space.rename`, `space.close`, `agent.focus`,
   `app.settings`. Its own key commands: `flockbook.terminal`, `flockbook.needs`,
   `flockbook.sidebar`, `flockbook.overview`, `flockbook.settings`, `flockbook.move-left`,
-  `flockbook.move-right`, `flockbook.resources` (⌘⇧R).
+  `flockbook.move-right`, `flockbook.resources` (⌘⇧R), `flockbook.next` (⌘J), `flockbook.stop` (⌘.).
 - **Shipped mods**: `new-menu` (the + popup, 250 × 512).
 - **Programs**:
   - `flockbook-modfeed`, a helper program at `<herdr-app home>/flockbook/bin/flockbook-modfeed`
