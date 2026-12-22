@@ -67,6 +67,7 @@ export class Cards {
   constructor(cx) {
     this.focus = cx?.focus_handle?.() ?? null;
     this.canFocus = () => true;   // the chat says no while you type a reply
+    this.guard = null;            // (entry) → true: a key pressed now was meant for what was here before (Needs you)
     this.byAgent = new Map();
     this.address = null;   // whose card the boxes belong to now
     this.others = Array.from({ length: MAX_QUESTIONS }, (_v, qi) => {
@@ -119,6 +120,7 @@ export class Cards {
       const fresh = card && card.request !== e.card?.request;
       if (JSON.stringify(card) !== JSON.stringify(e.card)) {
         if (card?.request !== e.card?.request) { e.picks = new Map(); e.others = new Map(); e.note = null; e.step = 0; if (this.address === address) this.others.forEach((i) => i.set_value("")); }
+        if (fresh) e.since = Date.now();
         e.card = card; cx.notify();
       }
       // A new card takes the keyboard (1-9, Enter), unless you are typing a reply.
@@ -147,6 +149,7 @@ export class Cards {
     const en = this.byAgent.get(address), c = en?.card;
     if (!c || en.sending) return false;
     const n = digit(e);
+    if ((n !== null || e?.key === "enter") && this.guard?.(en)) return true;
     if (c.kind === "approval") {
       // Answered already (the sidecar keeps one answer per prompt): the keys stay with whoever has the focus.
       if (c.answered) return false;

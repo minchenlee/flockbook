@@ -1,12 +1,13 @@
 // What every view agrees on: the agent shown in the chat, and the screen in the stack.
 // Kept in shared() so the copies of this mod (one per layout block) see the same value.
-import { agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile, layout, window } from "herdr";
+import { notify, agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile, layout, window } from "herdr";
 import { loadConfig, updateSeen, setting } from "./config.js";
 
 export const KEY_AGENT = "flockbook.agent";
 // The screen in the stack, as this mod last selected it.
 export const KEY_SCREEN = "flockbook.screen";
 export const KEY_FIND = "flockbook.find";   // the last find key ({ c, at }): top.js sets it, the chat's find bar acts on it
+export const KEY_STOP = "flockbook.stop";   // { address, at }: ⌘. was pressed on this agent; the chat stops its turn
 // The machine whose Flockbook helper the tab menu asked to remove (the chat asks first).
 export const KEY_REMOVE = "flockbook.helper.remove";
 // "box/t7" (or "hc:box/t7") → "box"; a local terminal → null. Only one level.
@@ -233,6 +234,40 @@ export function openTab(spaceId, tab) {
 // Agents that wait for the owner, in every space.
 export function needing() {
   return agents().filter((a) => a.status === "blocked");
+}
+
+// The agents the owner looks at now: the chat's, or the shown tab's when its panes show; none on another screen.
+function watched() {
+  const screen = shownScreen(), tab = activeTab();
+  if (screen === "chat") { const a = currentAgent(); return a ? [a.address] : []; }
+  return screen === "tab" && tab ? tabAgents(tab.id).map((a) => a.address) : [];
+}
+// Agents that wait for the owner and are not the one on screen.
+export function waitingElsewhere() {
+  const on = watched();
+  return needing().filter((a) => !on.includes(a.address));
+}
+// Where ⌘J goes: the next agent after the shown one that waits; with none, the next that is done. In Herdr's order,
+// around the end, so pressing it again and again visits each one. Null: nobody needs a look.
+export function nextToLook() {
+  const all = agents(), on = watched();
+  const from = all.findIndex((a) => a.address === (on[on.length - 1] ?? shared(KEY_AGENT)));
+  const round = all.slice(from + 1).concat(all.slice(0, from + 1)).filter((a) => !on.includes(a.address));
+  return round.find((a) => a.status === "blocked") ?? round.find((a) => a.status === "done") ?? null;
+}
+export function goNext() {
+  const a = nextToLook();
+  if (a) return showAgent(a.address);
+  const waits = needing().length > 0;
+  notify({ title: waits ? "No other agent waits" : "All clear", body: waits ? "Only the one on screen needs you." : "No agent waits for you, and none is done.", level: "info", timeout: 2000 });
+}
+
+// The tabs shown last, newest first (ids): the palette offers the one before this one first.
+export const KEY_RECENT = "flockbook.tabs.recent";
+export function noteTab(id) {
+  const was = shared(KEY_RECENT) ?? [];
+  if (!id || was[0] === id) return;
+  setShared(KEY_RECENT, [id, ...was.filter((x) => x !== id)].slice(0, 20));
 }
 
 // Shows a space's chat. The pick is cleared, so the chat starts at the space's focused or first agent.

@@ -40,7 +40,7 @@ test("score: letters in order, word starts and runs count more; no match is null
 
 test("what it lists: every tab that is not put away, the workspaces, the commands", () => {
   const all = entries();
-  assert.deepEqual(all.filter((e) => e.kind === "tab").map((e) => [e.title, e.sub]), [["api server", "app · Claude Code"], ["release notes", "docs · Claude Code"]]);
+  assert.deepEqual(all.filter((e) => e.kind === "tab").map((e) => [e.title, e.sub]), [["release notes", "docs · Claude Code"], ["api server", "app · Claude Code"]], "the one that waits first, the one on screen last");
   assert.deepEqual(all.filter((e) => e.kind === "space").map((e) => e.title), ["app", "docs"]);
   assert.ok(all.some((e) => e.id === "cmd-needs") && all.some((e) => e.id === "cmd-tab.new"));
   assert.ok(!all.some((e) => e.id === "cmd-usage"), "no account found: no Usage row");

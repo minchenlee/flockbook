@@ -3,8 +3,8 @@
 // cannot be scrolled from code, and the chat must open at the newest message. Every row shows in full.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { theme, run, shared, setShared, settings, appHome } from "herdr";
-import { currentAgent, currentTerminal, openTerminal, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H } from "./state.js";
+import { theme, run, shared, setShared, settings, appHome, openOverlay } from "herdr";
+import { togglePalette, currentAgent, currentTerminal, openTerminal, machineOf, icon, SPIN_MS, FADE, shownScreen, viewOnScreen, windowUp, watchEdge, noteWindowHeight, KEY_WIN_H, KEY_STOP } from "./state.js";
 import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
 import * as sidecar from "./sidecar.js";
@@ -17,7 +17,7 @@ import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWid
   CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H, PIC_W, PIC_MAX } from "./metrics.js";
 import { Composer } from "./composer.js";
 import { markdownView, codeBlockAt } from "./mdblocks.js";
-import { textScale } from "./config.js";
+import { textScale, setting } from "./config.js";
 
 // Herdr's zoom: line heights round in zoomed px (estimate.js lineHeight).
 const appZoom = () => { const z = Number(settings?.()?.zoom); return z > 0 ? z : 1; };
@@ -26,6 +26,7 @@ import { Cards, wanted } from "./cards.js";
 import { startTop, BAR_H } from "./top.js";
 import { HelperUI, isRemoteProblem } from "./helpercard.js";
 import { pollGlance, glanceOn, glanceFor, glancedAt, seenFor, markSeen, summaryFor } from "./glance.js";
+import { outboxView } from "./outbox.js";
 import { arrive, sinceLeft, sinceCard } from "./since.js";
 import { KEY_JUMP, KEY_INPUT_H, term, readingLayout } from "./resources.js";
 import { openViewer } from "./viewer.js";
@@ -33,6 +34,7 @@ import { openViewer } from "./viewer.js";
 const PART2 = "~part2";
 
 export const POLL_MS = 2000;
+const POLL_SENT_MS = 800;   // while a message you sent is not in the log yet
 const CHECK_MS = 400;
 // Older rows load by themselves while all rows fit on screen (with FILL_PX to spare), at most AUTO_OLDER
 // times a chat is opened: a log whose last 2 MB is only tool output can hold no rows for a long way back.
@@ -102,6 +104,9 @@ export class ChatView {
     this.lastPoll = 0;
     this.composer = new Composer(cx);
     this.composer.seen = (address) => { const f = this.feeds.get(address); return f ? { agent: f.agent ?? null, path: f.path ?? null } : null; };
+    this.composer.rows = (address) => { const f = this.feeds.get(address); return f ? liveRows(f) : []; };
+    this.composer.onSent = (address) => { if (address === this.address) this.lastPoll = 0; };
+    this.stopSeen = shared(KEY_STOP)?.at;   // a ⌘. from before this copy is done
     this.top = {}; startTop(cx, this.top, "chat");
     // Thumbnails (pictures.js): asked of the helper from tick, at most 2 at a time.
     this.pictures = new PictureLoader((log, pic, box) => sidecar.picture(log, pic, box), () => appHome());
@@ -220,11 +225,19 @@ export class ChatView {
       // Back from away (not the first look, which the constructor's read covers): read, status and card now,
       // and a jump waits for that read (wayIn, showJump).
       if (this.screen !== undefined) { this.wayIn = (this.wayIn ?? 0) + 1; this.lastPoll = 0; this.composer.statusAt = 0; this.cardsDue = true; }
+      // From another screen the keyboard is nowhere: the card it waits with, else the reply box, so you can answer or type at once.
+      if (this.screen !== undefined && this.screen !== "chat") this.takeKeys();
       if (this.pendingJump) this.pendingJump.since = this.arriving;   // its wait starts again with the chat on screen
       cx.notify();
     }
     this.screen = screen; this.up = up;
     if (this.helper.changed()) cx.notify();
+    // ⌘. stops the agent it was pressed on, never one switched to since. Pressed with the chat off screen, it does nothing.
+    const stop = shared(KEY_STOP);
+    if (stop && stop.at !== this.stopSeen) {
+      this.stopSeen = stop.at;
+      if (awake && stop.address === this.address && Date.now() - stop.at < 2000) cx.spawn((cx) => this.composer.stop(cx, stop.address));
+    }
     if (!awake) return;
     // "Show in chat" in the Resources window: once, for this agent, when its row is loaded (after the
     // way-in above, which opens at the newest). Taken only with the chat on screen.
@@ -236,13 +249,24 @@ export class ChatView {
     // On the way in, the glance is asked now, not after the usual wait.
     if (screen === "chat") { const force = Boolean(this.arriving) && this.forced !== this.arriving; if (force) this.forced = this.arriving; cx.spawn((cx) => pollGlance(cx, force)); this.see(cx); }
     cx.spawn((cx) => this.composer.pollStatus(cx));
+    const waiting = this.composer.outbox.of(this.address).length;
+    // A bubble under the list came or went: the list's height with it.
+    if (waiting !== this.waiting) { this.waiting = waiting; if (this.follow) this.toNewest(); }
+    cx.spawn((cx) => this.composer.tick(cx));
     const agent = currentAgent();
     const due = this.cardsDue; this.cardsDue = false;
     cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed() ? liveRows(this.feed()) : null), due));
     if (this.wantOlder) { this.wantOlder = false; cx.spawn((cx) => this.loadOlder(cx)); }
     if (this.wantNewer) { this.wantNewer = false; cx.spawn((cx) => this.loadNewer(cx)); }
     cx.spawn((cx) => this.pictures.tick(() => cx.notify()));
-    if (Date.now() - this.lastPoll >= POLL_MS) return this.poll(cx);
+    const soon = this.composer.outbox.of(this.address).some((m) => m.state === "sent");
+    if (Date.now() - this.lastPoll >= (soon ? POLL_SENT_MS : POLL_MS)) return this.poll(cx);
+  }
+
+  takeKeys() {
+    const c = this.cards.card(this.address);
+    if (c && !c.answered && this.cards.focus && this.cards.canFocus()) this.cards.focus.focus();
+    else this.composer.input.focus?.();
   }
 
   // Show in chat (Resources): the row when it is loaded. An older one: read back (--before, JUMP_PAGES at most) to
@@ -592,6 +616,23 @@ export class ChatView {
     return v_flex().size_full().items_center().justify_center().px(24).text_size(13).text_color(t.muted).child(text);
   }
 
+  // No agent in this workspace: the ways on from here.
+  noAgent(t) {
+    const button = (id, label, act) => div().id(id).h(30).px(14).flex().items_center().rounded(8).text_size(13)
+      .text_color(t.foreground).bg(t.chrome).border(1).border_color(t.border).hover((s) => s.bg(t.hover)).on_click(act).child(label);
+    return v_flex().id("no-agent").size_full().items_center().justify_center().gap(12).px(24).text_size(13).text_color(t.muted)
+      .child("No agent runs in this workspace.")
+      .child(h_flex().gap(8)
+        .child(button("no-agent-new", "Start one", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+        .when(setting("palette") === "on", (el) => el.child(button("no-agent-jump", "Go to another tab  ⌘K", () => togglePalette()))));
+  }
+
+  // What you sent and the log does not have yet, under the list in the reading column.
+  onTheWay(t) {
+    const items = this.composer.outbox.of(this.address);
+    return items.length ? h_flex().w_full().pt(8).justify_center().child(div().w(this.colWidth()).child(outboxView(items, t, this.colWidth()))) : null;
+  }
+
   list(t, f) {
     const items = this.items(f.rows), n = items.length;
     const sizes = items.map((it) => it.h);
@@ -654,7 +695,7 @@ export class ChatView {
     const t = theme();
     const f = this.feed();
     let main;
-    if (!f) main = this.center(t, "No agent to show. Start one with +.");
+    if (!f) main = this.noAgent(t);
     else if (f.error && !f.rows.length) main = this.problem(t, f.error);
     else if (!f.loaded) main = this.center(t, "Loading…");
     else if (!f.rows.length) main = this.center(t, f.path ? "No messages yet." : "Flockbook has not found this agent's log yet. A new agent writes one after its first message.");
@@ -672,6 +713,7 @@ export class ChatView {
       .when(this.findBar.on && !this.findBar.floating(), (el) => el.child(this.findBar.view(t, stop)))
       .child(v_flex().flex_1().min_h(0)
         .child(this.appear.wrap(main, "chat-body", this.address, cx).flex_1().min_h(0).flex().flex_col()))
+      .when(Boolean(f) && Boolean(this.onTheWay(t)), (el) => el.child(this.onTheWay(t)))
       .when(Boolean(this.helper.removeCard(t, this.refresh)), (el) => el.child(h_flex().w_full().px(16).pt(8).justify_center()
         .on_mouse_down("left", stop).child(this.helper.removeCard(t, this.refresh))))
       .when(Boolean(f?.rows.length) && this.away?.address === this.address, (el) => el.child(h_flex().w_full().px(16).pt(8).justify_center()

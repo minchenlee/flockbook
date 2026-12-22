@@ -6,7 +6,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { theme, props, spaces, closeOverlay, run, shared, setShared } from "herdr";
 import * as sidecar from "./sidecar.js";
-import { tabLabel, tabAgents, agentName, openTab, currentTerminal, icon, KEY_PALETTE } from "./state.js";
+import { tabLabel, tabAgents, agentName, openTab, currentTerminal, icon, KEY_PALETTE, KEY_RECENT } from "./state.js";
 import { command, statusMark } from "./top.js";
 import { openItem, term } from "./resources.js";
 import { openQuotaCard, quotaLines } from "./quota.js";
@@ -17,11 +17,13 @@ import { prFor, prLine } from "./prstatus.js";
 export const ROW_H = 34, SHOWN = 9, HEAD_H = 24;
 // The Flockbook commands: what the keys in keys.json do, by name.
 export const COMMANDS = [
+  { c: "next", label: "Next agent that needs you", keys: "⌘J", icon: "bell" },
   { c: "needs", label: "Needs you", keys: "⌘⇧I", icon: "bell" },
   { c: "overview", label: "Overview", keys: "⌘⇧\\", icon: "grid" },
   { c: "history", label: "History", keys: "⌘⇧H", icon: "message" },
   { c: "resources", label: "Resources", keys: "⌘⇧R", icon: "link" },
   { c: "terminal", label: "Agent's terminal", keys: "⌃`", icon: "terminal" },
+  { c: "stop", label: "Stop the agent's turn", keys: "⌘.", icon: "close" },
   { c: "sidebar", label: "Show or hide the sidebar", keys: "⌘B", icon: "sidebar" },
   { c: "find", label: "Find in chat", keys: "⌘F", icon: "search" },
   { c: "settings", label: "Flockbook settings", keys: "⌘⇧,", icon: "sliders" },
@@ -78,9 +80,14 @@ export function entries(extra = []) {
       const a = tabAgents(tab.id)[0] ?? null;
       const title = tabLabel(tab);
       out.push({ id: `tab-${tab.id}`, kind: "tab", title, status: tab.status ?? null,
+        active: Boolean(s.active && tab.active), tab: tab.id,
         sub: [s.name, a && agentName(a) !== title ? agentName(a) : null].filter(Boolean).join(" · "), go: () => openTab(s.id, tab) });
     }
   }
+  // Where you most likely go first: the tabs that wait for you, then the ones shown last (Enter alone goes back to
+  // the one before), then the rest; the tab on screen last.
+  const seen = shared(KEY_RECENT) ?? [], place = (e) => (e.active ? 1e6 : e.status === "blocked" ? -1 : seen.includes(e.tab) ? seen.indexOf(e.tab) : 1e5);
+  out.sort((a, b) => place(a) - place(b));
   const tabs = (n) => (n === 1 ? "1 tab" : `${n} tabs`);
   for (const s of spaces()) out.push({ id: `space-${s.id}`, kind: "space", title: s.name, sub: [s.folder ? shortFolder(s.folder) : null, tabs((s.tabs ?? []).filter((t) => !t.settled).length)].filter(Boolean).join(" · "), go: () => run("space.select", { id: s.id }) });
   for (const c of COMMANDS) {

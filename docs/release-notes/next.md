@@ -5,6 +5,11 @@ One short line: what this release is about.
 
 ### ✨ New
 
+- Herdr app mod: the top bar says how many agents wait for you in any workspace, and ⌘J goes to the next one (then to the ones that are done).
+- Herdr app mod: Stop (⌘.) beside Send stops the turn of a working Claude Code, Codex, pi or omp agent.
+- Herdr app mod: a message you send shows under the chat at once, and says when it waits in the agent's queue.
+- Herdr app mod: ↑ in an empty reply box brings back what you sent before.
+
 ### 🔒 Security
 
 ### 🐛 Bug Fixes
@@ -12,7 +17,11 @@ One short line: what this release is about.
 - Herdr mod and phone page: scrolling up in a long conversation no longer shows old tool calls as "Wants to …" with a spinner, without their result, or a turn's footer in the middle of the turn.
 - History (Herdr mod and Flockbook for Mac): search ignores case in every alphabet ("Привет", "Élan", "İzmir"); before, a word with a capital letter outside A–Z was not found, not even typed as it stands.
 - History (Herdr mod): a name given with /rename no longer goes missing on some long conversations in Chinese, Japanese or other non-English text.
+- Herdr app mod: text you typed and did not send is still there after a restart, in the same conversation.
+- Herdr app mod: Needs you takes the keyboard when it opens (↑ ↓, 1-9, Enter), and stays on the agent you are at when another one starts to wait.
+- Herdr app mod: back on the chat from another screen, you can type or answer at once.
 
 ### ⚙️ Changes
 
 - History (Herdr mod): the list opens about 6 times faster and a search of every conversation is 2 to 6 times faster (measured on 1,000 logs, 0.9 GB).
+- Herdr app mod: ⌘K lists the tabs that wait for you first, then the ones you had open last, so ⌘K Enter goes back to the tab before.

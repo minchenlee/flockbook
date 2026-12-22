@@ -4,8 +4,8 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, layout, window, settings, openOverlay, run, setAgentOrder, nextCommand, shared, setShared } from "herdr";
 import { openMenu, tabItems } from "./menu.js";
-import { spaceAgents, spaceTabs, activeTab, currentTerminal, tabLabel, screenFor, showTab, closeTab, openTerminal, showNeeds, icon, tabAgents, shownScreen,
-  SPIN_MS, FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, togglePalette, showHistory, watchEdge, KEY_FIND, viewOnScreen, windowUp } from "./state.js";
+import { agentName, currentAgent, spaceAgents, spaceTabs, activeTab, currentTerminal, tabLabel, screenFor, showTab, closeTab, openTerminal, showNeeds, icon, tabAgents, shownScreen,
+  SPIN_MS, FADE, sidebarShown, toggleSidebar, loadSidebar, showScreen, showOverview, showSettings, togglePalette, showHistory, watchEdge, KEY_FIND, KEY_STOP, viewOnScreen, windowUp, goNext, waitingElsewhere, noteTab } from "./state.js";
 import { loadConfig, pollUpdate, updateDot, stepTextSize } from "./config.js";
 import { dragger, dropPlace } from "./drag.js";
 import { toggleResources, pollResources, panelOpen, badgeFor, KEY_ON, KEY_WIN_W, KEY_SIDE_W } from "./resources.js";
@@ -49,6 +49,8 @@ export function command(c) {
   const tabs = spaceTabs(), tab = activeTab(), i = tabs.findIndex((x) => x.id === tab?.id);
   if (c === "terminal") return openTerminal(currentTerminal());
   if (c === "needs") return showNeeds();
+  if (c === "next") return goNext();
+  if (c === "stop") return setShared(KEY_STOP, { address: currentAgent()?.address ?? null, at: Date.now() });
   if (c === "sidebar") return toggleSidebar();
   if (c === "overview") return showOverview();
   if (c === "settings") return showSettings();
@@ -107,6 +109,7 @@ export function startTop(cx, owner, view) {
 export function syncScreen(owner) {
   const tab = activeTab();
   const now = tab ? `${tab.id}:${screenFor(tab)}` : null;
+  noteTab(tab?.id);
   if (now === owner.seen) return;
   owner.seen = now;
   if (!tab) return;
@@ -180,7 +183,9 @@ export function topBar(t, over = false) {
       .children(tabs.map(pill))
       : div().px(12).text_size(12.5).text_color(t.muted).child("No tabs in this space"));
   const mark = quotaMark(t, cur);
+  const waiting = waitingElsewhere();
   const tools = capsule("tools").px(5).gap(4)
+    .when(waiting.length > 0 && shownScreen() !== "needs", (el) => el.child(waitingButton(t, waiting, stop)))
     .child(button("new", svg(icon("plus")).size(15), () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }), 30, "New tab (⌘T)"))
     .when(Boolean(cur), (el) => el.child(button("terminal", svg(icon("terminal")).size(16), () => openTerminal(cur), 30, "Agent's terminal (⌃`)")))
     .when(shared(KEY_ON) === true && Boolean(cur), (el) => el.child(resourcesButton(t, cur, button)))
@@ -199,6 +204,17 @@ export function topBar(t, over = false) {
       .relative().when(updateDot(), (b) => b.child(div().id("update-dot").absolute().top(4).right(4).size(7).rounded(4).bg(t.accent)))
       .when(over, (b) => b.bg(t.chrome).border(1).border_color(t.border))))
     .child(h_flex().flex_1().min_w(0).justify_center().gap(10).child(strip).child(tools));
+}
+
+// Agents that wait in any workspace, but not the one on screen: how many, and a click (or ⌘J) goes to the next.
+// The tabs beside it are only this workspace's, so without it a wait elsewhere is out of sight.
+function waitingButton(t, waiting, stop) {
+  const who = waiting.length === 1 ? `${agentName(waiting[0])} · ${waiting[0].space_name} waits for you` : `${waiting.length} agents wait for you`;
+  return h_flex().id("waiting").tooltip(`${who} (⌘J)`).h(28).px(10).gap(6).items_center().flex_none().rounded(14).text_size(12.5)
+    .text_color(t.foreground).hover((s) => s.bg(t.hover))
+    .on_mouse_down("left", stop).on_click(() => goNext())
+    .child(div().size(8).flex_none().rounded(4).bg(t.blocked))
+    .child(`${waiting.length} waiting`);
 }
 
 // The Resources button: accent while its window is open; a badge with the count of newer ones.

@@ -96,7 +96,7 @@ For you:
 For the mod (JSON Lines on stdout, docs/protocol.md in the mod folder):
   version, feed, status, card, approve, answer, send, paste-image, helper, update-check, queue,
   phone, commands, glance, summary, summary-models, summary-usage, resources, open-check, search,
-  picture, serve
+  picture, interrupt, serve
 ";
 
 pub fn run(argv: &[String]) -> String {
@@ -111,7 +111,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline", "interrupt"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -326,7 +326,7 @@ pub fn run(argv: &[String]) -> String {
             }
             r.finish(true)
         }
-        "feed" | "status" | "card" | "approve" | "answer" | "send" | "queue" | "commands" | "summary" | "resources" | "search" => {
+        "feed" | "status" | "card" | "approve" | "answer" | "send" | "interrupt" | "queue" | "commands" | "summary" | "resources" | "search" => {
             let Some(terminal) = opt("--terminal") else { return r.fail("usage", &format!("{cmd} needs --terminal <addr>")) };
             let cache_path = opt("--cache").map(PathBuf::from);
             let cache_url = cache_path.as_deref();
@@ -358,7 +358,7 @@ pub fn run(argv: &[String]) -> String {
                 Ok(None) => {}
             }
             // A send looks the log up again: the chat's log may be a conversation the agent left (`/clear`).
-            let (found, was, client, live) = match find(&terminal, cache_url, cmd == "send") {
+            let (found, was, client, live) = match find(&terminal, cache_url, cmd == "send" || cmd == "interrupt") {
                 Ok(x) => x,
                 Err((code, message)) => return r.fail(code, &message),
             };
@@ -453,6 +453,10 @@ pub fn run(argv: &[String]) -> String {
                         args.iter().enumerate().filter(|(i, a)| *a == "--file" && *i + 1 < args.len()).map(|(i, _)| args[i + 1].clone()).collect();
                     let d = cards::send(&found.pane, &client, &text, &files, log, opt("--expect-kind").as_deref(), opt("--expect-path").as_deref(), was.as_ref());
                     r.out.emit(&d);
+                    return r.finish(true);
+                }
+                "interrupt" => {
+                    r.out.emit(&crate::interrupt::run(&found.pane, &client, log, opt("--expect-kind").as_deref(), opt("--expect-path").as_deref()));
                     return r.finish(true);
                 }
                 "resources" => {

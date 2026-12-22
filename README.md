@@ -66,8 +66,9 @@ The reading view runs inside the Herdr app window, with no change to the app:
 - **Phone page**: read your agents on your phone, allow or answer them, and reply. It goes through Tailscale, so only your own devices reach it, and it can notify you when an agent needs you. Off by default; turn it on in the Flockbook settings.
 - **Tab bar**: one capsule per tab, with its status: working, waiting for you, done or idle.
 - **Approval and question cards**: answer a permission prompt or a question above the reply box.
-- **Needs you** lists every agent that waits. **Overview** shows every tab as a card.
+- **Needs you** lists every agent that waits, and works from the keyboard. The top bar counts the ones out of sight, and ⌘J goes to the next. **Overview** shows every tab as a card.
 - **Sidebar** with your spaces. ⌘B shows and hides it; hidden, it slides out from the window's left edge.
+- **Stop** (⌘.): stops the turn of a working Claude Code, Codex, pi or omp agent.
 - **Terminal**: the agent's real terminal is one key away (⌃`).
 
 <table>
@@ -112,6 +113,8 @@ It removes what the install wrote and keeps any file you changed since. If Flock
 | `⌘B` | Show or hide the sidebar |
 | `⌘K` | Command palette |
 | `⌘⇧I` | Needs you |
+| `⌘J` | Next agent that waits for you |
+| `⌘.` | Stop the agent's turn |
 | `⌘⇧\` | Overview |
 | `⌘⇧H` | History (with the History setting on) |
 | `⌘⇧R` | Resources |
