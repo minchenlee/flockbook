@@ -92,7 +92,7 @@ zip): each file whose checksum is one of an earlier version's is replaced, and t
 version. A key you already use keeps your command. Add `--dry-run` to see the plan
 first, or `--backup` to move files in the way to `flockbook/backup/<time>/` instead of stopping. The
 home is `--home <folder>`, else `$HERDR_APP_HOME`, else `~/.config/herdr-app`.
-`flockbook-modfeed uninstall` (in `flockbook/bin/`) takes it all out again; see the main README.
+`flockbook-modfeed uninstall` (in `flockbook/bin/`) takes it all out again; see [Uninstall](#uninstall).
 
 In one line (macOS or Linux): it downloads the helpers and `SHA256SUMS` from the latest release,
 stops if a sum does not match, and runs `flockbook-modfeed install` (add `-s -- --dry-run` after `sh`):
@@ -126,6 +126,39 @@ missing; the other views work.
 
 Then pick the layout in herdr-app with `layout.switch {"name": "flockbook"}`. `ctrl-shift-l`
 switches back to your own layout.
+
+### Uninstall
+
+1. If Flockbook put its helper on another machine, first right-click a tab on that machine and choose **Remove helper from …** (the item shows only when Helper on other machines is Ask). Then delete `~/.cache/flockbook` on that machine by hand.
+2. Run the uninstall. Add `--dry-run` first to see what it removes:
+
+   ```sh
+   ~/.config/herdr-app/flockbook/bin/flockbook-modfeed uninstall
+   ```
+
+   If you installed into another herdr-app home (`--home` or `$HERDR_APP_HOME`), run that home's helper and add `--home <that folder>`; the last line of the install says the exact command. It turns off the Phone page if Flockbook settings turned it on, removes the layout, mod and theme files the install wrote, the Flockbook keys in `keys.json` that you did not change, and the `flockbook/` folder (the helper, your Flockbook settings, pasted images and state). A file you changed since the install stays, and it says which. Files that `install --backup` moved aside stay too, in `flockbook-backup/`.
+3. If the Herdr app still shows Flockbook, press `ctrl-shift-l` to switch back to your own layout.
+
+<details>
+<summary>By hand (Flockbook 0.16.0 and older have no uninstall command)</summary>
+
+The paths below are in the herdr-app home: `~/.config/herdr-app` by default, else `$HERDR_APP_HOME` or the `--home` you gave the install. Do steps 1 and 2 while the Flockbook layout still shows.
+
+1. If you turned on the Phone page, turn it off in Flockbook settings (⌘⇧,). This stops the service and removes its file: `~/Library/LaunchAgents/dev.flockbook.serve.plist` on macOS, `~/.config/systemd/user/flockbook-serve.service` on Linux.
+2. If Flockbook put its helper on another machine, right-click a tab on that machine and choose **Remove helper from …**. (The item shows only when Helper on other machines is Ask.) This deletes `~/.local/share/flockbook/helper` there. Then delete `~/.cache/flockbook` on that machine by hand.
+3. Press `ctrl-shift-l` to switch back to your own layout.
+4. Delete these from the herdr-app home:
+   - `layouts/flockbook.json`
+   - `mods/flockbook/` (the whole folder)
+   - `themes/flockbook.json`, `themes/flockbook-light.json`, `themes/flockbook-mac.json` and `themes/flockbook-mac-light.json`
+   - `flockbook/` (the whole folder). It holds the helper (`bin/`), the helpers for other machines (`remote/`), `install.json`, your Flockbook settings (`config.json`), pasted images (`paste/`), the Phone page's files (`serve/`, `uploads/`) and the helper's state, such as `cache.json`, `answered/`, `resources/`, `glance.json`, `glance-marks.json`, `remote.json`, `summary.json`, `summary-usage.jsonl` and `update-check.json`.
+   - `layouts/.state/flockbook.json`, if it is there. Flockbook reads it to know if the sidebar was open.
+5. In `keys.json`, remove the `"layout:flockbook"` section. The install adds keys only to that section. If you added your own keys to it, remove only the Flockbook keys: they are listed in [keys.json](keys.json). A key that you set before the install kept your command, so it is yours.
+6. If you used the Phone page, also delete `~/.flockbook/serve/` and, on macOS, `~/Library/Logs/flockbook-modfeed-serve.log`.
+
+`flockbook/install.json` lists each layout, mod and theme file that the install wrote, with its SHA-256. Read it to see what Flockbook put in the home before you delete. A file whose hash is different is one you changed. The list does not include `keys.json` or the helpers.
+
+</details>
 
 ### Try it in a test home
 

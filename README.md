@@ -1,5 +1,7 @@
 # Flockbook
 
+**English** · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Русский](README.ru.md)
+
 > **Unofficial.** Flockbook is not affiliated with, endorsed by, or supported by Herdr, Inc. It uses only Herdr's public APIs.
 
 Agent terminals are full of noise. Flockbook cuts the noise, so you read your [Herdr](https://herdr.dev) agents with ease and find what they touched fast. Read what each agent did, see which one needs you, and reply in one place.
@@ -8,9 +10,37 @@ It comes in two forms: a **layout and mod for the Herdr app** (macOS and Linux),
 
 **Built with AI.** AI coding agents write Flockbook: Claude Code writes the code, and a separate AI reviewer (Codex or Claude) checks each change. A human sets the direction, tests the app, and reviews every change. See [How this was built](#how-this-was-built).
 
+## Highlights
+
+### Read every agent as a conversation, and answer it there
+
+Each Herdr tab that runs an agent shows as a chat instead of a noisy terminal.
+
+- Replies are Markdown with code boxes and tables. Tool calls fold into short chips, so you see what the agent said and did, not every line it printed.
+- A permission prompt or a question shows as a card above the reply box. Answer it with a click or a number key, without opening the terminal.
+- Back after 5 minutes or more, a **Since you left** card says how long you were away, how many messages came, and what the log shows.
+- **Needs you** lists every agent that waits, across all your spaces.
+- Works with Claude Code, Codex, Grok Build, Cursor, pi, oh-my-pi and Antigravity CLI.
+
+### Answer your agents from your phone
+
+Turn on the **Phone page** and read your agents on your phone, allow or answer them, and reply.
+
+- It goes through Tailscale, so only your own devices reach it.
+- It can notify you when an agent needs you.
+- Off by default; turn it on in the Flockbook settings.
+
 ## Quick start
 
-Install the Herdr app mod on macOS or Linux:
+**Ask an agent** (recommended). In the Herdr app, give this to any agent (Claude Code, Codex, …):
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/minchenlee/flockbook/tree/main/herdr-app
+```
+
+The agent follows Herdr's own steps for shared layouts. It reads [`herdr-app/RECIPE.md`](herdr-app/RECIPE.md), tells you what the mod runs, and installs the layout, the mod and its helper.
+
+**Or in one line** (macOS or Linux):
 
 ```sh
 curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh
@@ -68,36 +98,29 @@ The install never overwrites what you have: if a layout, mod or theme called flo
 
 #### Uninstall
 
-1. If Flockbook put its helper on another machine, first right-click a tab on that machine and choose **Remove helper from …** (the item shows only when Helper on other machines is Ask). Then delete `~/.cache/flockbook` on that machine by hand.
-2. Run the uninstall. Add `--dry-run` first to see what it removes:
+```sh
+~/.config/herdr-app/flockbook/bin/flockbook-modfeed uninstall --dry-run   # see what it removes
+~/.config/herdr-app/flockbook/bin/flockbook-modfeed uninstall
+```
 
-   ```sh
-   ~/.config/herdr-app/flockbook/bin/flockbook-modfeed uninstall
-   ```
+It removes what the install wrote and keeps any file you changed since. If Flockbook put its helper on another machine, remove it there first, and for another herdr-app home add `--home <that folder>`. [herdr-app/README.md](herdr-app/README.md#uninstall) has every step, and the steps by hand for Flockbook 0.16.0 and older.
 
-   If you installed into another herdr-app home (`--home` or `$HERDR_APP_HOME`), run that home's helper and add `--home <that folder>`; the last line of the install says the exact command. It turns off the Phone page if Flockbook settings turned it on, removes the layout, mod and theme files the install wrote, the Flockbook keys in `keys.json` that you did not change, and the `flockbook/` folder (the helper, your Flockbook settings, pasted images and state). A file you changed since the install stays, and it says which. Files that `install --backup` moved aside stay too, in `flockbook-backup/`.
-3. If the Herdr app still shows Flockbook, press `ctrl-shift-l` to switch back to your own layout.
+### Keys
 
-<details>
-<summary>By hand (Flockbook 0.16.0 and older have no uninstall command)</summary>
+| Key | Action |
+| --- | --- |
+| `⌘B` | Show or hide the sidebar |
+| `⌘K` | Command palette |
+| `⌘⇧I` | Needs you |
+| `⌘⇧\` | Overview |
+| `⌘⇧H` | History (with the History setting on) |
+| `⌘⇧R` | Resources |
+| `⌘F` / `⌘G` / `⌘⇧G` | Find in the chat, next, previous |
+| `` ⌃` `` | The agent's terminal |
+| `⌘1` … `⌘9` | Go to a tab |
+| `⌘⇧,` | Flockbook settings |
 
-The paths below are in the herdr-app home: `~/.config/herdr-app` by default, else `$HERDR_APP_HOME` or the `--home` you gave the install. Do steps 1 and 2 while the Flockbook layout still shows.
-
-1. If you turned on the Phone page, turn it off in Flockbook settings (⌘⇧,). This stops the service and removes its file: `~/Library/LaunchAgents/dev.flockbook.serve.plist` on macOS, `~/.config/systemd/user/flockbook-serve.service` on Linux.
-2. If Flockbook put its helper on another machine, right-click a tab on that machine and choose **Remove helper from …**. (The item shows only when Helper on other machines is Ask.) This deletes `~/.local/share/flockbook/helper` there. Then delete `~/.cache/flockbook` on that machine by hand.
-3. Press `ctrl-shift-l` to switch back to your own layout.
-4. Delete these from the herdr-app home:
-   - `layouts/flockbook.json`
-   - `mods/flockbook/` (the whole folder)
-   - `themes/flockbook.json`, `themes/flockbook-light.json`, `themes/flockbook-mac.json` and `themes/flockbook-mac-light.json`
-   - `flockbook/` (the whole folder). It holds the helper (`bin/`), the helpers for other machines (`remote/`), `install.json`, your Flockbook settings (`config.json`), pasted images (`paste/`), the Phone page's files (`serve/`, `uploads/`) and the helper's state, such as `cache.json`, `answered/`, `resources/`, `glance.json`, `glance-marks.json`, `remote.json`, `summary.json`, `summary-usage.jsonl` and `update-check.json`.
-   - `layouts/.state/flockbook.json`, if it is there. Flockbook reads it to know if the sidebar was open.
-5. In `keys.json`, remove the `"layout:flockbook"` section. The install adds keys only to that section. If you added your own keys to it, remove only the Flockbook keys: they are listed in [herdr-app/keys.json](herdr-app/keys.json). A key that you set before the install kept your command, so it is yours.
-6. If you used the Phone page, also delete `~/.flockbook/serve/` and, on macOS, `~/Library/Logs/flockbook-modfeed-serve.log`.
-
-`flockbook/install.json` lists each layout, mod and theme file that the install wrote, with its SHA-256. Read it to see what Flockbook put in the home before you delete. A file whose hash is different is one you changed. The list does not include `keys.json` or the helpers.
-
-</details>
+The install adds a key only where you don't already use it. The full list is in [herdr-app/keys.json](herdr-app/keys.json).
 
 **Status: preview.** Built and tried on macOS; the helper also runs on Linux (x86_64 and arm64), where the + file dialog is off (drop files or paste an image instead). Agents it reads: Claude Code, Codex, Grok Build, Cursor, pi, oh-my-pi (omp) and Antigravity CLI (agy). omp needs version 18.9 or later: older omp does not report its status (OSC 7501), so Herdr does not list it as an agent and its tab shows the terminal (run `omp update`).
 
