@@ -393,8 +393,7 @@ public enum History {
         return cut.count > matchCharacters ? String(cut.prefix(matchCharacters - 1)) + "…" : String(cut)
     }
 
-    /// `bytes` with A–Z made a–z (other bytes kept, so a word with no capital letter outside ASCII is found in it
-    /// whatever its case was).
+    /// `bytes` with A–Z made a–z (other bytes kept: `looker` knows the capitals of other alphabets).
     static func asciiLowered(_ bytes: Data) -> [UInt8] {
         var out = [UInt8](bytes)
         out.withUnsafeMutableBufferPointer { b in
@@ -419,6 +418,55 @@ public enum History {
         return nil
     }
 
+    /// How each character of a lowercased word may stand in a log, as bytes: as it is, and its capital ("п" and "П").
+    static func caseForms(_ word: String) -> [[[UInt8]]] {
+        let u = Array(word.unicodeScalars)
+        var out: [[[UInt8]]] = []
+        var i = 0
+        while i < u.count {
+            // "İ" in lower case is two scalars.
+            if u[i] == "i", i + 1 < u.count, u[i + 1].value == 0x307 {
+                out.append([Array("i\u{307}".utf8), Array("\u{130}".utf8)])
+                i += 2
+                continue
+            }
+            var forms = [Array(String(u[i]).utf8)]
+            if !u[i].isASCII {
+                for m in [u[i].properties.uppercaseMapping, u[i].properties.titlecaseMapping] where !forms.contains(Array(m.utf8)) { forms.append(Array(m.utf8)) }
+            }
+            out.append(forms)
+            i += 1
+        }
+        return out
+    }
+
+    /// Finds a lowercased word in bytes `asciiLowered` made, from an offset on, whatever its case was in any alphabet.
+    static func looker(_ word: String) -> (UnsafeBufferPointer<UInt8>, Int) -> Range<Int>? {
+        let forms = caseForms(word)
+        if forms.allSatisfy({ $0.count == 1 }) {
+            let n = Array(word.utf8)
+            return { hay, from in index(of: n, in: hay, from: from).map { $0..<$0 + n.count } }
+        }
+        var starts = [Bool](repeating: false, count: 256)
+        for f in forms.first ?? [] { if let b = f.first { starts[Int(b)] = true } }
+        return { hay, from in
+            var i = from
+            while i < hay.count {
+                if starts[Int(hay[i])] {
+                    var end = i
+                    let whole = forms.allSatisfy { char in
+                        guard let f = char.first(where: { f in end + f.count <= hay.count && f.indices.allSatisfy { hay[end + $0] == f[$0] } }) else { return false }
+                        end += f.count
+                        return true
+                    }
+                    if whole { return i..<end }
+                }
+                i += 1
+            }
+            return nil
+        }
+    }
+
     /// Whether `s` has every word in its title, folder, id or agent name, or in what was written in the conversation
     /// (the end of its log); nil when it does not. A hit found in the text carries `match`, the line that has it.
     /// Only the lines that have a word (case ignored, looked for in the raw bytes) are read as JSON.
@@ -428,23 +476,23 @@ public enum History {
         if left.isEmpty { return s }
         guard let data = tailData(s.path, bytes: searchBytes) else { return nil }
         let low = asciiLowered(data)
-        // How a word stands in the log: JSON puts a backslash before a quote or a backslash.
-        let needles = left.map { [Array($0.utf8), Array($0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").utf8)] }
         // The lines that have some word, in log order: the start of each.
         var starts = Set<Int>()
         let nl = UInt8(ascii: "\n")
         let ok: Bool = low.withUnsafeBufferPointer { hay in
             var all = true
-            for forms in needles {
+            for w in left {
                 var any = false
-                for n in Set(forms) {
+                // How a word stands in the log: JSON puts a backslash before a quote or a backslash.
+                for n in Set([w, w.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")]) {
+                    let look = looker(n)
                     var from = 0
-                    while let at = index(of: n, in: hay, from: from) {
+                    while let at = look(hay, from) {
                         any = true
-                        var st = at
+                        var st = at.lowerBound
                         while st > 0, hay[st - 1] != nl { st -= 1 }
                         starts.insert(st)
-                        var end = at + n.count
+                        var end = at.upperBound
                         while end < hay.count, hay[end] != nl { end += 1 }
                         from = end + 1
                         if from >= hay.count { break }
@@ -641,13 +689,14 @@ public enum History {
         try? f.seek(toOffset: from)
         guard let data = try? f.readToEnd() else { return nil }
         let nl = UInt8(ascii: "\n")
+        let looks = words.map { looker($0) }
         var start = data.startIndex
         if from > 0, let first = data.firstIndex(of: nl) { start = data.index(after: first) }
         while start < data.endIndex {
             let end = data[start...].firstIndex(of: nl) ?? data.endIndex
             let line = data[start..<end]
-            let low = String(decoding: asciiLowered(Data(line)), as: UTF8.self)
-            if words.contains(where: { low.contains($0) }), messageTexts(Data(line)).contains(where: { hasWord($0, words) }) {
+            let may = asciiLowered(Data(line)).withUnsafeBufferPointer { hay in looks.contains { $0(hay, 0) != nil } }
+            if may, messageTexts(Data(line)).contains(where: { hasWord($0, words) }) {
                 return from + UInt64(data.distance(from: data.startIndex, to: start))
             }
             start = end < data.endIndex ? data.index(after: end) : end
