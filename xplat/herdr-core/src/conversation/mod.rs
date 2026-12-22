@@ -10,7 +10,7 @@ mod cursor;
 mod grok;
 mod pi;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -157,6 +157,19 @@ impl ConversationParser {
     /// One finished item, as `done_len` counts them (no chips or pending call: those come from `items`).
     pub fn done_at(&self, i: usize) -> Option<&ConversationItem> {
         self.done.get(i)
+    }
+
+    /// The calls and questions that have no result yet, by id.
+    pub fn waiting(&self) -> HashSet<String> {
+        self.open_order.iter().chain(self.question_at.keys()).cloned().collect()
+    }
+
+    /// Ends a page: what is fed after this makes items of its own (a run of calls or a streamed reply does not go
+    /// on), while a result still reaches the call or question it is for. The items so far are then the first
+    /// `done_len` of `items`.
+    pub fn end_page(&mut self) {
+        self.flush();
+        self.grok.end_text();
     }
 
     fn ts(&self, id: Option<&RunEntry>) -> Option<f64> {

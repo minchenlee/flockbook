@@ -301,6 +301,11 @@ newline at the end of the log) is left out. The `row` lines follow. `end`: where
 `more`: lines are left before `until` (or the log's end). A range with no rows reads on, up to 8 MB. The cache and
 the cursor are not touched. A `moved` error: the agent now writes another log than `--path`.
 
+A page (`older` or `newer`) may end anywhere in a turn. The helper reads on past its end (2 MB at most) for what the
+log says about the page: its calls and questions have the results that came later, and a turn that goes on after the
+page has no `footer` in it. The rows after the page are not in the answer. A run of tool calls that goes on over the
+end is two `tools` rows, one in each page.
+
 The chat's jump window: `feed --before <hit upto>` (the hit's message is the last row but the turn footer), then
 `feed --after` from the page's last `end` to show newer rows, until `more` is `false` and the window joins the tail.
 
