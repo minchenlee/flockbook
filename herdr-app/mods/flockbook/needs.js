@@ -103,7 +103,7 @@ export class NeedsView {
         .overflow_y_scrollbar()
         .child(div().px(4).pb(6).text_size(15).font_semibold().text_color(t.foreground).child(`Needs you · ${list.length}`))
         .children(list.map(item))
-        .child(div().id("needs-keys").px(4).pt(8).text_size(11.5).text_color(t.dim).child("↑↓ choose · 1-9 answer · Enter sends it or opens the chat")))
+        .child(div().id("needs-keys").px(4).pt(8).text_size(11.5).text_color(t.dim).child("↑↓ choose · 1-9 answer · Enter send or open")))
       .child(v_flex().id("needs-detail").flex_1().min_w(0).h_full().overflow_y_scrollbar().p(24).gap(12)
         .child(div().text_size(18).font_semibold().text_color(t.foreground).child(agentName(cur)))
         .child(div().text_size(13).text_color(t.muted).child(cur.title || `${cur.space_name} · ${cur.tab_name}`))
