@@ -51,8 +51,8 @@ jobs:
   build:
     name: Build and package
     needs: helpers
-    # macos-15 (Xcode 26.1.1 installed; DEVELOPER_DIR picks it): macos-26 runners were often not acquired (Dec 2026).
-    runs-on: macos-15
+    # Intel macOS 26 (Xcode 26.1.1 installed; DEVELOPER_DIR picks it): GitHub cancelled macos-26 (arm64) jobs for capacity again and again (Dec 2026).
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       # 'true' or 'false': build the Mac app too (see the top of this file).

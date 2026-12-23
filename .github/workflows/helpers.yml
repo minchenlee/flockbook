@@ -90,8 +90,8 @@ jobs:
 
   macos:
     name: Helper universal-apple-darwin
-    # macos-15: macos-26 runners were often not acquired (Dec 2026); this job needs no Xcode 26.
-    runs-on: macos-15
+    # Intel: GitHub cancelled macos-26 (arm64) jobs for capacity again and again (Dec 2026).
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -130,8 +130,8 @@ jobs:
   package:
     name: Package and try the installs
     needs: [linux, macos]
-    # macos-15: macos-26 runners were often not acquired (Dec 2026); this job needs no Xcode 26.
-    runs-on: macos-15
+    # Intel: GitHub cancelled macos-26 (arm64) jobs for capacity again and again (Dec 2026).
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
