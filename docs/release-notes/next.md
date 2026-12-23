@@ -9,4 +9,6 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 
+- In Herdr Desktop, widening a zoomed window keeps the chat column centered and prevents messages from wrapping sooner.
+
 ### ⚙️ Changes
