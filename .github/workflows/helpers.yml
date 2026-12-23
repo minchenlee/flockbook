@@ -92,7 +92,7 @@ jobs:
     name: Helper universal-apple-darwin
     # Intel: GitHub cancelled macos-26 (arm64) jobs for capacity again and again (Dec 2026).
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 75   # Intel builds both Rust targets slowly: 16 to over 30 min seen
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -132,7 +132,7 @@ jobs:
     needs: [linux, macos]
     # Intel: GitHub cancelled macos-26 (arm64) jobs for capacity again and again (Dec 2026).
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
