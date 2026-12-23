@@ -9,4 +9,6 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 
+- Herdr mod: `flockbook-modfeed uninstall --home <another home>` (a test home, say) no longer turns off the phone page or deletes `~/.flockbook/serve/` when they belong to your usual home.
+
 ### ⚙️ Changes

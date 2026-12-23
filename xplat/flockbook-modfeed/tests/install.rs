@@ -623,13 +623,60 @@ fn uninstall_turns_off_the_phone_page_first() {
     s.run(&["--home", s.app_s()]);
     let unit = s.home.join(".config/systemd/user/flockbook-serve.service");
     fs::create_dir_all(unit.parent().unwrap()).unwrap();
-    fs::write(&unit, format!("# {}\n[Service]\nExecStart=\"x\" \"serve\"\n", modfeedkit::phone::MARKER)).unwrap();
+    let helper = s.app.join("flockbook/bin/flockbook-modfeed");
+    fs::write(&unit, format!("# {}\n[Service]\nExecStart=\"{}\" \"serve\"\n", modfeedkit::phone::MARKER, helper.display())).unwrap();
     fs::create_dir_all(s.home.join(".flockbook/serve")).unwrap();
     let r = uninstall(&s, &["--home", s.app_s()]);
     assert_eq!(r.status.code(), Some(0), "{}", both(&r));
     assert!(!unit.exists());
     assert!(s.calls().iter().any(|c| c == "systemctl --user disable --now flockbook-serve"), "{:?}", s.calls());
     assert!(!s.home.join(".flockbook/serve").exists());
+}
+
+// The phone page is one per user. Uninstalling a test home (--home elsewhere) leaves the real home's phone
+// page running and its ~/.flockbook/serve/ in place.
+#[test]
+fn uninstall_of_another_home_leaves_the_phone_page_alone() {
+    let s = sandbox();
+    let bin = s.root.join("bin");
+    write_exe(&bin.join("systemctl"), &format!("#!/bin/sh\necho \"systemctl $*\" >> \"{}\"\n", s.root.join("calls").display()));
+    s.run(&["--home", s.app_s()]);
+    let serve = s.home.join(".flockbook/serve");
+    fs::create_dir_all(&serve).unwrap();
+    fs::write(serve.join("cache.json"), "{}").unwrap();
+    // No service file, and the home is not the default one (~/.config/herdr-app): kept.
+    let r = uninstall(&s, &["--home", s.app_s()]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(serve.join("cache.json").exists(), "{}", out(&r));
+    assert!(out(&r).contains("kept, the phone page is not this home's"), "{}", out(&r));
+    // The settings' service runs another home's helper: not turned off, serve/ kept.
+    s.run(&["--home", s.app_s()]);
+    let unit = s.home.join(".config/systemd/user/flockbook-serve.service");
+    fs::create_dir_all(unit.parent().unwrap()).unwrap();
+    let real = s.home.join(".config/herdr-app/flockbook/bin/flockbook-modfeed");
+    fs::write(&unit, format!("# {}\n[Service]\nExecStart=\"{}\" \"serve\"\n", modfeedkit::phone::MARKER, real.display())).unwrap();
+    let r = uninstall(&s, &["--home", s.app_s(), "--dry-run"]);
+    assert!(!out(&r).contains("turned off"), "{}", out(&r));
+    let r = uninstall(&s, &["--home", s.app_s()]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(unit.exists());
+    assert!(!s.calls().iter().any(|c| c.starts_with("systemctl --user disable")), "{:?}", s.calls());
+    assert!(serve.join("cache.json").exists());
+    assert!(!s.app.join("flockbook").exists(), "the home's own files still go");
+}
+
+// The default home with no phone service set up: its uninstall still clears ~/.flockbook/serve/.
+#[test]
+fn uninstall_of_the_default_home_clears_a_leftover_phone_cache() {
+    let s = sandbox();
+    let app = s.home.join(".config/herdr-app");
+    fs::create_dir_all(&app).unwrap();
+    s.run(&["--home", app.to_str().unwrap()]);
+    let serve = s.home.join(".flockbook/serve");
+    fs::create_dir_all(&serve).unwrap();
+    let r = uninstall(&s, &[]);
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(!serve.exists(), "{}", out(&r));
 }
 
 #[test]
