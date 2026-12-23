@@ -53,7 +53,7 @@ jobs:
     needs: helpers
     # Intel macOS 26 (Xcode 26.1.1 installed; DEVELOPER_DIR picks it): GitHub cancelled macos-26 (arm64) jobs for capacity again and again (Dec 2026).
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 120   # Intel is slower than arm64 for the universal app
     env:
       # 'true' or 'false': build the Mac app too (see the top of this file).
       MAC_APP: ${{ (github.event_name == 'workflow_dispatch' && inputs.mac_app) || vars.RELEASE_MAC_APP == 'true' }}
