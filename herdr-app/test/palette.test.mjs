@@ -155,3 +155,30 @@ test("each command has its own icon; a workspace's small line says its folder an
   assert.ok(sp.every((e) => e.sub !== "Workspace"), sp.map((e) => e.sub).join(", "));
   assert.match(sp[0].sub, /1 tab/);
 });
+
+test("History rows: before typing, the newest few a person sat at; typed, runs too; one with no message never", async () => {
+  const s = (id, title, extra = {}) => ({ type: "session", agent: "codex", id, cwd: "/Users/min/w/app", title, at: 1, path: `/logs/${id}`, auto: false, ...extra });
+  const sessions = [
+    ...Array.from({ length: 45 }, (_, i) => s(`01a29e85-${i}`, null)),
+    s("run", "Nightly summary run", { auto: true }),
+    ...Array.from({ length: 7 }, (_, i) => s(`talk-${i}`, `Talk number ${i}`)),
+  ];
+  const exec = fake.exec;
+  fake.exec = (c, args) => {
+    if (args[0] === "version") return jl(header("version"), { type: "version", commands: ["history"] }, { type: "end", ok: true });
+    // As the helper does: only the newest `--limit` of them.
+    if (args[0] === "history") return jl(header("history"), ...sessions.slice(0, Number(args[args.indexOf("--limit") + 1])), { type: "end", ok: true });
+    return exec(c, args);
+  };
+  const v = new PaletteView(fakeCx());
+  await new Promise((r) => setTimeout(r, 10));
+  const titles = () => v.rows().filter((e) => e.kind === "session").map((e) => e.title);
+  assert.deepEqual(titles(), [0, 1, 2, 3, 4].map((i) => `Talk number ${i}`));
+  assert.equal(groupOf(v.rows()[0]), "Tabs", "a tab is still the first row");
+  v.input.set_value("talk number");
+  assert.equal(titles().length, 7, "a search finds the older ones");
+  v.input.set_value("nightly");
+  assert.deepEqual(titles(), ["Nightly summary run"], "and a run no one sat at");
+  v.input.set_value("message");
+  assert.deepEqual(titles(), [], "no \"(no message)\" row");
+});

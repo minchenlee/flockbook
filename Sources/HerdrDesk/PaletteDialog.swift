@@ -39,7 +39,7 @@ struct PaletteDialog: View {
     /// A row with what choosing it does.
     struct Row { let entry: Palette.Entry; let status: AgentStatus?; let go: () -> Void }
 
-    /// Everything the dialog lists before any typing, in the kinds' order.
+    /// Everything the dialog lists, in the kinds' order (what is typed only decides which History conversations are in it).
     private func all() -> [Row] {
         var out: [Row] = []
         let spaces = model.store.workspaces
@@ -72,7 +72,7 @@ struct PaletteDialog: View {
             }
         }
         // History's conversations (read when the dialog opens; none with History off).
-        for h in sessions {
+        for h in Palette.sessions(sessions, typed: typed) {
             out.append(Row(entry: Palette.Entry(id: "session-\(h.id)", kind: .session, title: h.shownTitle, sub: "History · \(History.shortFolder(h.cwd))"),
                            status: nil, go: { model.historyPick = h.id; model.screen = .history }))
         }

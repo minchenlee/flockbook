@@ -28,4 +28,13 @@ func checksPalette() {
     let g = Palette.grouped(list, typed: "web")
     check(g.first?.id == "s1" && g.map(\.id) == ["s1", "t1"], "palette rows: the best match's kind comes first")
     check(Palette.Kind.allCases.map(\.rawValue) == ["Tabs", "Workspaces", "Commands", "This agent's links and files", "History"], "palette rows: the mod's headers")
+    // History's rows: the same case as the mod's.
+    func talk(_ id: String, _ title: String?, auto: Bool = false) -> HistorySession {
+        var h = HistorySession(agent: "codex", sessionID: id, cwd: nil, title: title, at: Date(timeIntervalSince1970: 0), path: "/logs/" + id)
+        h.auto = auto
+        return h
+    }
+    let talks = [talk("none", nil), talk("run", "Nightly run", auto: true)] + (0..<7).map { talk("t\($0)", "Talk \($0)") }
+    check(Palette.sessions(talks, typed: " ").map(\.sessionID) == ["t0", "t1", "t2", "t3", "t4"], "palette history: nothing typed, the newest few a person sat at")
+    check(Palette.sessions(talks, typed: "x").map(\.sessionID) == ["run"] + (0..<7).map { "t\($0)" }, "palette history: typed, every one with a title")
 }

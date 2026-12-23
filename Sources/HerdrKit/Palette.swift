@@ -69,6 +69,18 @@ public enum Palette {
         }
     }
 
+    /// How many History conversations show before any typing.
+    public static let recentSessions = 5
+
+    /// The History conversations to list, in the order given (newest first). One with no message has no name to know
+    /// it by: never listed here (the History screen has it). Nothing typed: only the newest few a person sat at.
+    /// Typed: every named one, runs no one sat at (`auto`) too. The mod's `sessionEntries`.
+    public static func sessions(_ list: [HistorySession], typed: String) -> [HistorySession] {
+        let named = list.filter { $0.title != nil }
+        if !typed.allSatisfy(\.isWhitespace) { return named }
+        return Array(named.filter { !$0.auto }.prefix(recentSessions))
+    }
+
     /// The rows for what was typed: nothing typed, all in their order; else the matches, the best first. Each typed
     /// word must match the title, or else the small text (that counts half); a word's letters are never taken partly
     /// from both. Several words also match as one in the title ("rel no" for "release notes").

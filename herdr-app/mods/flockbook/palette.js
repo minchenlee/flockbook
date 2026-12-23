@@ -12,7 +12,7 @@ import { emptyScreen, keycap, keyHints } from "./ui.js";
 import { openItem, term } from "./resources.js";
 import { openQuotaCard, quotaLines } from "./quota.js";
 import { setting } from "./config.js";
-import { pickSession, titleOf, shortFolder } from "./history.js";
+import { pickSession, shortFolder, PAGE } from "./history.js";
 import { prFor, prLine } from "./prstatus.js";
 
 export const ROW_H = 34, SHOWN = 9, HEAD_H = 24;
@@ -48,6 +48,17 @@ export function resourceEntry(it, i, address, go) {
       keys: it.kind === "pr" ? "pr pull request" : "issue", go };
   }
   return { id: `res-${i}`, kind: it.kind, title: it.title || it.target, sub: it.title ? it.target : "", go };
+}
+
+// How many History conversations show before any typing.
+export const RECENT_SESSIONS = 5;
+// The History conversations as rows, in the order given (newest first). One with no message has no name to know it
+// by: never listed here (the History screen has it). Nothing typed: only the newest few a person sat at. Typed:
+// every named one, runs no one sat at (`auto`) too.
+export function sessionEntries(sessions, typed) {
+  const named = sessions.filter((s) => s.title);
+  const list = String(typed ?? "").trim() ? named : named.filter((s) => !s.auto).slice(0, RECENT_SESSIONS);
+  return list.map((s) => ({ id: `session-${s.agent}-${s.id}`, kind: "session", title: s.title, sub: `History · ${shortFolder(s.cwd)}`, go: () => pickSession(s.path) }));
 }
 
 // How well `text` matches what was typed: null for no match, else higher is better. Every typed letter must be
@@ -187,19 +198,21 @@ export class PaletteView {
         .map((it, i) => resourceEntry(it, i, a.address, (cx) => openItem(it, a.address, cx)));
       cx.notify?.();
     });
-    // The newest conversations of the History screen (with the setting History on): a pick shows it there.
+    // The conversations the History screen lists first (with the setting History on): a pick shows it there.
     this.sessions = [];
     cx?.spawn?.(async (cx) => {
       if (setting("history") !== "on" || !(await sidecar.hasCommand("history"))) return;
-      const r = await sidecar.history(null, 40);
+      const r = await sidecar.history(null, PAGE);
       if (r.error) return;
-      this.sessions = r.lines.filter((l) => l.type === "session" && l.path).map((s) => ({
-        id: `session-${s.agent}-${s.id}`, kind: "session", title: titleOf(s), sub: `History · ${shortFolder(s.cwd)}`, go: () => pickSession(s.path) }));
+      this.sessions = r.lines.filter((l) => l.type === "session" && l.path);
       cx.notify?.();
     });
   }
 
-  rows() { return grouped(entries([...this.extra, ...this.sessions]), this.input.value()); }
+  rows() {
+    const typed = this.input.value();
+    return grouped(entries([...this.extra, ...sessionEntries(this.sessions, typed)]), typed);
+  }
 
   close() {
     if (shared(KEY_PALETTE) === this.overlay) setShared(KEY_PALETTE, null);
