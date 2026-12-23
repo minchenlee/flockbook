@@ -123,6 +123,12 @@ fn unit_arg(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$"))
 }
 
+/// Whether a service file from `service` runs exactly `program` (its first argument, encoded as `service` writes it).
+pub fn runs_program(text: &str, program: &str) -> bool {
+    text.contains(&format!("<array>\n    <string>{}</string>\n", xml(program)))
+        || text.lines().any(|l| l.strip_prefix("ExecStart=").is_some_and(|rest| rest == unit_arg(program) || rest.starts_with(&format!("{} ", unit_arg(program)))))
+}
+
 /// A service file for `program` with these options. Printed only; the owner installs it (SERVE.md).
 /// `home`: the user's home folder (launchd writes the log to `~/Library/Logs`; systemd keeps it in the journal).
 pub fn service(kind: &str, program: &str, home: &str, o: &Options) -> String {
@@ -201,6 +207,19 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runs_program_matches_the_whole_encoded_first_argument() {
+        let o = parse(&["--user".into(), "me".into()]).unwrap();
+        for prog in ["/h/A&B/flockbook/bin/flockbook-modfeed", "/h/a$b%c/flockbook/bin/flockbook-modfeed", "/h/plain/flockbook/bin/flockbook-modfeed"] {
+            for kind in ["launchd", "systemd"] {
+                let text = service(kind, prog, "/h", &o);
+                assert!(runs_program(&text, prog), "{kind} {prog}\n{text}");
+                assert!(!runs_program(&text, "plain/flockbook/bin/flockbook-modfeed"), "a relative tail is not the program");
+                assert!(!runs_program(&text, "/other/flockbook/bin/flockbook-modfeed"));
+            }
+        }
+    }
     fn a(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
     }

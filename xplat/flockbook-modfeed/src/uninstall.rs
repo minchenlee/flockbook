@@ -127,10 +127,12 @@ pub fn run(args: &[String]) -> i32 {
     let env = crate::phone::Env::from_process();
     let service = env.file();
     let service_text = fs::read_to_string(&service).ok();
+    // The helper's whole absolute path (a relative --home is made absolute), as written and with links resolved.
     let helper = own.join("bin").join("flockbook-modfeed");
-    let helper_real = helper.canonicalize().unwrap_or_else(|_| helper.clone());
+    let helper_abs = if helper.is_absolute() { helper.clone() } else { std::env::current_dir().map(|d| d.join(&helper)).unwrap_or_else(|_| helper.clone()) };
+    let helper_real = helper_abs.canonicalize().unwrap_or_else(|_| helper_abs.clone());
     let phone_on = service_text.as_deref().is_some_and(|t| {
-        t.contains(crate::phone::MARKER) && (t.contains(&*helper.to_string_lossy()) || t.contains(&*helper_real.to_string_lossy()))
+        t.contains(crate::phone::MARKER) && [&helper_abs, &helper_real].iter().any(|p| p.is_absolute() && crate::serve::runs_program(t, &p.to_string_lossy()))
     });
     let default_home = resolve_home(None).ok().is_some_and(|d| same_dir(&d, &home));
     let phone_ours = phone_on || (service_text.is_none() && default_home);

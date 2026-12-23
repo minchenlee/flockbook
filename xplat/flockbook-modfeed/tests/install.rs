@@ -665,6 +665,33 @@ fn uninstall_of_another_home_leaves_the_phone_page_alone() {
     assert!(!s.app.join("flockbook").exists(), "the home's own files still go");
 }
 
+// A relative --home is made absolute first: its tail matching another home's helper path is not enough.
+#[test]
+fn uninstall_with_a_relative_home_does_not_take_another_homes_phone_page() {
+    let s = sandbox();
+    let bin = s.root.join("bin");
+    write_exe(&bin.join("systemctl"), &format!("#!/bin/sh\necho \"systemctl $*\" >> \"{}\"\n", s.root.join("calls").display()));
+    s.run(&["--home", s.app_s()]);
+    let unit = s.home.join(".config/systemd/user/flockbook-serve.service");
+    fs::create_dir_all(unit.parent().unwrap()).unwrap();
+    let other = s.home.join("app/flockbook/bin/flockbook-modfeed");
+    fs::write(&unit, format!("# {}\n[Service]\nExecStart=\"{}\" \"serve\"\n", modfeedkit::phone::MARKER, other.display())).unwrap();
+    let r = Command::new(env!("CARGO_BIN_EXE_flockbook-modfeed"))
+        .args(["uninstall", "--home", "app"])
+        .current_dir(&s.root)
+        .env_clear()
+        .env("PATH", s.path_env())
+        .env("HOME", &s.home)
+        .env("FLOCKBOOK_PHONE_BIN", &bin)
+        .env("FLOCKBOOK_PHONE_SERVICE", "systemd")
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(0), "{}", both(&r));
+    assert!(unit.exists(), "{}", out(&r));
+    assert!(!s.calls().iter().any(|c| c.starts_with("systemctl --user disable")), "{:?}", s.calls());
+    assert!(!s.app.join("flockbook").exists());
+}
+
 // The default home with no phone service set up: its uninstall still clears ~/.flockbook/serve/.
 #[test]
 fn uninstall_of_the_default_home_clears_a_leftover_phone_cache() {
