@@ -1,10 +1,11 @@
 // The mod's sidecar calls against a real sidecar binary: set FLOCKBOOK_MODFEED to its path (CI does, for the Rust
-// one in xplat/flockbook-modfeed). Without it these tests are skipped. herdr-core is a fake on a Unix socket (no app, no network).
+// one in xplat/flockbook-modfeed). Without it these tests are skipped. herdr-core is a fake on a Unix socket or Windows named pipe (no app, no network).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fake, reset } from "./stub/herdr.mjs";
@@ -13,7 +14,8 @@ import { emptyFeed, applyFeed, openWindow, newerFrom, applyNewer } from "../mods
 import { newFind, searchFrom, applySearch } from "../mods/flockbook/find.js";
 
 const bin = process.env.FLOCKBOOK_MODFEED;
-const skip = !bin || process.platform === "win32" ? "set FLOCKBOOK_MODFEED to a sidecar binary (Unix)" : false;
+const windows = process.platform === "win32";
+const skip = !bin ? "set FLOCKBOOK_MODFEED to a sidecar binary" : false;
 
 const screen = "Bash command\n  rm -rf build\nDo you want to proceed?\n❯ 1. Yes\n  2. No";
 const terminals = [{ address: "t1", argv: ["claude"], pid: 4242, created_ms: 1, cwd: "/tmp/proj", state: "live",
@@ -23,7 +25,7 @@ let dir, sock, server, keys = [], env = {};
 before(async () => {
   if (skip) return;
   dir = mkdtempSync(join(tmpdir(), "fb-sidecar-"));
-  sock = join(dir, "hc.sock");
+  sock = windows ? "\\\\.\\pipe\\fb-" + randomUUID() : join(dir, "hc.sock");
   server = createServer((c) => {
     let buf = "";
     c.on("data", (d) => {
@@ -50,7 +52,7 @@ function useBinary(extraEnv = {}) {
   reset();
   fake.appHome = dir;
   fake.exec = (_cmd, args) => new Promise((resolve) => {
-    execFile(bin, args, { maxBuffer: 64 << 20, env: { PATH: process.env.PATH, HOME: dir, HC_SOCKET: sock, ...extraEnv } }, (err, stdout, stderr) =>
+    execFile(bin, args, { maxBuffer: 64 << 20, env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, HC_SOCKET: sock, ...extraEnv } }, (err, stdout, stderr) =>
       resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }));
   });
 }
@@ -65,7 +67,7 @@ test("real sidecar: version speaks this mod's protocol", { skip }, async () => {
 });
 
 test("real sidecar: a known failure is an error line, then end", { skip }, async () => {
-  useBinary({ HC_SOCKET: join(dir, "missing.sock") });
+  useBinary({ HC_SOCKET: windows ? sock + "-missing" : join(dir, "missing.sock") });
   const a = await feed("t1");
   assert.equal(a.error?.code, "no-core");
   assert.equal(a.end?.ok, false);

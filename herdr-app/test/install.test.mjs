@@ -1,7 +1,7 @@
 // install.sh is a thin wrapper around `flockbook-modfeed install` (its behaviour is tested in Rust:
 // xplat/flockbook-modfeed/tests/install.rs). These run only with a Rust helper in FLOCKBOOK_MODFEED,
 // against temp homes; HOME is a temp folder too.
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, copyFileSync, chmodSync, readFileSync } from "node:fs";
@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// These fixtures invoke /bin/sh with a POSIX PATH and Unix helper names.
+const test = process.platform === "win32" ? nodeTest.skip : nodeTest;
 const modDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const helper = process.env.FLOCKBOOK_MODFEED;
 const skip = helper && existsSync(helper) ? false : "needs FLOCKBOOK_MODFEED (a Rust flockbook-modfeed)";
