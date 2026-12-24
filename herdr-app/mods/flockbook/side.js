@@ -7,7 +7,7 @@ import { KEY_SIDE_W } from "./resources.js";
 import { openMenu, spaceItems } from "./menu.js";
 import { agentName, currentAgent, showAgent, needing, showNeeds, showOverview, showHistory, showSettings, shownScreen, icon, showSpace, toggleSidebar, sidebarShown, peekClosed, PEEK_W, PEEK_GAP, SPRING } from "./state.js";
 import { lightsRoom, BAR_H } from "./top.js";
-import { statusMark, countBadge, monogramChip, sectionLabel } from "./ui.js";
+import { statusMark, countBadge, monogramChip, workspaceInk, sectionLabel } from "./ui.js";
 import { updateLine } from "./settings.js";
 import { updateSeen, setting } from "./config.js";
 import { dragger, dropPlace } from "./drag.js";
@@ -112,6 +112,7 @@ export class SideView {
     const list = spaces();
     const compact = setting("compact_workspaces") === "on";
     const highlight = setting("highlight_workspaces") === "on";
+    const ink = highlight && workspaceInk(t);
     const expandable = setting("expandable_workspaces") === "on";
     const expanded = new Set(expandable ? shared(EXPANDED) ?? [] : []);
     const all = expandable || highlight ? agents() : [];
@@ -146,7 +147,7 @@ export class SideView {
       const headerSelected = s.active && !selectedRow;
       const hovering = expandable && members.length && this.hovered === s.id && !dragging;
       const initials = monogramChip(t, hovering ? (open ? "\u2212" : "+") : monogram(s.name), { strong: headerSelected && !highlight });
-      if (working) initials.border(1).border_color(t.foreground).text_color(t.foreground);
+      if (working) initials.border(1).border_color(ink).text_color(ink);
       if (expandable && members.length) {
         initials.id("agents-toggle-" + s.id).cursor_pointer().tooltip(open ? "Hide agents" : "Show agents")
           .on_mouse_down("left", stop)
