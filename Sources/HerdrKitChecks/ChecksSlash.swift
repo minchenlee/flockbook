@@ -393,17 +393,13 @@ func checksSlashList() {
 func checksAgentBox() {
     let rule = String(repeating: "─", count: 40)
     func claude(_ row: String) -> String { "● Done.\n\n\(rule)\n\(row)\n\(rule)\n  ~/proj  ⎇main\n  Opus 5.5 ·medium\n" }
-    func box(_ kind: String, _ screen: String) -> Bool? { AgentBox.hasText(kind: kind, screen: screen, claudeSuggests: false) }
+    func box(_ kind: String, _ screen: String) -> Bool? { AgentBox.hasText(kind: kind, screen: screen) }
     check(box("claude", claude("❯\u{a0}Try \"fix typecheck errors\"")) == false, "box claude: its placeholder")
     check(box("claude", claude("❯\u{a0}")) == false && box("claude", claude("❯ Press up to edit queued messages")) == false, "box claude: empty, or the queue's placeholder")
     check(box("claude", claude("❯\u{a0}/")) == true && box("claude", claude("❯\u{a0}hi there")) == true, "box claude: a half-typed command; text")
     check(box("claude", claude("❯ \n  second line")) == true, "box claude: text on a later row")
     check(box("claude", claude(" Do you want to proceed?\n ❯ 1. Yes")) == nil && box("claude", "no box here") == nil, "box claude: a dialog, or no box: a doubt")
 
-    func suggests(_ row: String) -> Bool? { AgentBox.hasText(kind: "claude", screen: claude(row), claudeSuggests: true) }
-    check(suggests("❯\u{a0}run the tests") == nil, "box claude, suggestions on: other text may be its dim suggestion (a doubt, sent as before)")
-    check(suggests("❯\u{a0}/") == true && suggests("❯\u{a0}/sta") == true, "box claude, suggestions on: a command being typed is never a suggestion")
-    check(suggests("❯\u{a0}") == false && suggests("❯\u{a0}Try \"fix typecheck errors\"") == false, "box claude, suggestions on: empty")
 
     func codex(_ row: String) -> String { "• Ran ls\n\n\(row)\n\n  GPT-6.1-Sol high · Context 100% left · 0 in\n  ← for agents · ? for shortcuts\n" }
     check(box("codex", codex("› Ask Codex to do anything")) == false && box("codex", codex("› hi there")) == true && box("codex", codex("› /")) == true

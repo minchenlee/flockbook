@@ -2,7 +2,7 @@ import Foundation
 @testable import HerdrKit
 
 // Swift twins of the dim "/" suggestion fix (issue #11, item 2): flockbook-modfeed `queue.rs` (`suggestion_in_paint`,
-// `claude_slash_row`) and herdr-core `hc/observe.rs` (`first_paint`: watch only, detached at once, ends at its limit).
+// `any_suggestion_in_paint`, `claude_box_text`) and herdr-core `hc/observe.rs` (`first_paint`: watch only, detached at once, ends at its limit).
 // FakeHC only.
 @MainActor func checksDimSuggestion() async throws {
     // A first paint as Claude Code 2.1.322 gives it (spike 11-12, redacted): rule, box row, rule, footer; the cursor
@@ -13,7 +13,8 @@ import Foundation
         Data("\u{1b}[2J\u{1b}[1;1H● Done.\u{1b}[3;1H\u{1b}[38;2;136;136;136m\(rule)\u{1b}[0m\u{1b}[4;1H\(row)\u{1b}[5;1H\(rule)\u{1b}[6;3H\u{1b}[2m? for shortcuts\u{1b}[0m\u{1b}[4;\(col)H".utf8)
     }
     let dim = "❯\u{a0}\u{1b}[0m\u{1b}[2m/clear\u{1b}[0m", typed = "❯\u{a0}\u{1b}[0m\u{1b}[38;2;177;185;249m/clear\u{1b}[0m"
-    let s = AgentBox.suggestionInPaint
+    // `text`: the box's rows on the screen, one per line.
+    func s(_ paint: Data, _ text: String) -> Bool { AgentBox.suggestionInPaint(paint, text: text.components(separatedBy: "\n")) }
     check(s(paint(dim, 3), "/clear"), "dim: dim, cursor at the box start: a suggestion")
     check(!s(paint(typed, 9), "/clear"), "dim: typed: a colour, cursor after it")
     check(!s(paint(typed, 3), "/clear"), "dim: not dim, wherever the cursor is")
@@ -39,10 +40,28 @@ import Foundation
     check(!s(paint(dim, 3) + Data("\u{1b}[4;2H\u{1b}[99999C".utf8), "/clear"), "dim: a move past any screen is doubt")
 
     func screen(_ row: String) -> String { "● Done.\n\n\(rule)\n\(row)\n\(rule)\n  ~/proj\n" }
-    check(AgentBox.claudeSlashRow(screen("❯\u{a0}/clear")) == "/clear", "dim: the box's one \"/\" row")
-    check(AgentBox.claudeSlashRow(screen("❯\u{a0}run the tests")) == nil, "dim: a row without \"/\": none")
-    check(AgentBox.claudeSlashRow(screen("❯\u{a0}/clear\n  more")) == nil, "dim: two rows: none")
-    check(AgentBox.claudeSlashRow(screen("❯\u{a0}")) == nil, "dim: an empty box: none")
+    check(AgentBox.claudeText(screen("❯\u{a0}/clear")) == ["/clear"], "dim: the box's one \"/\" row")
+    check(AgentBox.claudeText(screen("❯\u{a0}run the tests")) == ["run the tests"], "dim: a row without \"/\"")
+    check(AgentBox.claudeText(screen("❯\u{a0}run the\n  tests")) == ["run the", "tests"], "dim: a wrapped text")
+    check(AgentBox.claudeText(screen("❯\u{a0}")) == nil, "dim: an empty box: none")
+    check(AgentBox.claudeText(screen(" Do you want to proceed?\n ❯ 1. Yes")) == nil, "dim: a dialog: none")
+
+    // Issue #79: any text, not only "/…": the same characters typed or suggested, on one row or wrapped.
+    func d(_ t: String) -> String { "\u{1b}[2m\(t)\u{1b}[0m" }
+    check(s(paint("❯\u{a0}\u{1b}[0m" + d("run the tests"), 3), "run the tests"), "dim: any suggestion")
+    check(!s(paint("❯\u{a0}run the tests", 16), "run the tests"), "dim: typed, in the default colour")
+    check(!s(paint("❯\u{a0}run" + d(" the tests"), 6), "run the tests"), "dim: typed, with a dim completion after it")
+    check(s(paint("❯\u{a0}" + d("run\u{1b}[1Cthe\u{1b}[1Ctests"), 3), "run the tests"), "dim: spaces jumped over")
+    check(s(paint("❯\u{a0}" + d("跑測試\u{1b}[4;10H再說"), 3), "跑測試 再說"), "dim: wide characters")
+    // Wrapped: the box's second row stands where `paint` has the lower rule.
+    func two(_ a: String, _ b: String, _ at: String) -> Data { paint(a, 3) + Data("\u{1b}[5;1H\u{1b}[2K  \(b)\u{1b}[6;1H\(rule)\u{1b}[\(at)H".utf8) }
+    let first = "❯\u{a0}" + d("run the"), wrapped = "run the\ntests"
+    check(s(two(first, d("tests"), "4;3"), wrapped), "dim: a wrapped suggestion")
+    check(!s(two("❯\u{a0}run the", "tests", "5;8"), wrapped), "dim: a wrapped draft")
+    check(!s(two("❯\u{a0}run the", "tests", "4;3"), wrapped), "dim: a wrapped draft, the cursor moved to its start")
+    check(!s(two(first, "tests", "4;3"), wrapped), "dim: the second row not dim")
+    check(!s(two(first, d("lints"), "4;3"), wrapped), "dim: the second row reads other text")
+    check(!s(paint(first, 3), wrapped), "dim: the second row is not in the paint")
 
     // MARK: hc/observe.rs: the look over hc only watches, detaches at once and keeps to its limit.
     let fake = FakeHC(path: fakeHCPath())

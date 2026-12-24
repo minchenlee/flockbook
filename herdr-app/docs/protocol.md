@@ -907,9 +907,9 @@ grok. Read from files only; no key goes to the agent. Another agent: `commands` 
 `send` reads the screen right before it types. Where it finds the agent's input box and the box has text, it sends
 nothing (`box_not_empty`). The box per agent (queue.rs `box_has_text`): Claude Code, the rows after "❯" between the
 last two rules (its placeholder `Try "…"` or "Press up to edit queued messages" counts as empty; with prompt
-suggestions on, its default, a suggested prompt stands dim in the empty box and the screen's text has no dim, so only
-a box that starts with "/" counts as text: `"promptSuggestionEnabled": false` in `~/.claude/settings.json` reads
-any text); Codex, the last
+suggestions on, its default, a suggested prompt stands dim in the empty box and the screen's text has no dim, so
+`send` looks once at the terminal's first paint, watch only: the same text, all dim, with the cursor at the box's
+start is a suggestion and counts as empty; typed text, or no clear answer in 0.5 s, counts as text); Codex, the last
 "›" row ("Ask Codex to do anything" is empty); pi, the rows between the last two rules; agy, "> " between the last
 two rules (a mode's note "… (shift+tab to cycle)" is empty); Grok Build, "│ ❯" inside the last "╭ … ╰" box. Another
 agent, a screen it cannot read, or a screen where the box is not found (a dialog, a menu): it sends as before, so a

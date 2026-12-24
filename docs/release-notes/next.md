@@ -9,4 +9,6 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 
+- Chat (Herdr app and Mac app, Claude Code): a message is no longer joined to a half-typed draft in the terminal. The send is held back with "The agent's box has text in it" and the draft stays, also with prompt suggestions on (Claude Code's default). A dim suggestion still does not stop a send. On the Mac this needs a terminal on the hc backend; in herdr's own terminals a draft that does not start with "/" is still joined while prompt suggestions are on. (#79)
+
 ### ⚙️ Changes
