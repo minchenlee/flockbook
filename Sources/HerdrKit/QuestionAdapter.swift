@@ -127,13 +127,14 @@ public enum QuestionAdapter {
     /// Codex's own last picker row; picking it with notes is how free text is given.
     static let codexOtherLabel = "None of the above"
 
-    /// Text that is on screen only while the agent's question picker is open.
+    /// Text that is on screen only while the agent's question picker is open (Claude: the older one; `askScreen` knows
+    /// the newer).
     public static func markers(agent: String) -> [String] {
         switch agent {
         case "codex": ["enter to submit"]
         case "grok": ["Shift+x:dismiss"]
         case "agy": ["esc Skip"]
-        default: ["Chat about this", "Review your answers"]
+        default: ["Chat about this", olderReview]
         }
     }
 
@@ -179,6 +180,7 @@ public enum QuestionAdapter {
     /// down (agy too), Grok from the top of its "┃" block down. Text above it (the user's own prompt often repeats the
     /// question) must not count. Nil = no picker.
     public static func pickerRegion(agent: String, screen: String) -> String? {
+        if agent == "claude", let a = askScreen(screen) { return flat(a.all.joined(separator: "\n")) }
         let lines = screen.components(separatedBy: "\n")
         let start: Int?
         if agent == "grok" {
@@ -351,9 +353,10 @@ public enum QuestionAdapter {
         q.questions.indices.contains { shows(q, question: $0, screen: screen) }
     }
 
-    /// Claude's review screen of `q`, verifying exact rendering and unique answer mapping (`claudeReviewExact`).
+    /// Claude's review screen of `q`, verifying exact rendering and unique answer mapping (`claudeReviewExact`,
+    /// `askReviewExact`).
     public static func showsReview(_ q: QuestionRequest, screen: String, answers: [QuestionAnswer]? = nil) -> Bool {
-        if q.agent == "claude" { return answers.map { claudeReviewExact(q, answers: $0, screen: screen) } ?? false }
+        if q.agent == "claude" { return answers.map { claudeReviewExact(q, answers: $0, screen: screen) || askReviewExact(q, answers: $0, screen: screen) } ?? false }
         guard let region = pickerRegion(agent: q.agent, screen: screen), region.contains("Review your answers") else { return false }
         return q.headers.allSatisfy { region.contains($0) } && q.questions.allSatisfy { pickerHas(agent: q.agent, screen: screen, flat($0.text)) }
     }
@@ -381,8 +384,9 @@ public enum QuestionAdapter {
         return pickerRegion(agent: agent, screen: unbarred.joined(separator: "\n"))?.contains(s) == true
     }
 
-    /// The key sequence for a picker question. Throws `.unsupported` before anything is sent.
-    public static func steps(for q: QuestionRequest, answers: [QuestionAnswer]) throws -> [Step] {
+    /// The key sequence for a picker question. Throws `.unsupported` before anything is sent. `screen`: the picker as
+    /// shown; Claude's newer picker takes other keys at the end (nil: the older one's keys).
+    public static func steps(for q: QuestionRequest, answers: [QuestionAnswer], screen: String? = nil) throws -> [Step] {
         guard answers.count == q.questions.count else { throw Failure.unsupported("\(answers.count) answers for \(q.questions.count) questions") }
         for (k, a) in answers.enumerated() {
             let n = q.questions[k].options.count
@@ -392,7 +396,7 @@ public enum QuestionAdapter {
             // A control key in the text (Tab closes Codex's notes) would act between two gated keys.
             if other.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) { throw Failure.unsupported("question \(k + 1): a control character in the text") }
             // The empty field shows these: the gate could not tell the answer from no answer.
-            if ["Add notes", "Type something.", "Type something"].contains(flat(other)) { throw Failure.unsupported("question \(k + 1): this text is the field's placeholder") }
+            if ["Add notes", "Type something.", "Type something", askPlaceholder].contains(flat(other)) { throw Failure.unsupported("question \(k + 1): this text is the field's placeholder") }
             if a.picks.isEmpty && other.isEmpty { throw Failure.unsupported("question \(k + 1): no answer") }
             if !q.questions[k].multiSelect && a.picks.count > 1 { throw Failure.unsupported("question \(k + 1): one choice only") }
         }
@@ -400,7 +404,7 @@ public enum QuestionAdapter {
         case "codex": return try codexSteps(q, answers)
         case "grok": return try grokSteps(q, answers)
         case "agy": return try agySteps(q, answers)
-        default: return claudeSteps(q, answers)
+        default: return claudeSteps(q, answers, ask: screen.map { askScreen($0) != nil } ?? false)
         }
     }
 
@@ -412,7 +416,8 @@ public enum QuestionAdapter {
     /// Claude Code 2.1.296. Single choice: digit picks and moves on ("Other" = digit n+1, text, Enter).
     /// multiSelect: digits toggle; "Other" = digit n+1, Down to the row, text, Tab, Enter; without it Tab moves on.
     /// After the last question of a multi-question or multiSelect card: review screen, `1` submits.
-    static func claudeSteps(_ q: QuestionRequest, _ answers: [QuestionAnswer]) -> [Step] {
+    /// `ask` (the newer picker): one multiSelect question alone has no review; Tab goes to its Submit, Enter sends it.
+    static func claudeSteps(_ q: QuestionRequest, _ answers: [QuestionAnswer], ask: Bool = false) -> [Step] {
         var out: [Step] = []
         for (k, question) in q.questions.enumerated() {
             let a = answers[k], n = question.options.count
@@ -429,8 +434,11 @@ public enum QuestionAdapter {
             }
             if k + 1 < q.questions.count { out.append(.waitFor(needle(q.questions[k + 1]))) }
         }
-        if q.questions.count > 1 || q.questions.last?.multiSelect == true {
-            out += [.waitFor("Review your answers"), .text("1")]
+        let multi = q.questions.last?.multiSelect == true
+        if ask, q.questions.count == 1 {
+            if multi, otherText(answers[0]) == nil { out.append(.keys(["Enter"])) }
+        } else if q.questions.count > 1 || multi {
+            out += [.waitFor(ask ? askReview : olderReview), .text("1")]
         }
         return out
     }
@@ -555,18 +563,28 @@ extension QuestionAdapter {
     /// `claudeScreen` plus `typed`: text typed into the "Other" row. 2.1.296 always shows that row as the last
     /// numbered row before the line above "Chat about this": "Type something." (multiSelect "Type something") when
     /// empty, else the typed text. It is never an option. No such line: nil (not a layout this reads).
+    /// The newer picker (`askScreen`) has the row last of all, "Type something else" when empty.
     static func claudeParse(_ screen: String) -> (headers: [String], question: QuestionRequest.Question, typed: String?, otherFocused: Bool, submitFocused: Bool, focusMarks: Int)? {
-        let lines = screen.components(separatedBy: "\n")
-        guard let end = lines.lastIndex(where: { $0.contains("Chat about this") }) else { return nil }
-        let isBar: (String) -> Bool = { l in
-            let t = l.trimmingCharacters(in: .whitespaces)
-            return t.hasPrefix("☐") || t.hasPrefix("☒") || t.hasPrefix("✔") || t.hasPrefix("←")
+        let ask = askScreen(screen)
+        let headers: [String], body: [String]
+        if let ask {
+            guard let h = ask.headers else { return nil }
+            headers = h; body = ask.body
+        } else {
+            let lines = screen.components(separatedBy: "\n")
+            guard let end = lines.lastIndex(where: { $0.contains("Chat about this") }) else { return nil }
+            let isBar: (String) -> Bool = { l in
+                let t = l.trimmingCharacters(in: .whitespaces)
+                return t.hasPrefix("☐") || t.hasPrefix("☒") || t.hasPrefix("✔") || t.hasPrefix("←")
+            }
+            guard let bar = lines[..<end].lastIndex(where: isBar) else { return nil }
+            headers = lines[bar].split(whereSeparator: { "☐☒✔←→".contains($0) })
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "Submit" }
+            body = Array(lines[(bar + 1)..<end])
         }
-        guard let bar = lines[..<end].lastIndex(where: isBar) else { return nil }
-        let headers = lines[bar].split(whereSeparator: { "☐☒✔←→".contains($0) })
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "Submit" }
+        let isButton: (String) -> Bool = { $0 == "Submit" || ask != nil && $0 == "Next" }
         let optRe = /^(\s*(?:❯\s*)?)(\d+)\.\s+(\[[ ✔]\]\s+)?(.*)$/
-        var text: [String] = [], options: [QuestionRequest.Option] = [], multi = false, inOptions = false, closed = false, lastRaw = "", lastFocused = false, submitFocused = false
+        var text: [String] = [], options: [QuestionRequest.Option] = [], multi = false, inOptions = false, closed = ask != nil, lastRaw = "", lastFocused = false, submitFocused = false
         // The Submit control (multiSelect) is the line right after the last row and right before the separator;
         // the same text anywhere else is option text. `sinceRow`: lines with text since the last numbered row.
         // Rows: after the two-column focus slot ("❯ "), their number in the column of row 1, numbered 1, 2, 3…; a
@@ -575,18 +593,18 @@ extension QuestionAdapter {
         // know where the focus is (focusMarks 0: no key).
         var marks = 0, sinceRow = 0, rowColumn: Int?, strayMark = false
         // A wrapped label: each row's width, the first word of its next line, and the separator's width.
-        var rowWidths: [Int] = [], nextWords: [Int?] = [], lineWidth = 0
+        var rowWidths: [Int] = [], nextWords: [Int?] = [], lineWidth = ask?.width ?? 0
         let endWidth: (String) -> Int = { l in
             var s = Substring(l)
             while let c = s.last, c.isWhitespace { s = s.dropLast() }
             return displayWidth(String(s))
         }
-        for l in lines[(bar + 1)..<end] {
+        for l in body {
             let t = l.trimmingCharacters(in: .whitespaces)
-            if t.hasPrefix("──") { closed = true; lineWidth = endWidth(l); break }
+            if ask == nil, t.hasPrefix("──") { closed = true; lineWidth = endWidth(l); break }
             let marked = t.hasPrefix("❯")
             if !t.isEmpty, submitFocused { submitFocused = false; strayMark = true; sinceRow += 1 }   // that was not Submit
-            if inOptions, sinceRow == 0, marked, t.dropFirst().trimmingCharacters(in: .whitespaces) == "Submit" { submitFocused = true; marks += 1; continue }
+            if inOptions, sinceRow == 0, marked, isButton(t.dropFirst().trimmingCharacters(in: .whitespaces)) { submitFocused = true; marks += 1; continue }
             if let m = l.wholeMatch(of: optRe), rowColumn == nil ? m.2 == "1" && m.1.count >= 2 : m.1.count == rowColumn {
                 if rowColumn == nil { rowColumn = m.1.count }
                 // A gap or a repeated number: the rows are not what they seem, so no picker is read.
@@ -618,12 +636,15 @@ extension QuestionAdapter {
         // has it and the text without it reaches `quoteMin`; a short text's own "│" stays.
         if !text.isEmpty && text.allSatisfy({ $0.hasPrefix("│") }) {
             let unquoted = text.map { String($0.dropFirst()).trimmingCharacters(in: .whitespaces) }
-            if displayWidth(unquoted.joined(separator: " ")) >= quoteMin { text = unquoted }
+            // The newer picker quotes any question that wraps.
+            if ask != nil && text.count > 1 || displayWidth(unquoted.joined(separator: " ")) >= quoteMin { text = unquoted }
         }
         // The last row is the "Other" row.
         guard closed, options.popLast() != nil else { return nil }
+        // The newer review screen has rows too, but only these two.
+        if ask != nil, options.count == 1, options[0].label == "Submit answers", lastRaw == "Cancel" { return nil }
         // The Other row keeps its raw text: "(Recommended)" there is typed text, not a mark.
-        let typed: String? = lastRaw == "Type something." || lastRaw == "Type something" ? nil : lastRaw
+        let typed: String? = (ask != nil ? [askPlaceholder] : ["Type something.", "Type something"]).contains(lastRaw) ? nil : lastRaw
         guard !options.isEmpty, !text.isEmpty else { return nil }
         let q = text.joined(separator: " ")
         // A row is cut when its next line's first word would have fit on it (2 columns to spare): word wrap moved it.
@@ -661,7 +682,7 @@ extension PaneScreen {
             try await send(text: QuestionAdapter.messageText(for: q, answers: answers), to: paneId)   // the composer path: text + Enter
             return
         }
-        let steps = try QuestionAdapter.steps(for: q, answers: answers)
+        _ = try QuestionAdapter.steps(for: q, answers: answers)   // an answer that cannot be given: refused before the screen is read
         // Typed answers go key by key: refused before any key when the backend cannot type one of their characters.
         if let bad = answers.compactMap(QuestionAdapter.otherText).first(where: { !canType($0) }) {
             let shown = String(Set(bad.filter { !canType(String($0)) }).sorted())
@@ -676,6 +697,8 @@ extension PaneScreen {
             throw QuestionAdapter.Failure.unsupported(QuestionAdapter.reviewBlockedWhy)
         }
         let screen = try await visibleText(paneId: paneId)
+        let steps = try QuestionAdapter.steps(for: q, answers: answers, screen: screen)
+        let ask = q.agent == "claude" && QuestionAdapter.askScreen(screen) != nil
         if !QuestionAdapter.screenShows(q, screen: screen) {
             // Claude: the user may have moved the picker to a later question of THIS request; go back to question 1.
             guard q.agent == "claude", q.questions.count > 1, let shown = QuestionAdapter.claudeScreen(screen)?.question,
@@ -723,11 +746,13 @@ extension PaneScreen {
                 try await gatedKeys(k, gate: gate, paneId: paneId, screen: same)
                 let multiOther = q.agent == "claude" && otherOpen && q.questions.indices.contains(at) && q.questions[at].multiSelect
                 if multiOther, !typedIn, k.allSatisfy({ $0 == "Down" }) { focus = .other }   // now on the row
-                if multiOther, typedIn, k == ["Tab"] { focus = .submit }
+                // The newer picker: Tab goes to the button without an own answer too (one question; with more, it
+                // moves on, and the next step starts over).
+                if multiOther && typedIn || ask && multi, k == ["Tab"] { focus = .submit }
                 // Codex: Tab on "None of the above" opens its notes, empty.
                 if q.agent == "codex", k.last == "Tab", answers.indices.contains(at), QuestionAdapter.otherText(answers[at]) != nil { otherOpen = true; shown = "" }
             case .waitFor(let s):
-                if s == "Review your answers" { review = true } else { at += 1 }
+                if s == QuestionAdapter.olderReview || s == QuestionAdapter.askReview { review = true } else { at += 1 }
                 otherOpen = false; typedIn = false; shown = nil; focus = .auto; row = nil; checked = []
                 guard try await waitScreen(paneId: paneId, timeout: 3, { QuestionAdapter.pickerHas(agent: q.agent, screen: $0, s) }) else {
                     throw QuestionAdapter.Failure.stuck(s)

@@ -532,14 +532,16 @@ fn wait_screen(actions: &dyn PaneActions, pane: &str, timeout: Duration, ok: imp
 /// delivery): checks the picker shows the first question (else nothing is sent), sends each step waiting for the next
 /// question, then checks the picker is gone.
 pub fn answer_question(actions: &dyn PaneActions, pane: &str, q: &QuestionRequest, answers: &[QuestionAnswer]) -> Result<(), String> {
-    let steps = question::steps(q, answers).map_err(|e| match e {
+    let refused = |e| match e {
         HerdrError::Question(f) => problem_text(&f),
         e => e.to_string(),
-    })?;
+    };
+    question::steps(q, answers).map_err(refused)?;
     let screen = actions.read_screen(pane)?;
     if !question::screen_shows(q, &screen) {
         return Err(problem_text(&Failure::NotOnScreen));
     }
+    let steps = question::steps_on(q, answers, &screen).map_err(refused)?;
     let pace = actions.pacing();
     for step in &steps {
         match step {
