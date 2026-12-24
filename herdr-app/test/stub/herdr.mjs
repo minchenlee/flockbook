@@ -3,7 +3,7 @@ export const fake = { places: {}, spaces: [], agents: [], panes: [], focused: nu
   layout: null, window: { platform: "macos", titlebar: "none", buttons: false, maximized: false, fullscreen: false, active: true }, settings: { zoom: 1 } };
 export const log = { run: [], exec: [], notify: [], shared: [], overlays: [], shown: [], order: [], writes: [] };
 export function reset() { Object.assign(fake, { terminals: [], places: {}, props: {}, spaces: [], agents: [], panes: [], focused: null, shared: {}, exec: null, layout: null, readText: null, writeText: null }); for (const k of Object.keys(log)) log[k] = []; }
-export const theme = () => new Proxy({}, { get: (_t, k) => (typeof k === "string" ? `#${k}` : undefined) });
+export const theme = () => new Proxy(fake.theme ?? {}, { get: (t, k) => t[k] ?? (typeof k === "string" ? "#" + k : undefined) });
 export const spaces = () => fake.spaces;
 export const agents = () => fake.agents;
 export const panes = () => fake.panes;

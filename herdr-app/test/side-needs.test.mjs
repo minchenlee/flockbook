@@ -125,6 +125,24 @@ test("show nested live helpers once, peek a remote helper and follow a kept chil
   assert.equal(byId(view.render(cx), "side-agent-ghost/t3"), null);
 });
 
+test("active initials and outlines follow the theme while idle initials stay muted", (t) => {
+  t.after(() => { delete fake.theme; });
+  fake.shared["flockbook.config"] = { file: { highlight_workspaces: "on", expandable_workspaces: "on" } };
+  const cx = fakeCx(), view = new SideView(cx);
+  for (const [background, foreground, ink] of [
+    ["#ffffff", "#111111", "#000000"], ["#ececec", "#1d1d1f", "#000000"], ["#202020", "#eeeeee", "#ffffff"],
+  ]) {
+    fake.theme = { background, foreground, raised: background };
+    const el = view.render(cx);
+    const active = byId(el, "agents-toggle-sp1")._a;
+    const idle = byId(el, "agents-toggle-sp2")._a;
+    assert.equal(active.border_color, ink);
+    assert.equal(active.text_color, ink);
+    assert.equal(idle.border_color, undefined);
+    assert.equal(idle.text_color, "#muted");
+  }
+});
+
 test("highlighting works independently of expansion and includes live helpers", () => {
   const cx = fakeCx(), view = new SideView(cx);
   const header = () => byId(view.render(cx), "space-sp1");
