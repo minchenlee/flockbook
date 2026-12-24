@@ -5,6 +5,8 @@ One short line: what this release is about.
 
 ### ✨ New
 
+- In the Herdr app, open Flockbook settings and choose Sidebar to fit more workspaces, expand their agent lists, or highlight spaces where agents are working.
+
 ### 🔒 Security
 
 ### 🐛 Bug Fixes
