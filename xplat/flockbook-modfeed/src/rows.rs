@@ -12,7 +12,7 @@ pub struct FeedRow {
     /// Always "row".
     #[serde(rename = "type")]
     pub kind_tag: &'static str,
-    /// "user", "assistant", "tools", "perm", "question", "status", "sep", "footer".
+    /// "user", "shell", "assistant", "tools", "perm", "question", "status", "sep", "footer".
     pub k: String,
     /// Stable across reads of the same log.
     pub id: String,
@@ -324,6 +324,10 @@ pub fn row(it: &ConversationItem) -> FeedRow {
             r.links = (!links.is_empty()).then_some(links);
             r.text = Some(text);
         }
+        ItemKind::ShellCommand(command) => {
+            r.k = "shell".into();
+            r.text = Some(cut(command, TEXT_CAP));
+        }
         ItemKind::Status(s) => r.text = Some(s.clone()),
         ItemKind::ToolChips(chips) => {
             r.k = "tools".into();
@@ -392,9 +396,9 @@ pub fn rows<Tz: TimeZone>(items: &[ConversationItem], now: &Date, tz: &Tz) -> Ve
         out.push(FeedRow::new("footer", &format!("f-{}", last.id), Some(parts.join(" · ")), None));
     };
     for it in merged(items) {
-        if matches!(it.kind, ItemKind::UserText(_)) {
+        if matches!(it.kind, ItemKind::UserText(_) | ItemKind::ShellCommand(_)) {
             close_turn(&mut out, turn_has_reply, turn_end, turn_start, turn_tools, &prev_row);
-            turn_start = it.timestamp.map(date);
+            turn_start = if matches!(it.kind, ItemKind::UserText(_)) { it.timestamp.map(date) } else { None };
             turn_tools = 0;
             turn_has_reply = false;
             turn_end = None;

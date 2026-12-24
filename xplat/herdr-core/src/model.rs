@@ -287,6 +287,8 @@ pub struct QuestionAnswer {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemKind {
     UserText(String),
+    /// A command entered directly at the agent's shell prompt, not a chat turn.
+    ShellCommand(String),
     AssistantText(String),
     ToolChips(Vec<ToolChip>),
     PermissionRequest(PermissionRequest),

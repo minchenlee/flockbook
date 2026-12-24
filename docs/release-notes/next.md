@@ -9,4 +9,6 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 
+- Flockbook for the Herdr app now shows commands you entered with Claude Code’s `!` shortcut in chat history.
+
 ### ⚙️ Changes

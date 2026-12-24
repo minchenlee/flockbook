@@ -366,8 +366,13 @@ A note from another agent is a message that is one `<hc from="t2 docs-worker">â€
 types it. Its `user` row has `from` (the sender as hc wrote it: the terminal, then the name when it has one; `""`
 without one) and `text` without the tag. A mod that does not know `from` shows the text as a bubble.
 
+A `shell` row contains a command the user entered with Claude Code's `!` shortcut.
+Its `text` is the literal command without the shortcut prefix. Render it as selectable
+code. The row carries no execution request, exit status, stdout or stderr.
+
 ```json
 {"id":"u1","k":"user","text":"Fix the login bug","ts":1793670000000,"type":"row"}
+{"id":"cmd-0","k":"shell","text":"git status","ts":1793670000500,"type":"row"}
 {"from":"t2 docs-worker","id":"u2","k":"user","text":"Done: notes updated.","ts":1793670001000,"type":"row"}
 {"id":"a1","k":"assistant","text":"Looking at it now.","ts":1793670005000,"type":"row"}
 {"chips":[{"calls":[{"done":true,"error":false,"name":"Bash","output":"ok","summary":"swift test"}],"symbol":"terminal","text":"Ran a command"}],"id":"a1-t3","k":"tools","ts":1793670006000,"type":"row"}
