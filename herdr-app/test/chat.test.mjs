@@ -43,6 +43,23 @@ test("user shell history is literal, selectable, sized for wrapping and copy-onl
   assert.deepEqual(log.overlays.at(-1).props.items, [{label:"Copy command", act:"copy", args:{text}}]);
 });
 
+test("resizing a zoomed chat keeps the reading column centered and only wraps earlier in narrow panes", () => {
+  const view = new ChatView(fakeCx());
+  const original = fake.settings;
+  try {
+    for (const zoom of [0.8, 1, 1.2, 1.5]) {
+      fake.settings = { ...original, zoom };
+      for (const [width, expected] of [[600, 552], [808, 760], [1280, 760], [2400, 760], [700, 652]]) {
+        view.width = width * zoom;
+        const row = view.item({ row: asst("a", "Resize test"), h: 48 }, {});
+        assert.equal(row._a.pl, row._a.pr);
+        assert.equal(width - row._a.pl - row._a.pr, expected);
+        assert.equal(view.colWidth(), expected);
+      }
+    }
+  } finally { fake.settings = original; }
+});
+
 test("parseAnswer splits header, end, error and the lines between", () => {
   const a = parseAnswer(jl(header, logLine("c1"), { type: "error", code: "read", message: "x" }, end).stdout + "not json\n");
   assert.equal(a.header.protocol, 1); assert.equal(a.end.ok, true); assert.equal(a.error.code, "read");

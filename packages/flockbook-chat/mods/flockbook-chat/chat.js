@@ -11,7 +11,7 @@ import * as sidecar from "./sidecar.js";
 import { emptyFeed, applyFeed, applyOlder, olderFrom, newerFrom, applyNewer, closeWindow, liveRows } from "./feedstate.js";
 import { FindBar } from "./findbar.js";
 import { notify } from "herdr";
-import { GUTTER, columnWidth, rowHeight, textY, pictureBox } from "./estimate.js";
+import { rowHeight, textY, pictureBox } from "./estimate.js";
 import { PictureLoader, showsPictures, stripLayout, stripHit, drawable } from "./pictures.js";
 import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWidth, bubbleTextWidth, CHIP_H, CHIP_PAD_Y, CHIP_GAP, OPEN_INDENT,
   CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H, PIC_W, PIC_MAX } from "./metrics.js";
@@ -405,9 +405,11 @@ export class ChatView {
   }
 
   // The same with the Resources window open or closed (resources.js readingLayout).
-  colWidth() { return readingLayout(this.width).width; }
+  // on_size_change reports window pixels. Layout and hit testing use unzoomed units.
+  column() { return readingLayout(this.width / appZoom()); }
+  colWidth() { return this.column().width; }
   // The space left and right of the reading column (list rows, the find bar).
-  columnPad() { return Math.max(GUTTER, Math.floor((this.width - readingLayout(this.width).width) / 2)); }
+  columnPad() { return this.column().left; }
 
   height(row) {
     const w = this.colWidth(), open = this.open.has(row.id), k = textScale(), zoom = appZoom();
@@ -524,7 +526,7 @@ export class ChatView {
 
   // The picture at a press in a row's box (x, y in px against it, zoom taken off): { i } or { more: true }, or null.
   pictureAt(row, x, y) {
-    const pad = Math.max(GUTTER, Math.floor((this.width - this.colWidth()) / 2));
+    const pad = this.columnPad();
     const b = pictureBox(row, this.colWidth(), this.open.has(row.id), textScale(), appZoom());
     return b ? stripHit(b.layout, x - pad - b.x, y - b.y) : null;
   }

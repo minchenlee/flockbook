@@ -13,5 +13,6 @@ One short line: what this release is about.
 - Flockbook for the Herdr app now shows commands you entered with Claude Code’s `!` shortcut in chat history.
 - Chat (Herdr app and Mac app, Claude Code): a message is no longer joined to a half-typed draft in the terminal. The send is held back with "The agent's box has text in it" and the draft stays, also with prompt suggestions on (Claude Code's default). A dim suggestion still does not stop a send. On the Mac this needs a terminal on the hc backend; in herdr's own terminals a draft that does not start with "/" is still joined while prompt suggestions are on. (#79)
 - Herdr mod and Flockbook for Mac: questions from newer Claude Code versions (tried on 2.1.330, 2.1.354 and 2.1.358) can be answered from the card again. Before, the card said "the question is not on screen", or stopped at the last step.
+- In Herdr Desktop, widening a zoomed window keeps the chat column centered and prevents messages from wrapping sooner.
 
 ### ⚙️ Changes
