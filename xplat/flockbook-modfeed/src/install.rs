@@ -563,11 +563,8 @@ pub fn run(args: &[String]) -> i32 {
         let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "flockbook-modfeed".into());
         println!("The helper flockbook-modfeed is not installed; the chat stays empty without it.");
         println!("This program is one: run this again with --helper {me}");
-        if cfg!(windows) {
-            println!("or get it from {RELEASES} (flockbook-modfeed-x86_64-pc-windows-msvc.exe).");
-        } else {
-            println!("or get it from {RELEASES} (Flockbook-herdr-mod-<version>.zip, bin/flockbook-modfeed).");
-        }
+        let asset = if cfg!(windows) { "flockbook-modfeed-x86_64-pc-windows-msvc.exe" } else { "Flockbook-herdr-mod-<version>.zip, bin/flockbook-modfeed" };
+        println!("or get it from {RELEASES} ({asset}).");
     }
 
     let _ = std::io::stdout().flush();
