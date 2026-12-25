@@ -340,7 +340,8 @@ older part's items are never new (no dot, no badge). No log: "Can't find this ch
   - `flockbook-modfeed`, a helper program at `<herdr-app home>/flockbook/bin/flockbook-modfeed`
     (make it executable). The gallery copies only `layouts/` and `mods/`, so get the helper on its
     own: the release's one-line install
-    (`curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh`)
+    (`curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh`; on Windows
+    `powershell -c "irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex"`)
     or the zip's `./install.sh` puts it there. The zip `Flockbook-herdr-mod-<version>.zip` at
     <https://github.com/minchenlee/flockbook/releases> has it for macOS (`bin/`, signed universal) and
     Linux (`remote/<target>/`); or build it from that repo with

@@ -9,6 +9,7 @@ import { setting, setSetting } from "./config.js";
 import { icon } from "./state.js";
 import { fill, on as onColor } from "./ui.js";
 import { MOD } from "./modname.js";
+import { installCommand } from "./install.js";
 
 export const KEY_QUOTA = "flockbook.quota";        // { on, by: { agent: quota line }, got }: `got` is when it came (ms)
 const KEY_AT = "flockbook.quota.at";               // when a copy of this mod last asked (ms): the copies take turns
@@ -339,10 +340,9 @@ export class QuotaCard {
 }
 
 // The card with no account: the helper has no `quota` (none there, or one too old), or it found no account.
-const INSTALL = "curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh";
 export function emptyText() {
   const p = sidecar.helperProblem();
-  if (p && p !== "protocol") return `Install the Flockbook helper to see usage here: ${INSTALL}${ALONE ? " -s -- --helper-only" : ""}`;
+  if (p && p !== "protocol") return `Install the Flockbook helper to see usage here: ${installCommand()}`;
   if (p === "protocol" || shared(KEY_QUOTA)?.on === false) return "The Flockbook helper is too old to read usage. Update it to see it here.";
   return "No Claude Code or Codex account was found on this computer.";
 }

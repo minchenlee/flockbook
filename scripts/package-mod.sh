@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # dist/Flockbook-herdr-mod-<VERSION>.zip: the Herdr app layout, mod, themes, keys and install script
 # from herdr-app/, the Rust flockbook-modfeed (the mod's helper) for this Mac in bin/, and the helper
-# for every platform in remote/<target>/ with remote/SHA256SUMS. Also the one-line install's assets:
-# dist/install.sh and dist/flockbook-modfeed-<target>.
+# for every macOS and Linux platform in remote/<target>/ with remote/SHA256SUMS. Also the one-line installs'
+# assets: dist/install.sh, dist/install.ps1 (Windows) and dist/flockbook-modfeed-<target>.
 #   VERSION=0.7.0 HELPERS=<folder> scripts/package-mod.sh
 # HELPERS holds <target>/flockbook-modfeed for universal-apple-darwin, x86_64-unknown-linux-musl and
-# aarch64-unknown-linux-musl (the helpers workflow builds them). Without HELPERS it builds the macOS
-# one here (cargo, both Apple targets) and ships only that.
+# aarch64-unknown-linux-musl, and x86_64-pc-windows-msvc/flockbook-modfeed.exe (the helpers workflow builds them).
+# Without HELPERS it builds the macOS one here (cargo, both Apple targets) and ships only that.
 # Signing (the macOS helper): ad-hoc by default. With SIGN_ID set: Developer ID, hardened runtime,
 # timestamp. Notarization: with NOTARIZE=1 and APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, the zip goes
 # to Apple's notary service. A bare executable cannot be stapled; Gatekeeper checks the ticket online.
@@ -65,6 +65,12 @@ for d in "$STAGE/remote"/*/; do
   cp "$d/flockbook-modfeed" "dist/flockbook-modfeed-$t"
 done
 cp scripts/install-from-release.sh dist/install.sh
+# Windows installs in one line only: its helper is an asset, not in the zip.
+WIN=x86_64-pc-windows-msvc
+if [ -f "$HELPERS/$WIN/flockbook-modfeed.exe" ]; then
+  cp "$HELPERS/$WIN/flockbook-modfeed.exe" "dist/flockbook-modfeed-$WIN.exe"
+  cp scripts/install-from-release.ps1 dist/install.ps1
+fi
 
 ditto -c -k --norsrc --noextattr --keepParent "$STAGE" "$ZIP"
 if [ "${NOTARIZE:-0}" = 1 ]; then

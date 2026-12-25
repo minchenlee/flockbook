@@ -193,6 +193,7 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `universal-a
 {"command":"curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh","current":"0.8.0","latest":"0.9.0","state":"newer","type":"update"}
 ```
 
+`command`: the one-line install for the helper's system (`install.ps1` on Windows).
 `state`: `newer` (show the line), `current`, `dismissed` (`--dismiss` hid that version), `off` (config.json
 `check_updates: false`; nothing asked), `unknown` (the sidecar has no release version: built from source; nothing
 asked), `no-home`, or `error` (no answer yet, for example offline). Only `newer` shows anything. It asks

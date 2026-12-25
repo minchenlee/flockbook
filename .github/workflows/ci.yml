@@ -78,7 +78,7 @@ jobs:
                 --jq '.files[] | .filename, (.previous_filename // empty)'); then
               n=$(printf '%s\n' "$files" | grep -c . || true)
               app_files=$(printf '%s\n' "$files" | grep -E '^(Sources/|Tests/|web/|Package\.(swift|resolved)$|scripts/|\.github/workflows/ci\.yml$)' \
-                | grep -Ev '^scripts/(helper-release\.mjs|known-files\.mjs|package-mod\.sh|install-from-release\.sh)$' || true)
+                | grep -Ev '^scripts/(helper-release\.mjs|known-files\.mjs|package-mod\.sh|install-from-release\.(sh|ps1))$' || true)
               if [ "$n" -gt 0 ] && [ "$n" -lt 300 ] && [ -z "$app_files" ]; then
                 app=0
                 echo "::notice title=macOS app jobs skipped::no Mac app file changed"

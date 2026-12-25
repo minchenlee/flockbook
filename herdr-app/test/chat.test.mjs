@@ -4,7 +4,8 @@ import { fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId, calls, lastList } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
-import { ChatView, chipIcon, oneLine, INSTALL_COMMAND } from "../mods/flockbook/chat.js";
+import { ChatView, chipIcon, oneLine } from "../mods/flockbook/chat.js";
+import { installCommand } from "../mods/flockbook/install.js";
 import { MenuView } from "../mods/flockbook/menu.js";
 import { parseAnswer, forgetCommands } from "../mods/flockbook/sidecar.js";
 import { pictureBox, GUTTER } from "../mods/flockbook/estimate.js";
@@ -278,7 +279,17 @@ test("a problem screen has what to do: copy the install command or the details, 
   el = w.render(cx);
   assert.ok(!byId(el, "problem-retry"));
   byId(el, "problem-copy-install")._h.on_click(null, cx);
-  assert.equal(copied.at(-1), INSTALL_COMMAND);
+  assert.equal(copied.at(-1), installCommand());
+  assert.match(copied.at(-1), /install\.sh \| sh$/);
+  // On Windows the PowerShell line, whole, also for the Chat mod on its own.
+  fake.window.platform = "windows";
+  try {
+    byId(w.render(cx), "problem-copy-install")._h.on_click(null, cx);
+    assert.match(copied.at(-1), /^powershell -c "irm \S+\/install\.ps1 \| iex"$/);
+    w.alone = { onScreen: () => true };
+    byId(w.render(cx), "problem-copy-install")._h.on_click(null, cx);
+    assert.match(copied.at(-1), /^powershell -c "& \(.*install\.ps1.*\) --helper-only"$/);
+  } finally { fake.window.platform = "macos"; }
 });
 
 test("switching agents shows the other agent's rows", async () => {

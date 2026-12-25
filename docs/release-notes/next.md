@@ -5,6 +5,7 @@ One short line: what this release is about.
 
 ### ✨ New
 
+- Windows: a one-line install for Flockbook for the Herdr app, `powershell -c "irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex"`.
 - In the Herdr app, open Flockbook settings and choose Sidebar to fit more workspaces, expand their agent lists, or highlight spaces where agents are working.
 
 ### 🔒 Security
