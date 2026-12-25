@@ -220,7 +220,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         if own.exists() {
             #[cfg(windows)]
-            move_programs_out(&own.join("bin"))?;
+            move_programs_out(&own.join("bin"), &std::env::temp_dir(), &home)?;
             fs::remove_dir_all(&own)?;
         }
         for p in &extra {
@@ -247,13 +247,18 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// Windows does not delete a program that runs, and this helper is most often the one in `bin`. It lets it be moved,
-/// so the programs there go to the temp folder.
+/// so the programs there go to the temp folder; when that is on another drive (a move there is a copy, then a delete,
+/// which fails too), to `home`.
 #[cfg(windows)]
-fn move_programs_out(bin: &Path) -> std::io::Result<()> {
+fn move_programs_out(bin: &Path, temp: &Path, home: &Path) -> std::io::Result<()> {
     let Ok(rd) = fs::read_dir(bin) else { return Ok(()) };
     for (n, e) in rd.flatten().enumerate() {
         if fs::remove_file(e.path()).is_err() {
-            fs::rename(e.path(), std::env::temp_dir().join(format!("flockbook-modfeed-removed-{}-{n}.exe", std::process::id())))?;
+            let name = format!("flockbook-modfeed-removed-{}-{n}.exe", std::process::id());
+            if fs::rename(e.path(), temp.join(&name)).is_err() {
+                fs::rename(e.path(), home.join(&name))?;
+                println!("  {name} stays in {}: it is running. Delete it later.", home.display());
+            }
         }
     }
     Ok(())
@@ -269,4 +274,26 @@ fn prune(dir: &Path) {
         }
     }
     let _ = fs::remove_dir(dir);
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_running_helper_goes_to_the_home_when_the_temp_folder_cannot_take_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let exe = bin.join("flockbook-modfeed.exe");
+        fs::copy(Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("PING.EXE"), &exe).unwrap();
+        let mut running = std::process::Command::new(&exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        // A folder that is not there refuses the move, as one on another drive does.
+        let moved = move_programs_out(&bin, &dir.path().join("no such folder"), dir.path());
+        running.kill().unwrap();
+        running.wait().unwrap();
+        moved.unwrap();
+        assert_eq!(fs::read_dir(&bin).unwrap().count(), 0, "bin is empty, so it can be removed");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2, "the helper is beside it");
+    }
 }

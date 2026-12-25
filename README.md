@@ -46,7 +46,7 @@ The agent follows Herdr's own steps for shared layouts. It reads [`herdr-app/REC
 curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh
 ```
 
-On Windows, in PowerShell or cmd:
+On Windows, in PowerShell or cmd (needs a release after v0.18.0):
 
 ```powershell
 powershell -c "irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex"

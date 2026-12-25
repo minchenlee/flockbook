@@ -13,7 +13,7 @@ Agent terminals are full of noise. Flockbook cuts the noise, so you read your ag
 curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh
 ```
 
-On Windows, in PowerShell or cmd:
+On Windows, in PowerShell or cmd (needs a release after v0.18.0):
 
 ```powershell
 powershell -c "irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex"
