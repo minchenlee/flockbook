@@ -2,12 +2,12 @@
 // Flockbook (its own settings) and Settings.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, spaces, run, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
+import { agents, terminals, theme, spaces, run, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
 import { KEY_SIDE_W } from "./resources.js";
 import { openMenu, spaceItems } from "./menu.js";
-import { needing, showNeeds, showOverview, showHistory, showSettings, shownScreen, icon, showSpace, toggleSidebar, sidebarShown, peekClosed, PEEK_W, PEEK_GAP, SPRING } from "./state.js";
+import { agentName, currentAgent, showAgent, needing, showNeeds, showOverview, showHistory, showSettings, shownScreen, icon, showSpace, toggleSidebar, sidebarShown, peekClosed, PEEK_W, PEEK_GAP, SPRING } from "./state.js";
 import { lightsRoom, BAR_H } from "./top.js";
-import { statusMark, countBadge, monogramChip, sectionLabel } from "./ui.js";
+import { statusMark, countBadge, monogramChip, workspaceInk, sectionLabel } from "./ui.js";
 import { updateLine } from "./settings.js";
 import { updateSeen, setting } from "./config.js";
 import { dragger, dropPlace } from "./drag.js";
@@ -15,6 +15,44 @@ import { dragger, dropPlace } from "./drag.js";
 // The workspace being dragged up or down (drag.js): one at a time, so the docked and the floating
 // sidebar draw from the same one.
 const drag = dragger("y");
+
+const EXPANDED = "flockbook.expandedSpaces";
+
+// A live helper need not have a pane. Once kept as a tab it appears in both lists.
+function agentTree(all, live) {
+  const listed = new Map(all.map(a => [a.address, a]));
+  const byAddress = new Map(live.map(k => [k.address, k]));
+  const children = new Map();
+  for (const k of live) {
+    if (!k.parent || k.state !== "live") continue;
+    if (!children.has(k.parent)) children.set(k.parent, []);
+    children.get(k.parent).push(k);
+  }
+  return (members, spaceId) => {
+    const rows = [], seen = new Set();
+    const visit = (address, depth) => {
+      if (seen.has(address)) return;
+      if (listed.has(address) && listed.get(address).space !== spaceId) return;
+      seen.add(address);
+      const a = listed.get(address), k = byAddress.get(address);
+      const tab = a?.tab_name && !/^(?:tb)?\d+$/.test(a.tab_name) && a.tab_name !== a.program?.name ? a.tab_name : null;
+      const name = a?.pane_name || k?.name || tab || a?.title || k?.template || agentName(a) || k?.program?.name || address;
+      const status = a?.status ?? (k?.status === "error" ? "blocked" : k?.status);
+      rows.push({ address, depth, name, status, pane: !!a });
+      for (const child of children.get(address) ?? []) visit(child.address, depth + 1);
+    };
+    // Prefer the parent even when a kept child appears first in tab order.
+    for (const a of members) if (!byAddress.get(a.address)?.parent) visit(a.address, 0);
+    for (const a of members) visit(a.address, 0);
+    const names = new Set(), repeated = new Set();
+    for (const { name } of rows) {
+      if (names.has(name)) repeated.add(name);
+      names.add(name);
+    }
+    for (const row of rows) if (repeated.has(row.name)) row.name += " · " + row.address;
+    return rows;
+  };
+}
 
 // Status marks for a space's tabs, in their order: all of them up to 5, else the 3 that matter most (needs you,
 // working, done, then idle) and "+N", so a tab that waits is never behind the "+N".
@@ -72,13 +110,62 @@ export class SideView {
     // Every row: 10 px in, a 22 px icon or monogram column, then the label, so the labels, the
     // "Workspaces" heading and the right edges (badge, marks, +) line up.
     const list = spaces();
+    const compact = setting("compact_workspaces") === "on";
+    const highlight = setting("highlight_workspaces") === "on";
+    const ink = highlight && workspaceInk(t);
+    const expandable = setting("expandable_workspaces") === "on";
+    const expanded = new Set(expandable ? shared(EXPANDED) ?? [] : []);
+    const all = expandable || highlight ? agents() : [];
+    const tree = expanded.size || highlight ? agentTree(all, terminals()) : null;
+    const selected = expanded.size && (screen === "chat" || screen === "tab") ? currentAgent() : null;
+    const agentHeight = compact ? 24 : 28;
+    const agentRow = ({ address, depth, name, status, pane }, on) =>
+      h_flex().id("side-agent-" + address).h(agentHeight).flex_none().pl(32 + Math.min(depth, 5) * 13).cursor_pointer()
+        .tooltip(name + " · " + address).on_mouse_down("left", stop)
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          this.leave();
+          if (pane) showAgent(address);
+          else run("terminal.peek", { terminal: address });
+        })
+        .child(h_flex().id("agent-content-" + address).flex_1().min_w(0).h(agentHeight).pr(10)
+          .items_center().gap(7).rounded(6).text_size(12.5).text_color(t.muted)
+          .when(on, x => x.bg(t.selected).text_color(t.foreground).font_semibold())
+          .when(!on, el => el.hover(x => x.bg(t.hover).text_color(t.foreground)))
+          .child(statusMark(status, t, 13))
+          .child(div().flex_1().min_w(0).truncate().child(name)));
     const dragging = drag.shown;
     const lineOn = dragging && dropPlace(list, dragging) >= 0 ? dragging.target : null;
     const space = (s) => {
       const { shown, more } = tabMarks(s.tabs ?? []);
       const line = lineOn?.id === s.id ? lineOn : null;
-      return h_flex().id(`space-${s.id}`).relative().h(34).px(10).gap(9).items_center().rounded(7)
-        .bg(s.active ? t.selected : t.chrome).when(!dragging, (el) => el.hover((x) => x.bg(s.active ? t.selected : t.hover)))
+      const members = all.filter(a => a.space === s.id);
+      const open = expandable && members.length > 0 && expanded.has(s.id);
+      const rows = (open || highlight) && members.length ? tree(members, s.id) : [];
+      const working = highlight && rows.some(row => row.status === "working");
+      const waiting = highlight && rows.some(row => row.status === "blocked"); // needs you: never dimmed
+      const selectedRow = open && s.active && selected ? rows.find(row => row.address === selected.address) : null;
+      const headerSelected = s.active && !selectedRow;
+      const hovering = expandable && members.length && this.hovered === s.id && !dragging;
+      const initials = monogramChip(t, hovering ? (open ? "\u2212" : "+") : monogram(s.name), { strong: headerSelected && !highlight });
+      if (working) initials.border(1).border_color(ink).text_color(ink);
+      if (expandable && members.length) {
+        initials.id("agents-toggle-" + s.id).cursor_pointer().tooltip(open ? "Hide agents" : "Show agents")
+          .on_mouse_down("left", stop)
+          .on_hover((inside, cx) => {
+            if (inside) this.hovered = s.id;
+            else if (this.hovered === s.id) this.hovered = null;
+            cx.notify();
+          })
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            if (open) expanded.delete(s.id); else expanded.add(s.id);
+            setShared(EXPANDED, list.filter(w => expanded.has(w.id)).map(w => w.id));
+            cx.notify();
+          });
+      }
+      const header = h_flex().id(`space-${s.id}`).relative().h(compact ? 28 : 34).when(open, el => el.flex_none()).px(10).gap(9).items_center().rounded(7)
+        .bg(headerSelected ? t.selected : t.chrome).when(!dragging, (el) => el.hover((x) => x.bg(headerSelected ? t.selected : t.hover)))
         .when(dragging?.id === s.id, (el) => el.opacity(0.45))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); drag.press(s.id, e); })
         .on_mouse_move((e, cx) => { if (drag.over(s.id, e)) cx.notify?.(); })
@@ -95,12 +182,13 @@ export class SideView {
         .when(Boolean(line), (el) => el.child(div().id("space-drop-line").absolute().left(4).right(4).h(2).rounded(1).bg(t.accent)
           .when(line.after, (l) => l.bottom(-1.5)).when(!line.after, (l) => l.top(-1.5))))
         // A space where nothing waits or works reads quieter.
-        .child(monogramChip(t, monogram(s.name), { strong: s.active }))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).when(s.active, (el) => el.font_weight(500))
-          .text_color(s.active || (s.tabs ?? []).some((x) => x.status === "blocked" || x.status === "working") ? t.foreground : t.muted).child(s.name))
+        .child(initials)
+        .child(div().flex_1().min_w(0).truncate().text_size(13).when(headerSelected, (el) => el.font_weight(500))
+          .text_color((highlight ? working || waiting : s.active || (s.tabs ?? []).some((x) => x.status === "blocked" || x.status === "working")) ? t.foreground : t.muted).child(s.name))
         .child(h_flex().gap(3).items_center().flex_none()
           .children(shown.map((tab) => statusMark(tab.status, t, 12)))
           .when(more > 0, (el) => el.child(div().min_w(18).text_right().text_size(11).text_color(t.muted).child(`+${more}`))));
+      return open ? [header, ...rows.map(row => agentRow(row, row === selectedRow))] : [header];
     };
 
     // The header: the sidebar button right of the window buttons, where the top bar has it while
@@ -141,7 +229,7 @@ export class SideView {
           const to = d ? dropPlace(list, d) : -1;
           if (to >= 0) run("space.move", { id: d.id, index: list[to].index });
         })
-        .children(list.map(space)))
+        .children(list.flatMap(space)))
       .when(Boolean(update), (el) => el.child(div().pb(4).child(update)))
       .child(row("side-flockbook", "sliders", "Flockbook", () => showSettings(), null, false))
       .child(row("side-settings", "gear", "Settings", () => run("app.settings")));
