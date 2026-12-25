@@ -1037,6 +1037,13 @@ mod box_tests {
         assert_eq!(box_has_text("codex", &titled("› Ask Codex to do anything")), Some(false));
         assert_eq!(box_has_text("codex", &titled("› hi there")), Some(true));
         assert_eq!(box_has_text("codex", &titled("› first line\n  second line")), Some(true));
+        // While a draft is in the box Codex can hide the shortcuts row: the status row alone ends the box.
+        let editing = |row: &str| format!("• Ran ls\n\n{row}\n\n  GPT-6.3 medium · ~/src/app\n");
+        assert_eq!(box_has_text("codex", &editing("› hi there")), Some(true));
+        assert_eq!(box_has_text("codex", &editing("› hi there\n")), Some(true), "an empty last row");
+        assert_eq!(box_has_text("codex", &editing("› first · half\n\n  second · half")), Some(true));
+        assert_eq!(box_has_text("codex", &editing("› Ask Codex to do anything")), Some(false));
+        assert_eq!(box_has_text("codex", "› an old message\n\n  a · b\n\n• a long\n  answer\n  under\n  it\n"), Some(false), "history, not the box");
     }
 
     #[test]
