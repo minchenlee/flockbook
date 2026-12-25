@@ -16,8 +16,9 @@ Usage: flockbook-modfeed uninstall [--home <herdr-app home>] [--dry-run]
  - It removes the layout, mod and theme files the install wrote (listed in flockbook/install.json).
    A file you changed since then stays, and it says which.
  - In keys.json it removes the Flockbook keys of the \"layout:flockbook\" section; a key you set stays.
- - It turns off the phone page if Flockbook settings turned it on, then removes the flockbook/ folder
-   (helper, settings, pasted images, state) and the phone page's ~/.flockbook/serve/. Files that
+ - It turns off the phone page if Flockbook settings turned it on with this home's helper, then removes
+   the flockbook/ folder (helper, settings, pasted images, state). The phone page's ~/.flockbook/serve/
+   goes too when the phone page is this home's (or, with none set up, when this is the default home). Files that
    install --backup moved aside are kept: flockbook/backup/ becomes <home>/flockbook-backup/.
  - A helper Flockbook put on another machine stays there: remove it first from the tab menu
    (Remove helper from ...), or delete ~/.local/share/flockbook/helper on that machine.
@@ -25,6 +26,12 @@ Usage: flockbook-modfeed uninstall [--home <herdr-app home>] [--dry-run]
 ";
 
 type Keys = IndexMap<String, IndexMap<String, Value>>;
+
+/// The same folder, also through a symlink or a trailing slash.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    real(a) == real(b)
+}
 
 /// Only the install's own paths, never one that leaves the home.
 fn own_path(rel: &str) -> bool {
@@ -114,13 +121,27 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
+    // The phone page is one per user (~/.flockbook/serve/, one service file), not one per herdr-app home.
+    // It is this home's only when Flockbook settings' service runs this home's helper, or, with no service
+    // file at all, when this is the default home. Another home's (a test home's) uninstall leaves it alone.
     let env = crate::phone::Env::from_process();
     let service = env.file();
-    let phone_on = fs::read_to_string(&service).is_ok_and(|t| t.contains(crate::phone::MARKER));
+    let service_text = fs::read_to_string(&service).ok();
+    // The helper's whole absolute path (a relative --home is made absolute), as written and with links resolved.
+    let helper = own.join("bin").join("flockbook-modfeed");
+    let helper_abs = if helper.is_absolute() { helper.clone() } else { std::env::current_dir().map(|d| d.join(&helper)).unwrap_or_else(|_| helper.clone()) };
+    let helper_real = helper_abs.canonicalize().unwrap_or_else(|_| helper_abs.clone());
+    let phone_on = service_text.as_deref().is_some_and(|t| {
+        t.contains(crate::phone::MARKER) && [&helper_abs, &helper_real].iter().any(|p| p.is_absolute() && crate::serve::runs_program(t, &p.to_string_lossy()))
+    });
+    let default_home = resolve_home(None).ok().is_some_and(|d| same_dir(&d, &home));
+    let phone_ours = phone_on || (service_text.is_none() && default_home);
     let serve_dir = env.user_home.join(".flockbook").join("serve");
     let log = env.user_home.join("Library/Logs/flockbook-modfeed-serve.log");
     let state = home.join("layouts").join(".state").join("flockbook.json");
-    let extra: Vec<PathBuf> = [state, serve_dir, log].into_iter().filter(|p| p.exists()).collect();
+    let phone_files: Vec<PathBuf> = [serve_dir, log].into_iter().filter(|p| p.exists()).collect();
+    let kept_phone: Vec<PathBuf> = if phone_ours { Vec::new() } else { phone_files.clone() };
+    let extra: Vec<PathBuf> = std::iter::once(state).filter(|p| p.exists()).chain(if phone_ours { phone_files } else { Vec::new() }).collect();
 
     println!("{}{}", if dry { "Dry run: would remove from " } else { "Removing from " }, home.display());
     for rel in remove.iter().filter(|r| !r.starts_with("mods/")) {
@@ -155,6 +176,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     for p in &extra {
         println!("  {}", p.display());
+    }
+    for p in &kept_phone {
+        println!("  {}: kept, the phone page is not this home's", p.display());
     }
     if dry {
         println!("Dry run: nothing was removed.");
