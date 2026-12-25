@@ -701,6 +701,13 @@ impl SessionResolver {
         if n.kind != "codex" {
             return (None, None);
         }
+        // A resumed log predates this process. A newer one in the same
+        // folder could belong to another pane. Do not fall back to it.
+        #[cfg(windows)]
+        if agent.argv.iter().skip(1).take_while(|arg| *arg != "--").any(|arg| arg == "resume") {
+            let path = windows::resumed_rollout(&self.codex_dir, &n.cwd, agent);
+            return (path.filter(|p| !is_claimed_in_cwd(p, claimed, &n.cwd, claimed_cwd)), None);
+        }
         // Every candidate's session_meta cwd is `n.cwd`: a claim by a pane elsewhere is a wrong report, not a rival.
         let c: Vec<String> = codex_before_rivals(codex_candidates(&self.codex_dir, &n.cwd, agent.start, Utc::now()), agent.start, rivals)
             .into_iter()
@@ -1337,6 +1344,11 @@ fn day_folder(dir: &str, d: NaiveDate) -> String {
 /// Codex rollouts (`YYYY/MM/DD/rollout-<local time>-<id>.jsonl`) that started at or after `after` (2 s slack) and
 /// whose `session_meta` cwd is `cwd`. Looks at the day folders (local time) from `after` on, at most 8.
 pub fn codex_candidates(dir: &str, cwd: &str, after: Date, now: Date) -> Vec<String> {
+    codex_candidates_matching(dir, cwd, after, now, |_| true)
+}
+
+// Filter by file metadata before reading up to 1 MB from each rollout.
+fn codex_candidates_matching(dir: &str, cwd: &str, after: Date, now: Date, include: impl Fn(&str) -> bool) -> Vec<String> {
     let lower = after - Duration::seconds(2);
     let want = standardize_path(cwd);
     let now_local = local_naive(now);
@@ -1359,6 +1371,7 @@ pub fn codex_candidates(dir: &str, cwd: &str, after: Date, now: Date) -> Vec<Str
                     continue;
                 }
                 let path = format!("{folder}/{f}");
+                if !include(&path) { continue; }
                 let Some((c, start)) = codex_meta(&path) else { continue };
                 if standardize_path(&c) == want && start >= lower {
                     out.push(path);

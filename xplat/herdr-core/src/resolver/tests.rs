@@ -1513,3 +1513,35 @@ fn runs_checks_the_real_executable() {
     let procs = [proc_(10, 1, t0, "script claude"), proc_(11, 10, t0, "-zsh")];
     assert_eq!(agent_in_tree(1, "claude", &procs, false), None, "script with a shell under it: no agent");
 }
+
+#[cfg(windows)]
+#[test]
+fn codex_resume_requires_the_process_to_hold_the_log() {
+    let (_dir, root) = tmp();
+    let mut me = WindowsProcessSource.processes().into_iter().find(|p| p.pid == std::process::id() as i32).unwrap();
+    me.argv = vec!["codex.exe".into(), "resume".into(), "--last".into()];
+    me.line = me.argv.join(" ");
+    let write = |time, id| {
+        let day = day_folder(&root, local_naive(time).date());
+        fs::create_dir_all(&day).unwrap();
+        let path = format!("{day}/{}", rollout_name(time, id));
+        let meta = serde_json::json!({"type":"session_meta", "payload":{"timestamp":iso(time), "cwd":"/w/project", "id":id}});
+        fs::write(&path, meta.to_string()).unwrap();
+        path
+    };
+    let old = write(me.start - Duration::hours(1), "resumed");
+    let other = write(me.start, "another-pane");
+    let need = Need::new("hc:t1", "codex", "/w/project", vec![me.pid]);
+    let resolve = |process: &Proc| {
+        let mut r = resolver(|r| r.codex_dir = root.clone());
+        r.resolve_with(std::slice::from_ref(&need), &set(&[]), &HashMap::new(), Some(std::slice::from_ref(process))).remove("hc:t1")
+    };
+    assert_eq!(resolve(&me), None, "the newer rollout is not ours");
+    let _held = fs::File::open(&old).unwrap();
+    assert_eq!(resolve(&me), Some(old), "resume can hold a log older than the process");
+    let mut reused = me.clone();
+    reused.start -= Duration::seconds(10);
+    assert_eq!(resolve(&reused), None, "the same PID with a different start time is not the owner");
+    let _second = fs::File::open(other).unwrap();
+    assert_eq!(resolve(&me), None, "two held logs are ambiguous");
+}

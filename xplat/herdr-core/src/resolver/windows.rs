@@ -2,7 +2,7 @@
 //! command line and the environment (sysinfo reads it from the process; empty where access is denied), in the shape
 //! `ps -E` prints, so [`super::agent_process`] works the same as on unix.
 //!
-//! Checked with `cargo check --target x86_64-pc-windows-gnu`; not run on Windows yet.
+//! Restart Manager verifies individual log owners for resumed Codex sessions.
 
 use super::{Proc, ProcessSource};
 use chrono::{DateTime, Utc};
@@ -31,10 +31,69 @@ impl ProcessSource for WindowsProcessSource {
             .collect()
     }
 
-    // TODO(windows): no open-file listing (it needs NtQuerySystemInformation handle enumeration or the Restart
-    // Manager). Fails closed: empty, so the open-log route finds nothing and only the pid-file (hc Claude), Grok
-    // `active_sessions.json`, pi folder and Codex cwd + start routes can resolve a pane.
+    // No general handle enumeration. The lookup below needs a candidate filename.
     fn open_files(&self, _pids: &[i32]) -> Vec<String> {
         Vec::new()
+    }
+}
+
+// Bound the day scan and expensive OS queries. Only logs updated since
+// the agent started can be active. Refuse an ambiguous or incomplete lookup.
+pub(super) fn resumed_rollout(dir: &str, cwd: &str, agent: &Proc) -> Option<String> {
+    let now = Utc::now();
+    let paths = super::codex_candidates_matching(dir, cwd, now - chrono::Duration::days(7), now, |path| {
+        super::mtime(path).is_some_and(|mtime| DateTime::<Utc>::from(mtime).timestamp() >= agent.start.timestamp())
+    });
+    if paths.len() > 8 {
+        return None;
+    }
+    let mut hit = None;
+    for path in paths {
+        if holds_file(&path, agent)? {
+            if hit.is_some() {
+                return None;
+            }
+            hit = Some(path);
+        }
+    }
+    hit
+}
+
+fn holds_file(path: &str, agent: &Proc) -> Option<bool> {
+    use std::ptr::null;
+    use windows_sys::Win32::System::RestartManager::*;
+
+    struct Session(u32);
+    impl Drop for Session {
+        fn drop(&mut self) {
+            // SAFETY: only a successful start creates a Session, which owns the handle.
+            unsafe { RmEndSession(self.0); }
+        }
+    }
+    let file: Vec<u16> = path.replace('/', "\\").encode_utf16().chain([0]).collect();
+    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+    let mut handle = 0;
+    // SAFETY: key includes space for the NUL. The filename and output
+    // buffer remain live for the calls. No process is stopped or restarted.
+    unsafe {
+        if RmStartSession(&mut handle, 0, key.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let session = Session(handle);
+        if RmRegisterResources(session.0, 1, &file.as_ptr(), 0, null(), 0, null()) != 0 {
+            return None;
+        }
+        let mut list: [RM_PROCESS_INFO; 16] = std::mem::zeroed();
+        let mut count = list.len() as u32;
+        let (mut needed, mut reasons) = (0, 0);
+        if RmGetList(session.0, &mut needed, &mut count, list.as_mut_ptr(), &mut reasons) != 0 {
+            return None;
+        }
+        Some(list[..count as usize].iter().any(|info| {
+            let start = info.Process.ProcessStartTime;
+            let ticks = ((start.dwHighDateTime as u64) << 32) | start.dwLowDateTime as u64;
+            info.Process.dwProcessId == agent.pid as u32
+                && (ticks / 10_000_000) as i64 - 11_644_473_600 == agent.start.timestamp()
+        }))
     }
 }
