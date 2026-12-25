@@ -233,7 +233,7 @@ fn disp(items: &[ConversationItem]) -> Vec<Disp<'_>> {
                 QuestionState::Answered(None) => DKind::Answered("Answered".to_string()),
                 QuestionState::Declined => DKind::Answered("Declined".to_string()),
             },
-            ItemKind::Status(s) => DKind::Status(s),
+            ItemKind::ShellCommand(s) | ItemKind::Status(s) => DKind::Status(s),
         };
         out.push(Disp { id: &it.id, ts: it.timestamp, kind });
     }

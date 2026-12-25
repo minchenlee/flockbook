@@ -10,5 +10,6 @@ One short line: what this release is about.
 ### 🐛 Bug Fixes
 
 - Herdr mod: `flockbook-modfeed uninstall --home <another home>` (a test home, say) no longer turns off the phone page or deletes `~/.flockbook/serve/` when they belong to your usual home.
+- Flockbook for the Herdr app now shows commands you entered with Claude Code’s `!` shortcut in chat history.
 
 ### ⚙️ Changes

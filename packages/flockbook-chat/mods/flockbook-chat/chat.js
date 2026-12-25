@@ -16,7 +16,7 @@ import { PictureLoader, showsPictures, stripLayout, stripHit, drawable } from ".
 import { ROW_PAD_Y, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, IMAGES_FS, bubbleWidth, bubbleTextWidth, CHIP_H, CHIP_PAD_Y, CHIP_GAP, OPEN_INDENT,
   CALL_H, SEP_H, FOOTER_H, STATUS_H, CARD_ROW_H, OTHER_H, PIC_W, PIC_MAX } from "./metrics.js";
 import { Composer } from "./composer.js";
-import { markdownView, codeBlockAt } from "./mdblocks.js";
+import { markdownView, codeBlockAt, codeMarkdown } from "./mdblocks.js";
 import { textScale, setting } from "./config.js";
 
 // Herdr's zoom: line heights round in zoomed px (estimate.js lineHeight).
@@ -424,6 +424,13 @@ export class ChatView {
     // Links only on the agent's replies (the helper sends them for no other row).
     const md = (text, w = this.colWidth()) => markdownView(vid, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null, this.findBar.marks(row.id));
     switch (row.k) {
+      case "shell":
+        return v_flex().w_full().py(ROW_PAD_Y)
+          .child(v_flex().w_full().px(14).py(10).gap(4).rounded(12).bg(t.raised).border(1).border_color(t.border)
+            .child(h_flex().h(20).items_center().gap(6).text_size(11.5).font_semibold().text_color(t.muted)
+              .child(svg(icon("terminal")).size(14)).child("You · Shell"))
+            .child(div().w_full().font_family("Menlo").text_size(13 * textScale()).text_color(t.foreground)
+              .child(TextView.markdown("shell-" + vid, codeMarkdown(row.text || "")).selectable(true))));
       case "user":
         if (row.from != null) return this.agentNote(row, t, md);
         return h_flex().w_full().justify_end().py(ROW_PAD_Y)
@@ -555,6 +562,7 @@ export class ChatView {
     const row = rows[i], y = e?.local_position?.y;
     const y0 = typeof y === "number" && part2 && this.split?.id === key ? y + this.split.cut : y;
     if (!row) return null;
+    if (row.k === "shell") return openMenu([{ label: "Copy command", act: "copy", args: { text: row.text } }]);
     // On a picture: "Open picture" first (a tools row has no other item).
     const z = appZoom(), lp = e?.local_position;
     const cut = part2 && this.split?.id === key ? this.split.cut : 0;
