@@ -3124,3 +3124,137 @@ fn claude_review_quote_bar_arrow_line() {
     assert!(!claude_review_exact(&q2, &a, &review(&barred_answer)), "a barred → line after the whole question is no answer");
     assert!(claude_review_exact(&q2, &a, &review(&format!(" │ ● {short}\n       → Large"))), "the plain case still passes");
 }
+
+// MARK: Claude Code's newer picker, on screens recorded from the real program (Swift: ChecksClaudeAsk.swift)
+
+/// One recorded answer: the screen before each key, and the one after the last.
+struct Capture {
+    name: String,
+    request: QuestionRequest,
+    answers: Vec<QuestionAnswer>,
+    keys: Vec<String>,
+    screens: Vec<String>,
+}
+
+fn captures() -> Vec<Capture> {
+    let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Tests/HerdrKitTests/Fixtures/claude-picker-captures.json"));
+    let list: Vec<Value> = serde_json::from_str(text).unwrap();
+    let strings = |v: &Value| v.as_array().unwrap().iter().map(|k| k.as_str().or(k[0].as_str()).unwrap().to_string()).collect::<Vec<_>>();
+    list.iter()
+        .map(|c| Capture {
+            name: c["name"].as_str().unwrap().into(),
+            request: hooked("toolu_cap", c["questions"].clone()),
+            answers: c["answers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| QuestionAnswer {
+                    picks: a["picks"].as_array().unwrap().iter().map(|p| p.as_u64().unwrap() as usize).collect(),
+                    other: a["other"].as_str().map(String::from),
+                })
+                .collect(),
+            keys: strings(&c["keys"]),
+            screens: strings(&c["screens"]),
+        })
+        .collect()
+}
+
+fn capture(name: &str) -> Capture {
+    captures().into_iter().find(|c| c.name.starts_with(name)).unwrap()
+}
+
+/// Every recorded answer again: the same keys, each on the screen it was
+/// recorded for.
+#[test]
+fn claude_picker_captures() {
+    let all = captures();
+    assert_eq!(all.len(), 8);
+    for c in all {
+        let a = tui_agent("claude", Some("sess-1"));
+        let live = Live::new(tui_pane(a.clone()), &c.screens[0]);
+        let (screens, mut at) = (c.screens.clone(), 0);
+        live.on(move |_, l| {
+            at += 1;
+            l.set(&screens[at.min(screens.len() - 1)]);
+        });
+        let n = live.mark();
+        let r = answer_question(&live, "w1:p1", &c.request, &c.answers, Some(&gate(&a, yes())));
+        assert!(r.is_ok() && live.sent(n) == c.keys, "{}: {:?} {r:?}", c.name, live.sent(n));
+    }
+}
+
+#[test]
+fn claude_ask_exact() {
+    let two = capture("two questions");
+    let first = &two.screens[0];
+    let exact = |s: &str| ex(&two.request, 0, s, None, FieldFocus::Auto, None);
+    assert!(exact(first) && screen_shows(&two.request, first));
+    assert!(!ex(&two.request, 1, first, None, FieldFocus::Any, None), "not question 2");
+    // A layout this does not know is refused, before any key.
+    for (from, to) in [
+        ("esc to cancel", "esc to leave"),
+        ("enter to select · ", ""),
+        ("Type something else", "Something else"),
+        ("  Ask  Sprache", "  Asks  Sprache"),
+        ("Extras   Submit", "Extras   Send"),
+        ("    2. Bash", "    2) Bash"),
+        ("    2. Bash", "  ❯ 2. Bash"),
+        ("    3. Node", "    3. Deno"),
+        ("esc to cancel", "esc to cancel\n  more"),
+    ] {
+        let s = first.replace(from, to);
+        assert!(&s != first && !exact(&s), "{from} -> {to}");
+        let a = tui_agent("claude", Some("sess-1"));
+        let live = Live::new(tui_pane(a.clone()), &s);
+        let n = live.mark();
+        let r = answer_question(&live, "w1:p1", &two.request, &two.answers, Some(&gate(&a, yes())));
+        assert!(r.is_err() && live.sent(n).is_empty(), "{from} -> {to}: {r:?}");
+    }
+    assert!(steps(&two.request, &[other(&[], ASK_PLACEHOLDER), two.answers[1].clone()]).is_err(), "its placeholder is no answer");
+}
+
+#[test]
+fn claude_ask_read_from_screen() {
+    let two = capture("two questions");
+    let p = claude_parse(&two.screens[0]).unwrap();
+    assert_eq!((p.headers, p.typed, p.focus_marks), (vec!["Sprache".to_string(), "Extras".into()], None, 1));
+    assert_eq!(p.question.options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(), ["Python", "Bash", "Node"]);
+    let own = claude_parse(&two.screens[2]).unwrap();
+    assert!(own.typed.as_deref() == Some("Rust, bitte") && own.other_focused);
+    let four = capture("four questions");
+    assert_eq!(claude_parse(&four.screens[3]).unwrap().headers, ["Architecture", "Architecture", "Data storage", "Ask  Submit"]);
+    let long = capture("three questions");
+    let q = claude_parse(&long.screens[0]).unwrap().question;
+    assert!(q.text == long.request.questions[0].text && q.multi_select, "wrapped text without its bar: {}", q.text);
+    let review = &two.screens[two.screens.len() - 2];
+    assert!(claude_parse(review).is_none() && picker_shown(&two.request, review), "the review is no question, but still the picker");
+}
+
+#[test]
+fn claude_ask_review() {
+    let two = capture("two questions");
+    let review = &two.screens[two.screens.len() - 2];
+    let shows = |s: &str, a: &[QuestionAnswer]| shows_review(&two.request, s, Some(a));
+    assert!(shows(review, &two.answers));
+    assert!(!shows(review, &[two.answers[0].clone(), ans(&[0])]), "other answers");
+    for (from, to) in [
+        ("  Extras:   Tests", "            Note: x\n  Extras:   Tests"),
+        ("Sprache:  Rust", "Sprache:  Trust"),
+        ("  Extras:   ", "  Extra:    "),
+        ("❯ 1. Submit answers", "❯ 1. Send answers"),
+        ("    2. Cancel", "  ❯ 2. Cancel"),
+    ] {
+        let s = review.replace(from, to);
+        assert!(&s != review && !shows(&s, &two.answers), "{from} -> {to}");
+    }
+}
+
+/// "1" would pick a row: an open question with "Yes" is never a permission prompt, the person's own text in it or not.
+#[test]
+fn claude_ask_is_no_permission_prompt() {
+    let s = capture("two questions").screens[0]
+        .replace("Welche Sprache soll das Skript haben?", "Do you want a script?")
+        .replace("1. Python (Recommended)", "1. Yes")
+        .replace("Type something else", "mine");
+    assert!(s.contains("Do you want a script?") && s.contains("4. mine") && !crate::screen_shows_prompt(&s));
+}

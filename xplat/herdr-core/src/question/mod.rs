@@ -25,9 +25,11 @@ macro_rules! re {
 }
 
 mod agy;
+mod claude_ask;
 mod claude_exact;
 
 pub use agy::*;
+pub use claude_ask::*;
 pub use claude_exact::*;
 
 // MARK: Text as Swift sees it
@@ -404,13 +406,17 @@ pub fn answered(answers: Vec<Option<String>>) -> QuestionState {
 /// Codex's own last picker row; picking it with notes is how free text is given.
 pub const CODEX_OTHER_LABEL: &str = "None of the above";
 
-/// Text that is on screen only while the agent's question picker is open.
+/// The title of Claude's older review screen.
+const OLDER_REVIEW: &str = "Review your answers";
+
+/// Text that is on screen only while the agent's question picker is open (Claude: the older one; `ask_screen` knows
+/// the newer).
 pub fn markers(agent: &str) -> &'static [&'static str] {
     match agent {
         "codex" => &["enter to submit"],
         "grok" => &["Shift+x:dismiss"],
         "agy" => &["esc Skip"],
-        _ => &["Chat about this", "Review your answers"],
+        _ => &["Chat about this", OLDER_REVIEW],
     }
 }
 
@@ -458,6 +464,11 @@ fn is_bar_line(l: &str) -> bool {
 /// down (agy too), Grok from the top of its "┃" block down. Text above it (the user's own prompt often repeats the
 /// question) must not count. None = no picker.
 pub fn picker_region(agent: &str, screen: &str) -> Option<String> {
+    if agent == "claude" {
+        if let Some(a) = ask_screen(screen) {
+            return Some(flat(&a.all.join("\n")));
+        }
+    }
     let lines: Vec<String> = screen.split('\n').map(String::from).collect();
     let start = if agent == "grok" {
         grok_block(&lines).map(|r| r.start)
@@ -766,10 +777,10 @@ pub fn shows_any(q: &QuestionRequest, screen: &str) -> bool {
 }
 
 /// Claude's review screen of `q`: the request's headers and every one of its questions listed. A hooked request
-/// needs the exact review of `answers` (`claude_review_exact`).
+/// needs the exact review of `answers` (`claude_review_exact`, `ask_review_exact`).
 pub fn shows_review(q: &QuestionRequest, screen: &str, answers: Option<&[QuestionAnswer]>) -> bool {
     if q.agent == "claude" {
-        return answers.is_some_and(|a| claude_review_exact(q, a, screen));
+        return answers.is_some_and(|a| claude_review_exact(q, a, screen) || ask_review_exact(q, a, screen));
     }
     let Some(region) = picker_region(&q.agent, screen) else { return false };
     if !region.contains("Review your answers") {
@@ -807,7 +818,7 @@ pub fn steps(q: &QuestionRequest, answers: &[QuestionAnswer]) -> Result<Vec<Step
             return Err(unsupported(format!("question {}: a control character in the text", k + 1)));
         }
         // The empty field shows these: the gate could not tell the answer from no answer.
-        if ["Add notes", "Type something.", "Type something"].contains(&flat(other).as_str()) {
+        if ["Add notes", "Type something.", "Type something", ASK_PLACEHOLDER].contains(&flat(other).as_str()) {
             return Err(unsupported(format!("question {}: this text is the field's placeholder", k + 1)));
         }
         if a.picks.is_empty() && other.is_empty() {
@@ -821,8 +832,14 @@ pub fn steps(q: &QuestionRequest, answers: &[QuestionAnswer]) -> Result<Vec<Step
         "codex" => codex_steps(q, answers),
         "grok" => grok_steps(q, answers),
         "agy" => agy_steps(q, answers),
-        _ => Ok(claude_steps(q, answers)),
+        _ => Ok(claude_steps(q, answers, false)),
     }
+}
+
+/// `steps` for the picker `screen` shows: Claude's newer picker takes other keys at the end.
+pub fn steps_on(q: &QuestionRequest, answers: &[QuestionAnswer], screen: &str) -> Result<Vec<Step>, HerdrError> {
+    let older = steps(q, answers)?;
+    Ok(if q.agent == "claude" && ask_screen(screen).is_some() { claude_steps(q, answers, true) } else { older })
 }
 
 /// The answer's free text, trimmed; None when empty.
@@ -842,7 +859,8 @@ fn digit(p: usize) -> Step {
 /// Claude Code 2.1.296. Single choice: digit picks and moves on ("Other" = digit n+1, text, Enter).
 /// multiSelect: digits toggle; "Other" = digit n+1, Down to the row, text, Tab, Enter; without it Tab moves on.
 /// After the last question of a multi-question or multiSelect card: review screen, `1` submits.
-fn claude_steps(q: &QuestionRequest, answers: &[QuestionAnswer]) -> Vec<Step> {
+/// `ask` (the newer picker): one multiSelect question alone has no review; Tab goes to its Submit, Enter sends it.
+fn claude_steps(q: &QuestionRequest, answers: &[QuestionAnswer], ask: bool) -> Vec<Step> {
     let mut out = vec![];
     for (k, question) in q.questions.iter().enumerate() {
         let a = &answers[k];
@@ -875,8 +893,14 @@ fn claude_steps(q: &QuestionRequest, answers: &[QuestionAnswer]) -> Vec<Step> {
             out.push(Step::WaitFor(needle(&q.questions[k + 1])));
         }
     }
-    if q.questions.len() > 1 || q.questions.last().is_some_and(|x| x.multi_select) {
-        out.extend([Step::WaitFor("Review your answers".into()), Step::Text("1".into())]);
+    let multi = q.questions.last().is_some_and(|x| x.multi_select);
+    if ask && q.questions.len() == 1 {
+        if multi && other_text(&answers[0]).is_none() {
+            out.push(keys(&["Enter"]));
+        }
+    } else if q.questions.len() > 1 || multi {
+        let review = if ask { ASK_REVIEW } else { OLDER_REVIEW };
+        out.extend([Step::WaitFor(review.into()), Step::Text("1".into())]);
     }
     out
 }
@@ -1084,20 +1108,29 @@ re!(claude_opt_re, r"(?R)^(\s*(?:❯\s*)?)(\d+)\.\s+(\[[ ✔]\]\s+)?(.*)$");
 
 /// `claude_screen` plus `typed`: text typed into the "Other" row. 2.1.296 always shows that row as the last
 /// numbered row before the line above "Chat about this": "Type something." (multiSelect "Type something") when
-/// empty, else the typed text. It is never an option. No such line: None (not a layout this reads).
+/// empty, else the typed text. It is never an option. No such line: None (not a layout
+/// this reads). The newer picker (`claude_ask`) has the row last of all, "Type something else" when empty.
 pub fn claude_parse(screen: &str) -> Option<ClaudeParse> {
-    let lines: Vec<&str> = screen.split('\n').collect();
-    let end = lines.iter().rposition(|l| l.contains("Chat about this"))?;
-    let bar = lines[..end].iter().rposition(|l| is_bar_line(l))?;
-    let headers: Vec<String> = split_graphemes(lines[bar], |g| matches!(g, "☐" | "☒" | "✔" | "←" | "→"))
-        .into_iter()
-        .map(trim_ws)
-        .filter(|h| !h.is_empty() && *h != "Submit")
-        .map(String::from)
-        .collect();
+    let ask = ask_screen(screen);
+    let (headers, body): (Vec<String>, Vec<&str>) = if let Some(a) = &ask {
+        (a.headers()?, a.body.clone())
+    } else {
+        let lines: Vec<&str> = screen.split('\n').collect();
+        let end = lines.iter().rposition(|l| l.contains("Chat about this"))?;
+        let bar = lines[..end].iter().rposition(|l| is_bar_line(l))?;
+        let headers = split_graphemes(lines[bar], |g| matches!(g, "☐" | "☒" | "✔" | "←" | "→"))
+            .into_iter()
+            .map(trim_ws)
+            .filter(|h| !h.is_empty() && *h != "Submit")
+            .map(String::from)
+            .collect();
+        (headers, lines[bar + 1..end].to_vec())
+    };
+    let is_button = |s: &str| s == "Submit" || ask.is_some() && s == "Next";
     let mut text: Vec<String> = vec![];
     let mut options: Vec<QOption> = vec![];
-    let (mut multi, mut in_options, mut closed) = (false, false, false);
+    // The newer picker has no separator: its key line closes it.
+    let (mut multi, mut in_options, mut closed) = (false, false, ask.is_some());
     let (mut last_raw, mut last_focused, mut submit_focused) = (String::new(), false, false);
     // The Submit control (multiSelect) is the line right after the last row and right before the separator;
     // the same text anywhere else is option text. `since_row`: lines with text since the last numbered row.
@@ -1108,10 +1141,10 @@ pub fn claude_parse(screen: &str) -> Option<ClaudeParse> {
     let (mut marks, mut since_row, mut row_column, mut stray_mark) = (0usize, 0usize, None::<usize>, false);
     // Per row: its line's width and the width of the first word on the next line of its text (a wrapped label?);
     // the separator's width is the line width.
-    let (mut row_widths, mut next_words, mut line_width) = (Vec::<usize>::new(), Vec::<Option<usize>>::new(), 0usize);
-    for l in &lines[bar + 1..end] {
+    let (mut row_widths, mut next_words, mut line_width) = (Vec::<usize>::new(), Vec::<Option<usize>>::new(), ask.as_ref().map_or(0, |a| a.width));
+    for l in &body {
         let t = trim_ws(l);
-        if t.starts_with("──") {
+        if ask.is_none() && t.starts_with("──") {
             closed = true;
             line_width = claude_exact::display_width(l.trim_end());
             break;
@@ -1123,7 +1156,7 @@ pub fn claude_parse(screen: &str) -> Option<ClaudeParse> {
             stray_mark = true;
             since_row += 1;
         }
-        if in_options && since_row == 0 && marked && trim_ws(drop_first(t)) == "Submit" {
+        if in_options && since_row == 0 && marked && is_button(trim_ws(drop_first(t))) {
             submit_focused = true;
             marks += 1;
             continue;
@@ -1182,7 +1215,8 @@ pub fn claude_parse(screen: &str) -> Option<ClaudeParse> {
     // and the text without it is long (claude_exact::QUOTE_MIN); a short text's own "│" stays.
     if !text.is_empty() && text.iter().all(|t| t.starts_with('│')) {
         let unquoted: Vec<String> = text.iter().map(|t| trim_ws(&t['│'.len_utf8()..]).to_string()).collect();
-        if claude_exact::display_width(&unquoted.join(" ")) >= claude_exact::QUOTE_MIN {
+        let wrapped = ask.is_some() && text.len() > 1; // the newer picker quotes any question that wraps
+        if wrapped || claude_exact::display_width(&unquoted.join(" ")) >= claude_exact::QUOTE_MIN {
             text = unquoted;
         }
     }
@@ -1190,8 +1224,13 @@ pub fn claude_parse(screen: &str) -> Option<ClaudeParse> {
     if !closed || options.pop().is_none() {
         return None;
     }
+    // The newer review screen has rows too, but only these two.
+    if ask.is_some() && options.len() == 1 && options[0].label == "Submit answers" && last_raw == "Cancel" {
+        return None;
+    }
     // The Other row keeps its raw text: "(Recommended)" there is typed text, not a mark.
-    let typed = if last_raw == "Type something." || last_raw == "Type something" { None } else { Some(last_raw) };
+    let empty: &[&str] = if ask.is_some() { &[ASK_PLACEHOLDER] } else { &["Type something.", "Type something"] };
+    let typed = if empty.contains(&last_raw.as_str()) { None } else { Some(last_raw) };
     if options.is_empty() || text.is_empty() {
         return None;
     }
@@ -1309,7 +1348,7 @@ pub fn answer_question<S: PaneScreen + ?Sized>(
         }
         return screen.send_text(&message_text(q, answers), pane_id); // the composer path: text + Enter
     }
-    let steps = steps(q, answers)?;
+    steps(q, answers)?; // an answer that cannot be given: refused before the screen is read
     // Typed answers go key by key: refused before any key when the backend cannot type one of their characters.
     if let Some(bad) = answers.iter().filter_map(other_text).find(|t| !screen.can_type(t)) {
         let shown: String = bad.chars().filter(|c| !screen.can_type(&c.to_string())).collect::<BTreeSet<char>>().into_iter().collect();
@@ -1324,6 +1363,8 @@ pub fn answer_question<S: PaneScreen + ?Sized>(
         return Err(unsupported(REVIEW_BLOCKED));
     }
     let now = screen.visible_text(pane_id)?;
+    let steps = steps_on(q, answers, &now)?;
+    let ask = q.agent == "claude" && ask_screen(&now).is_some();
     let mut sent = false; // a key of this answer went in
     if !screen_shows(q, &now) {
         // Claude: the user may have moved the picker to a later question of THIS request; go back to question 1.
@@ -1404,7 +1445,9 @@ pub fn answer_question<S: PaneScreen + ?Sized>(
                 if multi_other && !typed_in && ks.iter().all(|x| x == "Down") {
                     focus = FieldFocus::Other; // now on the row
                 }
-                if multi_other && typed_in && *ks == ["Tab"] {
+                // The newer picker: Tab goes to the button without an own answer too (one question; with more, it
+                // moves on, and the next step starts over).
+                if (multi_other && typed_in || ask && multi) && *ks == ["Tab"] {
                     focus = FieldFocus::Submit;
                 }
                 // Codex: Tab on "None of the above" opens its notes, empty.
@@ -1414,7 +1457,7 @@ pub fn answer_question<S: PaneScreen + ?Sized>(
                 }
             }
             Step::WaitFor(s) => {
-                if s == "Review your answers" {
+                if s == OLDER_REVIEW || s == ASK_REVIEW {
                     review = true;
                 } else {
                     at += 1;

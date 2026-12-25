@@ -1,0 +1,541 @@
+[
+ {
+  "name": "one question, an option",
+  "version": "2.1.354",
+  "questions": [
+   {
+    "header": "Sprache",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.",
+      "label": "Python (Recommended)"
+     },
+     {
+      "description": "Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.",
+      "label": "Bash"
+     },
+     {
+      "description": "Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.",
+      "label": "Node"
+     }
+    ],
+    "question": "Welche Sprache soll das Skript haben?"
+   }
+  ],
+  "answers": [
+   {
+    "picks": [
+     1
+    ]
+   }
+  ],
+  "keys": [
+   "2"
+  ],
+  "screens": [
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Sprache\n\n  Welche Sprache soll das Skript haben?\n  ❯ 1. Python (Recommended)\n       Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.\n    2. Bash\n       Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.\n    3. Node\n       Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.\n    4. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+  ]
+ },
+ {
+  "name": "one question, own answer",
+  "version": "2.1.354",
+  "questions": [
+   {
+    "header": "Sprache",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.",
+      "label": "Python (Recommended)"
+     },
+     {
+      "description": "Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.",
+      "label": "Bash"
+     },
+     {
+      "description": "Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.",
+      "label": "Node"
+     }
+    ],
+    "question": "Welche Sprache soll das Skript haben?"
+   }
+  ],
+  "answers": [
+   {
+    "other": "Rust, bitte",
+    "picks": []
+   }
+  ],
+  "keys": [
+   "4",
+   "Rust, bitte",
+   "Enter"
+  ],
+  "screens": [
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Sprache\n\n  Welche Sprache soll das Skript haben?\n  ❯ 1. Python (Recommended)\n       Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.\n    2. Bash\n       Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.\n    3. Node\n       Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.\n    4. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Sprache\n\n  Welche Sprache soll das Skript haben?\n    1. Python (Recommended)\n       Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.\n    2. Bash\n       Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.\n    3. Node\n       Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.\n  ❯ 4. Type something else\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Sprache\n\n  Welche Sprache soll das Skript haben?\n    1. Python (Recommended)\n       Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.\n    2. Bash\n       Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.\n    3. Node\n       Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.\n  ❯ 4. Rust, bitte\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+  ]
+ },
+ {
+  "name": "one multiple choice, options",
+  "version": "2.1.354",
+  "questions": [
+   {
+    "header": "Extras",
+    "multiSelect": true,
+    "options": [
+     {
+      "description": "Eine kleine Testdatei.",
+      "label": "Tests"
+     },
+     {
+      "description": "Eine kurze Anleitung.",
+      "label": "README"
+     },
+     {
+      "description": "Ausgaben mit Zeitstempel.",
+      "label": "Logging"
+     }
+    ],
+    "question": "Welche Extras sollen dabei sein?"
+   }
+  ],
+  "answers": [
+   {
+    "picks": [
+     0,
+     2
+    ]
+   }
+  ],
+  "keys": [
+   "1",
+   "3",
+   "Tab",
+   "Enter"
+  ],
+  "screens": [
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [ ] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [✔] Tests\n           Eine kleine Testdatei.\n    2. [ ] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [✔] Tests\n           Eine kleine Testdatei.\n    2. [ ] README\n           Eine kurze Anleitung.\n    3. [✔] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n    1. [✔] Tests\n           Eine kleine Testdatei.\n    2. [ ] README\n           Eine kurze Anleitung.\n    3. [✔] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n  ❯    Submit\n\n  ↑/↓ to navigate · enter to confirm · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+  ]
+ },
+ {
+  "name": "one multiple choice, own answer too",
+  "version": "2.1.354",
+  "questions": [
+   {
+    "header": "Extras",
+    "multiSelect": true,
+    "options": [
+     {
+      "description": "Eine kleine Testdatei.",
+      "label": "Tests"
+     },
+     {
+      "description": "Eine kurze Anleitung.",
+      "label": "README"
+     },
+     {
+      "description": "Ausgaben mit Zeitstempel.",
+      "label": "Logging"
+     }
+    ],
+    "question": "Welche Extras sollen dabei sein?"
+   }
+  ],
+  "answers": [
+   {
+    "other": "mine, too",
+    "picks": [
+     1
+    ]
+   }
+  ],
+  "keys": [
+   "2",
+   "4",
+   "Down",
+   "Down",
+   "Down",
+   "mine, too",
+   "Tab",
+   "Enter"
+  ],
+  "screens": [
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [ ] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [✔] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [✔] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [✔] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n    1. [ ] Tests\n           Eine kleine Testdatei.\n  ❯ 2. [✔] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [✔] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n    1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [✔] README\n           Eine kurze Anleitung.\n  ❯ 3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [✔] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n    1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [✔] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n  ❯ 4. [✔] Type something else\n       Submit\n\n  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n    1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [✔] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n  ❯ 4. [✔] mine, too\n       Submit\n\n  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Extras\n\n  Welche Extras sollen dabei sein?\n    1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [✔] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [✔] mine, too\n  ❯    Submit\n\n  ↑/↓ to navigate · enter to confirm · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+  ]
+ },
+ {
+  "name": "two questions, own answer first",
+  "version": "2.1.354",
+  "questions": [
+   {
+    "header": "Sprache",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.",
+      "label": "Python (Recommended)"
+     },
+     {
+      "description": "Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.",
+      "label": "Bash"
+     },
+     {
+      "description": "Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.",
+      "label": "Node"
+     }
+    ],
+    "question": "Welche Sprache soll das Skript haben?"
+   },
+   {
+    "header": "Extras",
+    "multiSelect": true,
+    "options": [
+     {
+      "description": "Eine kleine Testdatei.",
+      "label": "Tests"
+     },
+     {
+      "description": "Eine kurze Anleitung.",
+      "label": "README"
+     },
+     {
+      "description": "Ausgaben mit Zeitstempel.",
+      "label": "Logging"
+     }
+    ],
+    "question": "Welche Extras sollen dabei sein?"
+   }
+  ],
+  "answers": [
+   {
+    "other": "Rust, bitte",
+    "picks": []
+   },
+   {
+    "picks": [
+     0,
+     2
+    ]
+   }
+  ],
+  "keys": [
+   "4",
+   "Rust, bitte",
+   "Enter",
+   "1",
+   "3",
+   "Tab",
+   "1"
+  ],
+  "screens": [
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Sprache   Extras   Submit\n\n  Welche Sprache soll das Skript haben?\n  ❯ 1. Python (Recommended)\n       Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.\n    2. Bash\n       Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.\n    3. Node\n       Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.\n    4. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Sprache   Extras   Submit\n\n  Welche Sprache soll das Skript haben?\n    1. Python (Recommended)\n       Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.\n    2. Bash\n       Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.\n    3. Node\n       Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.\n  ❯ 4. Type something else\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Sprache   Extras   Submit\n\n  Welche Sprache soll das Skript haben?\n    1. Python (Recommended)\n       Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.\n    2. Bash\n       Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.\n    3. Node\n       Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.\n  ❯ 4. Rust, bitte\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Sprache ✔   Extras   Submit\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [ ] Tests\n           Eine kleine Testdatei.\n    2. [ ] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Sprache ✔   Extras ✔   Submit\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [✔] Tests\n           Eine kleine Testdatei.\n    2. [ ] README\n           Eine kurze Anleitung.\n    3. [ ] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Sprache ✔   Extras ✔   Submit\n\n  Welche Extras sollen dabei sein?\n  ❯ 1. [✔] Tests\n           Eine kleine Testdatei.\n    2. [ ] README\n           Eine kurze Anleitung.\n    3. [✔] Logging\n           Ausgaben mit Zeitstempel.\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Sprache ✔   Extras ✔   Submit\n\n  Sprache:  Rust, bitte\n  Extras:   Tests, Logging\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+  ]
+ },
+ {
+  "name": "three questions, long and CJK text, 60 columns",
+  "version": "2.1.354",
+  "questions": [
+   {
+    "header": "Report",
+    "multiSelect": true,
+    "options": [
+     {
+      "description": "A summary, with commas.",
+      "label": "Short, sweet"
+     },
+     {
+      "description": "Everything.",
+      "label": "Long"
+     },
+     {
+      "description": "用中文寫。",
+      "label": "中文報告"
+     }
+    ],
+    "question": "Which of these very long and rather elaborate alternatives would you like the assistant to use when it writes the final report for the whole team this week?"
+   },
+   {
+    "header": "讀者",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "Everyone, with a really long description that must wrap at the terminal width because it does not fit on one line at all, never.",
+      "label": "Everyone, all"
+     },
+     {
+      "description": "",
+      "label": "Me"
+     }
+    ],
+    "question": "這份報告要給誰看？"
+   },
+   {
+    "header": "More",
+    "multiSelect": true,
+    "options": [
+     {
+      "description": "a",
+      "label": "A"
+     },
+     {
+      "description": "b",
+      "label": "B"
+     }
+    ],
+    "question": "More?"
+   }
+  ],
+  "answers": [
+   {
+    "other": "eigene, Idee",
+    "picks": [
+     0,
+     2
+    ]
+   },
+   {
+    "picks": [
+     0
+    ]
+   },
+   {
+    "picks": [
+     0,
+     1
+    ]
+   }
+  ],
+  "keys": [
+   "1",
+   "3",
+   "4",
+   "Down",
+   "Down",
+   "Down",
+   "eigene, Idee",
+   "Tab",
+   "Enter",
+   "1",
+   "1",
+   "2",
+   "Tab",
+   "1"
+  ],
+  "screens": [
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n  ❯ 1. [ ] Short, sweet\n           A summary, with commas.\n    2. [ ] Long\n           Everything.\n    3. [ ] 中文報告\n           用中文寫。\n    4. [ ] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n  ❯ 1. [✔] Short, sweet\n           A summary, with commas.\n    2. [ ] Long\n           Everything.\n    3. [ ] 中文報告\n           用中文寫。\n    4. [ ] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n  ❯ 1. [✔] Short, sweet\n           A summary, with commas.\n    2. [ ] Long\n           Everything.\n    3. [✔] 中文報告\n           用中文寫。\n    4. [ ] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n  ❯ 1. [✔] Short, sweet\n           A summary, with commas.\n    2. [ ] Long\n           Everything.\n    3. [✔] 中文報告\n           用中文寫。\n    4. [✔] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n    1. [✔] Short, sweet\n           A summary, with commas.\n  ❯ 2. [ ] Long\n           Everything.\n    3. [✔] 中文報告\n           用中文寫。\n    4. [✔] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n    1. [✔] Short, sweet\n           A summary, with commas.\n    2. [ ] Long\n           Everything.\n  ❯ 3. [✔] 中文報告\n           用中文寫。\n    4. [✔] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n    1. [✔] Short, sweet\n           A summary, with commas.\n    2. [ ] Long\n           Everything.\n    3. [✔] 中文報告\n           用中文寫。\n  ❯ 4. [✔] Type something else\n       Next\n\n  enter to confirm · ctrl+g to edit in Vim · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n    1. [✔] Short, sweet\n           A summary, with commas.\n    2. [ ] Long\n           Everything.\n    3. [✔] 中文報告\n           用中文寫。\n  ❯ 4. [✔] eigene, Idee\n       Next\n\n  enter to confirm · ctrl+g to edit in Vim · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  │ Which of these very long and rather elaborate\n  │ alternatives would you like the assistant to use when\n  │ it writes the final report for the whole team this\n  │ week?\n    1. [✔] Short, sweet\n           A summary, with commas.\n    2. [ ] Long\n           Everything.\n    3. [✔] 中文報告\n           用中文寫。\n    4. [✔] eigene, Idee\n  ❯    Next\n\n  ↑/↓ to navigate · enter to confirm · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者   More   Submit\n\n  這份報告要給誰看？\n  ❯ 1. Everyone, all\n       Everyone, with a really long description that must\n       wrap at the terminal width because it does not fit\n       on one line at all, never.\n    2. Me\n    3. Type something else\n\n  ←/→ to switch · enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者 ✔   More   Submit\n\n  More?\n  ❯ 1. [ ] A\n           a\n    2. [ ] B\n           b\n    3. [ ] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者 ✔   More ✔   Submit\n\n  More?\n  ❯ 1. [✔] A\n           a\n    2. [ ] B\n           b\n    3. [ ] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者 ✔   More ✔   Submit\n\n  More?\n  ❯ 1. [✔] A\n           a\n    2. [✔] B\n           b\n    3. [ ] Type something else\n       Next\n\n  ←/→ to switch · space to toggle · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n  Ask  Report ✔   讀者 ✔   More ✔   Submit\n\n  Report:  \"Short, sweet\", 中文報告, \"eigene, Idee\"\n  讀者:    Everyone, all\n  More:    A, B\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ←/→ to switch · enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+  ]
+ },
+ {
+  "name": "four questions, two lines of tabs, 40 columns",
+  "version": "2.1.354",
+  "questions": [
+   {
+    "header": "Architecture",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "y",
+      "label": "Yes"
+     },
+     {
+      "description": "n",
+      "label": "No"
+     }
+    ],
+    "question": "First one?"
+   },
+   {
+    "header": "Architecture",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "y",
+      "label": "Yes"
+     },
+     {
+      "description": "n",
+      "label": "No"
+     }
+    ],
+    "question": "Second one?"
+   },
+   {
+    "header": "Data storage",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "y",
+      "label": "Yes"
+     },
+     {
+      "description": "n",
+      "label": "No"
+     }
+    ],
+    "question": "Third?"
+   },
+   {
+    "header": "Ask  Submit",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "y",
+      "label": "Yes"
+     },
+     {
+      "description": "n",
+      "label": "No"
+     }
+    ],
+    "question": "Fourth?"
+   }
+  ],
+  "answers": [
+   {
+    "picks": [
+     0
+    ]
+   },
+   {
+    "picks": [
+     1
+    ]
+   },
+   {
+    "picks": [
+     0
+    ]
+   },
+   {
+    "picks": [
+     1
+    ]
+   }
+  ],
+  "keys": [
+   "1",
+   "2",
+   "1",
+   "2",
+   "1"
+  ],
+  "screens": [
+   "❯ ask me\n\n────────────────────────────────────────\n  Ask  Architecture   Architecture\n   Data storage   \"Ask  Submit\"\n   Submit\n\n  First one?\n  ❯ 1. Yes\n       y\n    2. No\n       n\n    3. Type something else\n\n  enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────\n  Ask  Architecture ✔   Architecture\n   Data storage   \"Ask  Submit\"\n   Submit\n\n  Second one?\n  ❯ 1. Yes\n       y\n    2. No\n       n\n    3. Type something else\n\n  enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────\n  Ask  Architecture ✔\n   Architecture ✔   Data storage\n   \"Ask  Submit\"   Submit\n\n  Third?\n  ❯ 1. Yes\n       y\n    2. No\n       n\n    3. Type something else\n\n  enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────\n  Ask  Architecture ✔\n   Architecture ✔   Data storage ✔\n   \"Ask  Submit\"   Submit\n\n  Fourth?\n  ❯ 1. Yes\n       y\n    2. No\n       n\n    3. Type something else\n\n  enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────\n  Ask  Architecture ✔\n   Architecture ✔   Data storage ✔\n   \"Ask  Submit\" ✔   Submit\n\n  Architecture:   Yes\n  Architecture:   No\n  Data storage:   Yes\n  \"Ask  Submit\":  No\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  enter to select · esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────\n❯\n────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+  ]
+ },
+ {
+  "name": "older picker, review without a question line",
+  "version": "2.1.330",
+  "questions": [
+   {
+    "header": "Sprache",
+    "multiSelect": false,
+    "options": [
+     {
+      "description": "Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.",
+      "label": "Python (Recommended)"
+     },
+     {
+      "description": "Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.",
+      "label": "Bash"
+     },
+     {
+      "description": "Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.",
+      "label": "Node"
+     }
+    ],
+    "question": "Welche Sprache soll das Skript haben?"
+   },
+   {
+    "header": "Extras",
+    "multiSelect": true,
+    "options": [
+     {
+      "description": "Eine kleine Testdatei.",
+      "label": "Tests"
+     },
+     {
+      "description": "Eine kurze Anleitung.",
+      "label": "README"
+     },
+     {
+      "description": "Ausgaben mit Zeitstempel.",
+      "label": "Logging"
+     }
+    ],
+    "question": "Welche Extras sollen dabei sein?"
+   }
+  ],
+  "answers": [
+   {
+    "picks": [
+     1
+    ]
+   },
+   {
+    "picks": [
+     0,
+     2
+    ]
+   }
+  ],
+  "keys": [
+   "2",
+   "1",
+   "3",
+   "Tab",
+   "1"
+  ],
+  "screens": [
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n←  ☐ Sprache  ☐ Extras  ✔ Submit  →\n\nWelche Sprache soll das Skript haben?\n\n❯ 1. Python (Recommended)\n     Gut lesbar, breit verfügbar und ideal für Dateiarbeit und Skripte.\n  2. Bash\n     Ideal für kurze Shell-Aufgaben und einfache Dateioperationen.\n  3. Node\n     Sinnvoll, wenn das Projekt bereits JavaScript/TypeScript nutzt.\n  4. Type something.\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  5. Chat about this\n\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n←  ☒ Sprache  ☐ Extras  ✔ Submit  →\n\nWelche Extras sollen dabei sein?\n\n❯ 1. [ ] Tests\n         Eine kleine Testdatei.\n  2. [ ] README\n         Eine kurze Anleitung.\n  3. [ ] Logging\n         Ausgaben mit Zeitstempel.\n  4. [ ] Type something\n     Submit\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  5. Chat about this\n\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n←  ☒ Sprache  ☒ Extras  ✔ Submit  →\n\nWelche Extras sollen dabei sein?\n\n❯ 1. [✔] Tests\n         Eine kleine Testdatei.\n  2. [ ] README\n         Eine kurze Anleitung.\n  3. [ ] Logging\n         Ausgaben mit Zeitstempel.\n  4. [ ] Type something\n     Submit\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  5. Chat about this\n\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n←  ☒ Sprache  ☒ Extras  ✔ Submit  →\n\nWelche Extras sollen dabei sein?\n\n❯ 1. [✔] Tests\n         Eine kleine Testdatei.\n  2. [ ] README\n         Eine kurze Anleitung.\n  3. [✔] Logging\n         Ausgaben mit Zeitstempel.\n  4. [ ] Type something\n     Submit\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  5. Chat about this\n\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n←  ☒ Sprache  ☒ Extras  ✔ Submit  →\n\nReview your answers\n\n ● Welche Sprache soll das Skript haben?\n   → Bash\n ● Welche Extras sollen dabei sein?\n   → Tests, Logging\n\n❯ 1. Submit answers\n  2. Cancel",
+   "❯ ask me\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+  ]
+ }
+]

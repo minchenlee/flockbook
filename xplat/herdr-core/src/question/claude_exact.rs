@@ -202,6 +202,44 @@ pub fn drop_quote_bar<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     lines.iter().map(|l| { let t = trim_ws(l); if t.is_empty() { *l } else { &t['│'.len_utf8()..] } }).collect()
 }
 re!(submit_re, r"^(?:❯|\s)\s*Submit\s*$");
+re!(next_re, r"^(?:❯|\s)\s*Next\s*$");
+
+/// What differs between Claude's two picker layouts around the same rows.
+struct Look {
+    /// The Other row while empty, whitespace dropped.
+    empty: &'static str,
+    /// The multiSelect button under the rows.
+    button: &'static str,
+    /// From this width on a question may be drawn behind a quote bar.
+    quote_min: usize,
+}
+
+impl Look {
+    fn is_button(&self, line: &str) -> bool {
+        if self.button == "Next" { next_re() } else { submit_re() }.is_match(line)
+    }
+}
+
+/// The older picker's lines between the tab bar and the separator (see `claude_exact`).
+fn older_region<'a>(q: &QuestionRequest, n: usize, screen: &'a str) -> Option<Vec<&'a str>> {
+    let lines: Vec<&str> = screen.split('\n').collect();
+    let foot = lines.iter().rposition(|l| !trim_ws(l).is_empty())?;
+    if !claude_key_line(lines[foot]) {
+        return None;
+    }
+    let sep = lines[..foot].iter().rposition(|l| {
+        let t = trim_ws(l);
+        gcount(t) >= 3 && t.graphemes(true).all(|g| g == "─")
+    })?;
+    if bare(&lines[sep + 1..foot].concat()) != format!("{}.Chataboutthis", n + 2) {
+        return None;
+    }
+    let head = lines[..sep].iter().rposition(|l| {
+        let t = trim_ws(l);
+        t.starts_with('☐') || t.starts_with('☒') || t.starts_with('←')
+    })?;
+    claude_bar(q, lines[head]).then(|| lines[head + 1..sep].to_vec())
+}
 
 /// The rows read so far in `claude_exact`: which region lines are rows (or Submit), and where the current row's
 /// line ends.
@@ -240,7 +278,8 @@ impl Rows<'_> {
 /// the question text, per row an optional focus mark "❯", "i.", the box (multiSelect), the label and the
 /// description, then the Other row ("Type something." / "Type something" while empty, else `other`: the text
 /// the hub typed) and, multiSelect, the Submit row. Exactly one focus mark, on a row or Submit; `focus` says
-/// which one it must be (`Auto`: from `other`, as in `shows`). `checks`: the [✔] rows (Other = index n), when given.
+/// which one it must be (`Auto`: from `other`, as in `shows`). The newer picker (`claude_ask`) has its own bar and
+/// key line around the same rows; its button says "Next" when there are more questions. `checks`: the [✔] rows (Other = index n), when given.
 pub fn claude_exact(
     q: &QuestionRequest,
     k: usize,
@@ -254,40 +293,30 @@ pub fn claude_exact(
     }
     let want = &q.questions[k];
     let n = want.options.len();
-    let lines: Vec<&str> = screen.split('\n').collect();
-    let Some(foot) = lines.iter().rposition(|l| !trim_ws(l).is_empty()) else { return false };
-    if !claude_key_line(lines[foot]) {
-        return false;
-    }
-    let Some(sep) = lines[..foot].iter().rposition(|l| {
-        let t = trim_ws(l);
-        gcount(t) >= 3 && t.graphemes(true).all(|g| g == "─")
-    }) else {
-        return false;
+    let ask = ask_screen(screen);
+    let (region, look) = match &ask {
+        // The newer picker quotes any question that wraps, a short one in a narrow pane too.
+        Some(a) => {
+            let button = if q.questions.len() > 1 { "Next" } else { "Submit" };
+            let region = a.bar_of(q).and_then(|_| a.region());
+            (region, Look { empty: "Typesomethingelse", button, quote_min: 0 })
+        }
+        None => {
+            let empty = if want.multi_select { "Typesomething" } else { "Typesomething." };
+            (older_region(q, n, screen), Look { empty, button: "Submit", quote_min: QUOTE_MIN })
+        }
     };
-    if bare(&lines[sep + 1..foot].concat()) != format!("{}.Chataboutthis", n + 2) {
-        return false;
-    }
-    let Some(head) = lines[..sep].iter().rposition(|l| {
-        let t = trim_ws(l);
-        t.starts_with('☐') || t.starts_with('☒') || t.starts_with('←')
-    }) else {
-        return false;
-    };
-    if !claude_bar(q, lines[head]) {
-        return false;
-    }
+    let Some(mut region) = region else { return false };
     // The text between the bar and the separator, whitespace dropped, with where each line starts. Structure is
     // read from lines, never from the dropped-whitespace text: a row is a line of its own in Claude's
     // two-column focus slot ("❯ " or "  ", then "N."), Submit a line of its own; a mark or a number anywhere
     // else is text. Every row-like line must be one of the rows read (free text cannot hide or add a row).
-    let mut region: Vec<&str> = lines[head + 1..sep].to_vec();
     // The question text's lines (above the first row) without a block-quote bar (2.1.322, long questions).
     let first_row = region.iter().position(|l| row_re().is_match(l)).unwrap_or(region.len());
     // A short question is never quoted: its lines are checked as drawn. A long one without the bar. A long text
     // that itself starts with "│" is refused: "│ text" on screen is also `text` behind the bar, so which
     // question is shown cannot be told.
-    if display_width(&want.text) >= QUOTE_MIN {
+    if display_width(&want.text) >= look.quote_min {
         if trim_ws(&want.text).starts_with('│') {
             return false;
         }
@@ -340,24 +369,23 @@ pub fn claude_exact(
     if other_marked {
         marks.push(n);
     }
-    let empty = if want.multi_select { "Typesomething" } else { "Typesomething." };
     let field = match other {
         Some(o) if !o.is_empty() => bare(o),
-        _ => empty.to_string(),
+        _ => look.empty.to_string(),
     };
     if !r.run.take(&field) {
         return false;
     }
     if want.multi_select {
         let Some(&l) = r.starts.get(&r.run.pos) else { return false };
-        if !submit_re().is_match(region[l]) {
+        if !look.is_button(region[l]) {
             return false;
         }
         r.row_lines.insert(l);
         if r.run.take("❯") {
             marks.push(n + 1);
         }
-        if !r.run.take("Submit") {
+        if !r.run.take(look.button) {
             return false;
         }
     }
@@ -370,7 +398,7 @@ pub fn claude_exact(
         if r.row_lines.contains(&i) {
             continue;
         }
-        if row_re().is_match(l) || submit_re().is_match(l) || trim_ws(l).starts_with('❯') {
+        if row_re().is_match(l) || look.is_button(l) || trim_ws(l).starts_with('❯') {
             return false;
         }
     }
@@ -421,13 +449,13 @@ pub enum CollisionKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Form {
+pub(super) enum Form {
     Quoted,
     Unquoted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Cand {
+pub(super) struct Cand {
     picks: Vec<usize>,
     other: Option<String>,
 }
@@ -450,7 +478,7 @@ fn quote_if_comma(s: String, multi: bool, form: Form) -> String {
     }
 }
 
-fn cand_parts(question: &Question, cand: &Cand, form: Form) -> Option<Vec<Vec<String>>> {
+pub(super) fn cand_parts(question: &Question, cand: &Cand, form: Form) -> Option<Vec<Vec<String>>> {
     let mut parts = Vec::with_capacity(cand.picks.len() + usize::from(cand.other.is_some()));
     for &p in &cand.picks {
         let opt = question.options.get(p)?;
@@ -512,7 +540,7 @@ fn canonical_cand(a: &QuestionAnswer) -> Option<Cand> {
     Some(Cand { picks, other })
 }
 
-fn validate_question_caps(q: &Question) -> bool {
+pub(super) fn validate_question_caps(q: &Question) -> bool {
     let qt = bare(&q.text);
     if q.cut_labels || q.options.len() > MAX_REVIEW_OPTIONS || qt.is_empty() || qt.contains('│') {
         return false;
@@ -523,7 +551,7 @@ fn validate_question_caps(q: &Question) -> bool {
     })
 }
 
-fn validate_answer_caps(q: &Question, a: &QuestionAnswer) -> Result<(), CollisionKind> {
+pub(super) fn validate_answer_caps(q: &Question, a: &QuestionAnswer) -> Result<(), CollisionKind> {
     if a.picks.iter().any(|&p| p >= q.options.len()) {
         return Err(CollisionKind::Picks);
     }
@@ -541,7 +569,7 @@ fn validate_answer_caps(q: &Question, a: &QuestionAnswer) -> Result<(), Collisio
 }
 
 /// Match `parts[0] , parts[1] , ...` starting at `tail`, returning all matched byte lengths.
-fn match_parts_at(tail: &str, parts: &[Vec<String>]) -> Vec<usize> {
+pub(super) fn match_parts_at(tail: &str, parts: &[Vec<String>]) -> Vec<usize> {
     let mut offsets = vec![0usize];
     for (j, alts) in parts.iter().enumerate() {
         if j > 0 {
@@ -689,7 +717,7 @@ fn dp_form(
     (chosen_pos.contains(&body_str.len()), other_pos.contains(&body_str.len()))
 }
 
-fn cands_for_question(q: &Question, a: Option<&QuestionAnswer>) -> Option<(Vec<Cand>, Option<usize>)> {
+pub(super) fn cands_for_question(q: &Question, a: Option<&QuestionAnswer>) -> Option<(Vec<Cand>, Option<usize>)> {
     let chosen = a.and_then(canonical_cand);
     let other_bare = chosen.as_ref().and_then(|c| c.other.as_deref());
     let cands = cand_variants(q, other_bare);
@@ -970,7 +998,10 @@ pub fn claude_review_exact(q: &QuestionRequest, answers: &[QuestionAnswer], scre
     if !claude_bar(q, lines[head]) {
         return false;
     }
-    let Some(ready) = lines.iter().rposition(|l| trim_ws(l) == "Ready to submit your answers?") else { return false };
+    // 2.1.330 no longer asks "Ready to submit your answers?": its buttons end the list.
+    let asks = lines.iter().rposition(|l| trim_ws(l) == "Ready to submit your answers?");
+    let buttons = || lines.iter().rposition(|l| trim_ws(trim_ws(l).trim_start_matches('❯')) == "1. Submit answers");
+    let Some(ready) = asks.or_else(buttons) else { return false };
     if ready <= title {
         return false;
     }
@@ -1058,7 +1089,7 @@ pub fn claude_review_exact(q: &QuestionRequest, answers: &[QuestionAnswer], scre
     }
 
     let mut run = Run { chars: fchars, pos: 0 };
-    if !(fstarts.contains(&run.pos) && run.take("Readytosubmityouranswers?")) {
+    if asks.is_some() && !(fstarts.contains(&run.pos) && run.take("Readytosubmityouranswers?")) {
         return false;
     }
     let mut marks = 0;

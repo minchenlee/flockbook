@@ -81,12 +81,12 @@ fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
 pub const PROMPT_MARKER: &str = "Do you want";
 
 /// The whole prompt shape: a line "Do you want …?" followed within a few lines by the option "1. Yes", and no
-/// question-picker footer ("Type something", "Chat about this"). Grok's and agy's prompts are their own boxes.
+/// question-picker footer ("Type something", "Chat about this", the newer picker's key line). Grok's and agy's prompts are their own boxes.
 pub fn screen_shows_prompt(screen: &str) -> bool {
     if grok_box(screen).is_some() || agy_box(screen).is_some() {
         return true;
     }
-    if screen.contains("Chat about this") || screen.contains("Type something") {
+    if screen.contains("Chat about this") || screen.contains("Type something") || question_adapter::ask_screen(screen).is_some() {
         return false;
     }
     let ls: Vec<String> = screen.split('\n').map(|l| l.trim_matches(|c| "│|┃ \t".contains(c)).to_string()).collect();
