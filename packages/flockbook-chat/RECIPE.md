@@ -72,6 +72,12 @@ A tab named "Chat · <agent>". Colors come from the theme.
    curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh -s -- --helper-only
    ```
 
+   On Windows, in PowerShell or cmd:
+
+   ```powershell
+   powershell -c "& ([scriptblock]::Create((irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1))) --helper-only"
+   ```
+
    With the Flockbook layout already installed, the helper is there: skip this step.
 3. `herdr-app check <herdr-app home>/mods/flockbook-chat`.
 

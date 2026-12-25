@@ -25,7 +25,7 @@ main() {
         aarch64|arm64) target=aarch64-unknown-linux-musl ;;
         *) die "there is no helper for Linux on $arch yet." ;;
       esac ;;
-    MINGW* | MSYS* | CYGWIN*) die "Windows is not supported yet. Flockbook for the Herdr app installs on macOS and Linux." ;;
+    MINGW* | MSYS* | CYGWIN*) die "on Windows, use: powershell -c \"irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex\"" ;;
     *) die "$os is not supported yet. Flockbook for the Herdr app installs on macOS and Linux." ;;
   esac
 

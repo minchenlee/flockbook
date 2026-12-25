@@ -8,7 +8,12 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::process::Command;
 
-pub const ONE_LINE: &str = "curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh";
+/// The one-line install. The mod shows the same one when the helper is missing (herdr-app/mods/flockbook/install.js).
+pub const ONE_LINE: &str = if cfg!(windows) {
+    "powershell -c \"irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex\""
+} else {
+    "curl -fsSL https://github.com/minchenlee/flockbook/releases/latest/download/install.sh | sh"
+};
 const LATEST: &str = "https://api.github.com/repos/minchenlee/flockbook/releases/latest";
 const DAY: u64 = 24 * 60 * 60;
 

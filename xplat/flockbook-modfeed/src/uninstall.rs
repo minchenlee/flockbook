@@ -219,6 +219,8 @@ pub fn run(args: &[String]) -> i32 {
             fs::rename(own.join("backup"), &kept_backup)?;
         }
         if own.exists() {
+            #[cfg(windows)]
+            move_programs_out(&own.join("bin"))?;
             fs::remove_dir_all(&own)?;
         }
         for p in &extra {
@@ -242,6 +244,19 @@ pub fn run(args: &[String]) -> i32 {
     }
     println!("A helper Flockbook put on another machine stays there: delete ~/.local/share/flockbook/helper on that machine.");
     0
+}
+
+/// Windows does not delete a program that runs, and this helper is most often the one in `bin`. It lets it be moved,
+/// so the programs there go to the temp folder.
+#[cfg(windows)]
+fn move_programs_out(bin: &Path) -> std::io::Result<()> {
+    let Ok(rd) = fs::read_dir(bin) else { return Ok(()) };
+    for (n, e) in rd.flatten().enumerate() {
+        if fs::remove_file(e.path()).is_err() {
+            fs::rename(e.path(), std::env::temp_dir().join(format!("flockbook-modfeed-removed-{}-{n}.exe", std::process::id())))?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes `dir` and the folders under it that are empty, deepest first; a folder with a file in it stays.

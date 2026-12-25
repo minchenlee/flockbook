@@ -18,7 +18,7 @@ case "$os" in
       aarch64|arm64) rel=remote/aarch64-unknown-linux-musl/flockbook-modfeed ;;
       *) die "there is no helper for Linux on $(uname -m) yet." ;;
     esac ;;
-  MINGW* | MSYS* | CYGWIN*) die "Windows is not supported yet. Flockbook for the Herdr app installs on macOS and Linux." ;;
+  MINGW* | MSYS* | CYGWIN*) die "this zip has no Windows helper. On Windows: powershell -c \"irm https://github.com/minchenlee/flockbook/releases/latest/download/install.ps1 | iex\"" ;;
   *) die "$os is not supported yet. Flockbook for the Herdr app installs on macOS and Linux." ;;
 esac
 
