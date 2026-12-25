@@ -18,6 +18,8 @@ export const fill = (t, n = 2) => (rgb(t.foreground) ? alpha(t.foreground, [0, 0
 // A chosen option's background: a breath of the accent.
 export const chosen = (t) => (rgb(t.accent) ? alpha(t.accent, 0.12) : t.selected);
 const dark = (t) => rgb(t.background) && luminance(t.background) < 0.2;
+// Maximum contrast for the outline and letters on an active workspace.
+export const workspaceInk = (t) => !rgb(t.background) ? t.foreground : dark(t) ? "#ffffff" : "#000000";
 // A field or a row set into a card. In a light theme with white cards the window's gray would look like a stain
 // there, so it is a light tint.
 export const well = (t) => (rgb(t.background) && !dark(t) && luminance(t.raised) > luminance(t.background) ? fill(t, 1) : t.background);
