@@ -270,6 +270,12 @@ export function pictureBox(row, width, open = false, k = 1, zoom = 1) {
 // The sizes are the drawing's (metrics.js).
 export function rowHeight(row, width, open = false, k = 1, zoom = 1) {
   switch (row.k) {
+    case "shell": {
+      // Two 1 px borders, 10 px vertical padding, a 20 px label and its gap.
+      const lines = (row.text || "").split(/\r?\n/).reduce((n, line) =>
+        n + Math.max(1, wrapLines(line.replace(/\t/g, "    "), width - 30, 13 * k)), 0);
+      return 2 * ROW_PAD_Y + 22 + 20 + 4 + lines * lineHeight(13 * k, zoom);
+    }
     case "user":
       if (row.from != null) return CHIP_ROW + (open ? markdownHeight(row.text || "", width - OPEN_INDENT, null, k, zoom) + CHIP_GAP : 0);
       // Pictures (a terminal on this machine, `feed --pictures`): their strip; else "N images", one line.

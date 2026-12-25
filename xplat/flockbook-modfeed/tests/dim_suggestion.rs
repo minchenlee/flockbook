@@ -1,5 +1,5 @@
-//! Claude Code's prompt suggestion (issue #11, item 2): an empty box can show a dim "/clear" the person did not type.
-//! The screen's text cannot tell it from typed "/clear", so `send` takes one look at the first paint through a
+//! Claude Code's prompt suggestion (issue #11, item 2): an empty box can show a dim "/clear" (or any
+//! prompt, issue #79) the person did not type. The screen's text cannot tell it from typed text, so `send` takes one look at the first paint through a
 //! watch-only attach: all dim with the cursor at the box start is a suggestion, and the text is sent. Typed text, or
 //! any doubt (the attach refused, no paint in time), is refused as before: `box_not_empty`, nothing typed.
 #![cfg(unix)]
@@ -73,6 +73,30 @@ fn a_dim_slash_suggestion_does_not_block_a_send() {
     fake.set_screen("t1", &format!("● Done.\n\n{rule}\n❯\u{a0}/compact\n{rule}\n  ~/proj\n"));
     assert_eq!(send(&fake.path)["result"], "box_not_empty", "the paint must read what the screen does");
     assert_eq!(sends(), 1);
+}
+
+/// Issue #79: the same look for any text, on one row or more. The screen's text is the same for a half-typed draft and
+/// a suggestion; only the paint differs.
+#[test]
+fn a_draft_blocks_a_send_and_a_suggestion_does_not() {
+    let rule = "─".repeat(40);
+    let dim = |t: &str| format!("\x1b[0m\x1b[2m{t}\x1b[0m");
+    // (the box's rows, the cursor after them)
+    for (rows, end) in [(vec!["run the tests"], "4;16"), (vec!["run the tests and then", "fix what fails"], "5;17")] {
+        let fake = FakeHc::start();
+        fake.set_terminals(vec![claude("t1", "idle", "idle")]);
+        fake.set_screen("t1", &format!("● Done.\n\n{rule}\n❯\u{a0}{}\n{rule}\n  ~/proj\n", rows.join("\n  ")));
+        let paint = |rows: Vec<String>, cursor: &str| {
+            let n = rows.len();
+            format!("\x1b[2J\x1b[1;1H● Done.\x1b[3;1H{rule}\x1b[4;1H❯\u{a0}{}\x1b[{};1H{rule}\x1b[{cursor}H", rows.join("\r\n  "), 4 + n).into_bytes()
+        };
+        fake.set_paint("t1", &paint(rows.iter().map(|r| r.to_string()).collect(), end));
+        assert_eq!(send(&fake.path)["result"], "box_not_empty", "a draft ({rows:?})");
+        assert!(fake.calls("terminal.send").is_empty() && fake.calls("terminal.keys").is_empty(), "nothing typed ({rows:?})");
+        fake.set_paint("t1", &paint(rows.iter().map(|r| dim(r)).collect(), "4;3"));
+        assert_eq!(send(&fake.path)["result"], "sent", "a suggestion ({rows:?})");
+        assert_eq!(fake.calls("terminal.send").len(), 1);
+    }
 }
 
 /// Another agent came into the pane during the look: the gate runs again before anything is typed.

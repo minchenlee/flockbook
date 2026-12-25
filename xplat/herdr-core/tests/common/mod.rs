@@ -26,6 +26,7 @@ pub fn describe(items: &[ConversationItem]) -> Vec<String> {
         .iter()
         .map(|i| match &i.kind {
             ItemKind::UserText(t) => format!("user:{t}"),
+            ItemKind::ShellCommand(t) => format!("shell:{t}"),
             ItemKind::AssistantText(t) => format!("asst:{t}"),
             ItemKind::ToolChips(c) => format!("chips:{}", c.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("|")),
             ItemKind::PermissionRequest(p) => format!("perm:{}", p.command),

@@ -181,6 +181,7 @@ pub fn preview_of(items: &[herdr_core::ConversationItem]) -> Preview {
             ItemKind::AssistantText(s) => first_line(s),
             ItemKind::UserText(s) => format!("You: {}", first_line(s)),
             ItemKind::ToolChips(chips) => chips.last().map(|c| c.text.clone()).unwrap_or_default(),
+            ItemKind::ShellCommand(_) => continue,
             ItemKind::Status(s) => first_line(s),
         };
         if !text.is_empty() {

@@ -646,20 +646,32 @@ final class AppModel {
         else if sendHook != nil { shown = nil }   // checks: no real pane is read
         else { shown = try? await screen(paneId: id)?.visibleText(paneId: id) }
         guard let shown else { return nil }
+        guard AgentBox.hasText(kind: kind, screen: shown) == true else { return nil }
+        guard kind == "claude", let rows = AgentBox.claudeText(shown) else { return AgentBox.notEmpty }
         // Claude Code's prompt suggestions: its setting on this Mac; an agent on another machine: on (its default).
-        let suggests = kind == "claude" ? await Task.detached { [local = agentIsLocal(pane: id)] in AgentBox.claudeSuggests(home: local ? home : nil) }.value : false
-        guard AgentBox.hasText(kind: kind, screen: shown, claudeSuggests: suggests) == true else { return nil }
-        // Claude Code's box shows "/…" that may be its dim prompt suggestion, not typed text (issue #11, item 2). One
-        // watch-only look at the first paint (hc only; no keys, no resize; detached at once, `AgentBox.lookLimit` at
-        // most): sent only when it reads the same text, all dim, with the cursor at the box start. Any doubt: held back.
+        let suggests = await Task.detached { [local = agentIsLocal(pane: id)] in AgentBox.claudeSuggests(home: local ? home : nil) }.value
+        guard suggests else { return AgentBox.notEmpty }
+        // The text may be its dim prompt suggestion, not typed text (issue #11, item 2; issue #79). One watch-only look
+        // at the first paint (hc only; no keys, no resize; detached at once, `AgentBox.lookLimit` at most): sent only
+        // when it reads the same text, all dim, with the cursor at the box start. Any doubt: held back.
         // A phone's send checks the agent again after this (`readyForText` and its gate), as the helper's server does.
-        if suggests, let row = AgentBox.claudeSlashRow(shown), let paint = await firstPaint(pane: id),
-           AgentBox.suggestionInPaint(paint, text: row) { return nil }
-        return AgentBox.notEmpty
+        if canLook(pane: id) {
+            if let paint = await firstPaint(pane: id), AgentBox.suggestionInPaint(paint, text: rows) { return nil }
+            return AgentBox.notEmpty
+        }
+        // herdr's own panes have no such look. Holding back every send while a suggestion stands in the box would stop
+        // the chat, so only a "/" command counts as typed there; other text is a doubt and sends as before.
+        return rows[0].drop(while: \.isWhitespace).hasPrefix("/") ? AgentBox.notEmpty : nil
     }
 
-    /// The pane's first paint for the dim-suggestion look: hc panes only (herdr's own panes: nil, the send is held
-    /// back as before). Checks never attach to a real pane.
+    /// Whether the dim-suggestion look works on the pane: hc panes only. Checks: only with a paint hook.
+    func canLook(pane id: String) -> Bool {
+        if paintHook != nil { return true }
+        if sendHook != nil || screenHook != nil { return false }
+        return HCMapper.address(fromPaneId: id) != nil
+    }
+
+    /// The pane's first paint for the dim-suggestion look (`canLook`). Checks never attach to a real pane.
     func firstPaint(pane id: String) async -> Data? {
         if let paintHook { return await paintHook(id) }
         if sendHook != nil || screenHook != nil { return nil }

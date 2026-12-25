@@ -348,6 +348,15 @@ impl ConversationParser {
                         if meta {
                             continue;
                         }
+                        // Claude Code logs ! commands as user events. Keep the command
+                        // literal and leave the separate stdout/stderr records hidden.
+                        if let Some(command) = t.strip_prefix("<bash-input>").and_then(|s| s.strip_suffix("</bash-input>")) {
+                            if !command.trim().is_empty() && !command.contains("</bash-input>") {
+                                self.flush();
+                                self.done.push(ConversationItem::new(&bid, ItemKind::ShellCommand(command.into()), self.line_ts));
+                            }
+                            continue;
+                        }
                         let Some(shown) = user_visible(t) else { continue };
                         self.flush();
                         self.done.push(ConversationItem::new(&bid, ItemKind::UserText(shown), self.line_ts));

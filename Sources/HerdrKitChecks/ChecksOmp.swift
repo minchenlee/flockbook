@@ -23,6 +23,11 @@ private func ompHead(_ id: String, _ started: Date, _ cwd: String) -> String {
     check(HCMapper.process(t, kind: "omp") == nil, "omp kind: keys still need the omp process itself")
     check(SessionResolver.logPath(openFiles: ["/home/u/.omp/agent/sessions/-src-app/a.jsonl"], kind: "omp", home: "/home/u")
           == "/home/u/.omp/agent/sessions/-src-app/a.jsonl", "omp: an open log under ~/.omp")
+    // omp also keeps its advisor's and subagents' logs open, in the folder named after the session's.
+    let side = ["/home/u/.omp/agent/sessions/-src-app/a/__advisor.jsonl", "/home/u/.omp/agent/sessions/-src-app/a/Scout.jsonl"]
+    check(SessionResolver.logPath(openFiles: side + ["/home/u/.omp/agent/sessions/-src-app/a.jsonl"], kind: "omp", home: "/home/u")
+          == "/home/u/.omp/agent/sessions/-src-app/a.jsonl", "omp: the session's own open log, not its advisor's or a subagent's")
+    check(SessionResolver.logPath(openFiles: side, kind: "omp", home: "/home/u") == nil, "omp: a side log alone names no session")
 }
 
 @MainActor func checksOmpFolderNames() {

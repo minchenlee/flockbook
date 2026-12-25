@@ -151,7 +151,7 @@ pub fn estimate_chars<'a>(items: impl Iterator<Item = &'a ConversationItem>) -> 
 pub fn texts_of(pane: &str, it: &ConversationItem) -> Vec<Entry> {
     let mk = |role: Role, text: String| Entry { pane: pane.to_string(), item: it.id.clone(), role, text, ts: it.timestamp };
     match &it.kind {
-        ItemKind::UserText(s) => vec![mk(Role::You, s.clone())],
+        ItemKind::UserText(s) | ItemKind::ShellCommand(s) => vec![mk(Role::You, s.clone())],
         ItemKind::AssistantText(s) => vec![mk(Role::Agent, s.clone())],
         ItemKind::ToolChips(chips) => {
             let mut parts: Vec<String> = Vec::new();

@@ -114,18 +114,10 @@ extension QuestionAdapter {
         }
     }
 
-    /// The picker on screen is question `k` of the hooked request `q`, exactly. From the bottom: the key line (the
-    /// last line), "n+2. Chat about this" alone after the separator line, then from the last tab-bar line: the bar,
-    /// the question text, per row an optional focus mark "❯", "i.", the box (multiSelect), the label and the
-    /// description, then the Other row ("Type something." / "Type something" while empty, else `other`: the text
-    /// the hub typed) and, multiSelect, the Submit row. Exactly one focus mark, on a row or Submit; `focus` says
-    /// which one it must be (`.auto`: from `other`, as in `shows`). `checks`: the [✔] rows (Other = index n), when given.
-    static func claudeExact(_ q: QuestionRequest, question k: Int, screen: String, other: String?, focus: FieldFocus, checks: Set<Int>?) -> Bool {
-        guard q.agent == "claude", !q.toolUseId.hasPrefix("screen-"), q.questions.indices.contains(k) else { return false }
-        let want = q.questions[k], n = want.options.count
+    /// The older picker's lines between the tab bar and the separator (see `claudeExact`).
+    private static func olderRegion(_ q: QuestionRequest, options n: Int, screen: String) -> [String]? {
         let lines = screen.components(separatedBy: "\n")
-        let blank: (String) -> Bool = { $0.trimmingCharacters(in: .whitespaces).isEmpty }
-        guard let foot = lines.lastIndex(where: { !blank($0) }),
+        guard let foot = lines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
               claudeKeyLine(lines[foot]),
               let sep = lines[..<foot].lastIndex(where: { l in
                   let t = l.trimmingCharacters(in: .whitespaces); return t.count >= 3 && t.allSatisfy { $0 == "─" }
@@ -134,15 +126,43 @@ extension QuestionAdapter {
               let head = lines[..<sep].lastIndex(where: { l in
                   let t = l.trimmingCharacters(in: .whitespaces); return t.hasPrefix("☐") || t.hasPrefix("☒") || t.hasPrefix("←")
               }),
-              claudeBar(q, lines[head]) else { return false }
+              claudeBar(q, lines[head]) else { return nil }
+        return Array(lines[(head + 1)..<sep])
+    }
+
+    /// The picker on screen is question `k` of the hooked request `q`, exactly. From the bottom: the key line (the
+    /// last line), "n+2. Chat about this" alone after the separator line, then from the last tab-bar line: the bar,
+    /// the question text, per row an optional focus mark "❯", "i.", the box (multiSelect), the label and the
+    /// description, then the Other row ("Type something." / "Type something" while empty, else `other`: the text
+    /// the hub typed) and, multiSelect, the Submit row. Exactly one focus mark, on a row or Submit; `focus` says
+    /// which one it must be (`.auto`: from `other`, as in `shows`). The newer picker (`askScreen`) has its own bar and
+    /// key line around the same rows; its button says "Next" when there are more questions. `checks`: the [✔] rows (Other = index n), when given.
+    static func claudeExact(_ q: QuestionRequest, question k: Int, screen: String, other: String?, focus: FieldFocus, checks: Set<Int>?) -> Bool {
+        guard q.agent == "claude", !q.toolUseId.hasPrefix("screen-"), q.questions.indices.contains(k) else { return false }
+        let want = q.questions[k], n = want.options.count
+        // What differs between the two layouts: the Other row while empty, the multiSelect button, and from which width
+        // on a question may be drawn behind a quote bar (the newer picker quotes any question that wraps).
+        let empty: String, button: String, quoteFrom: Int, found: [String]?
+        if let a = askScreen(screen) {
+            empty = "Typesomethingelse"; button = q.questions.count > 1 ? "Next" : "Submit"; quoteFrom = 0
+            found = a.shownHeaders(of: q) == nil ? nil : a.region
+        } else {
+            empty = want.multiSelect ? "Typesomething" : "Typesomething."; button = "Submit"; quoteFrom = quoteMin
+            found = olderRegion(q, options: n, screen: screen)
+        }
+        guard var region = found else { return false }
         // The text between the bar and the separator, whitespace dropped, with where each line starts. Structure is
         // read from lines, never from the dropped-whitespace text: a row is a line of its own in Claude's
         // two-column focus slot ("❯ " or "  ", then "N."), Submit a line of its own; a mark or a number anywhere
         // else is text. Every row-like line must be one of the rows read (free text cannot hide or add a row).
-        var region = Array(lines[(head + 1)..<sep])
-        let rowRe = /^(❯ |  )(\d+)\.(?: |$)/, submitRe = /^(❯|\s)\s*Submit\s*$/
+        let rowRe = /^(❯ |  )(\d+)\.(?: |$)/
+        /// The button on a line of its own, behind the focus slot.
+        func isButton(_ l: String) -> Bool {
+            guard let c = l.first, c == "❯" || c.isWhitespace else { return false }
+            return l.dropFirst().trimmingCharacters(in: .whitespaces) == button
+        }
         let firstRow = region.firstIndex(where: { $0.firstMatch(of: rowRe) != nil }) ?? region.count
-        if displayWidth(want.text) >= quoteMin {
+        if displayWidth(want.text) >= quoteFrom {
             if want.text.trimmingCharacters(in: .whitespaces).hasPrefix("│") { return false }
             region.replaceSubrange(..<firstRow, with: dropQuoteBar(region[..<firstRow]))
         }
@@ -186,18 +206,17 @@ extension QuestionAdapter {
         }
         guard let otherMarked = row(n + 1), box(n) else { return false }
         if otherMarked { marks.append(n) }
-        let empty = want.multiSelect ? "Typesomething" : "Typesomething."
         guard take(other.map { $0.isEmpty ? empty : bare($0) } ?? empty) else { return false }
         if want.multiSelect {
-            guard let l = starts[pos], region[l].wholeMatch(of: submitRe) != nil else { return false }
+            guard let l = starts[pos], isButton(region[l]) else { return false }
             rowLines.insert(l)
             if take("❯") { marks.append(n + 1) }
-            guard take("Submit") else { return false }
+            guard take(button) else { return false }
         }
         guard pos == chars.count, marks.count == 1, let mark = marks.first else { return false }
         // No other line looks like a row, Submit or a focus mark.
         for (i, l) in region.enumerated() where !rowLines.contains(i) {
-            if l.firstMatch(of: rowRe) != nil || l.wholeMatch(of: submitRe) != nil || l.trimmingCharacters(in: .whitespaces).hasPrefix("❯") { return false }
+            if l.firstMatch(of: rowRe) != nil || isButton(l) || l.trimmingCharacters(in: .whitespaces).hasPrefix("❯") { return false }
         }
         if let checks, want.multiSelect, checks != checked { return false }
         // `.auto` as in `shows`: no hub text -> not on the Other row; "" -> on it (multiSelect: anywhere, Down moves
@@ -280,7 +299,7 @@ extension QuestionAdapter {
         return ReviewCand(picks: picks, other: other)
     }
 
-    private static func validateQuestionCaps(_ q: QuestionRequest.Question) -> Bool {
+    static func validateQuestionCaps(_ q: QuestionRequest.Question) -> Bool {
         let qt = bare(q.text)
         if q.cutLabels || q.options.count > maxReviewOptions || qt.isEmpty || qt.contains("│") { return false }
         return q.options.allSatisfy { o in
@@ -289,7 +308,7 @@ extension QuestionAdapter {
         }
     }
 
-    private static func validateAnswerCaps(_ q: QuestionRequest.Question, _ a: QuestionAnswer) -> CollisionKind? {
+    static func validateAnswerCaps(_ q: QuestionRequest.Question, _ a: QuestionAnswer) -> CollisionKind? {
         if a.picks.contains(where: { !q.options.indices.contains($0) }) { return .picks }
         let hasOther = otherText(a)
         if !q.multiSelect && a.picks.count + (hasOther != nil ? 1 : 0) > 1 { return .picks }
@@ -438,6 +457,14 @@ extension QuestionAdapter {
             return (cands, ci)
         }
         return (cands, nil)
+    }
+
+    /// `value` (whitespace dropped) on the newer review screen reads as answer `a`, and as no other choice of `q`.
+    static func readsAs(_ q: QuestionRequest.Question, _ a: QuestionAnswer, _ value: String) -> Bool {
+        guard let (cands, ci) = candsForQuestion(q, a), let ci else { return false }
+        let v = Array(value.utf8)
+        func reads(_ c: ReviewCand) -> Bool { candParts(q, c, .quoted).map { matchPartsAt(v[...], $0).contains(v.count) } ?? false }
+        return reads(cands[ci]) && !cands.indices.contains { $0 != ci && reads(cands[$0]) }
     }
 
     private static func singleQuestionCollides(_ q: QuestionRequest.Question, _ a: QuestionAnswer?) -> CollisionKind? {
@@ -640,10 +667,12 @@ extension QuestionAdapter {
                   (!a.picks.isEmpty || otherText(a) != nil) && validateAnswerCaps(k, a) == nil
               }) else { return false }
         let lines = screen.components(separatedBy: "\n")
+        let asks = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "Ready to submit your answers?" })
         guard let title = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "Review your answers" }),
               let head = lines[..<title].lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
               claudeBar(q, lines[head]),
-              let ready = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "Ready to submit your answers?" }),
+              // 2.1.330 no longer asks "Ready to submit your answers?": its buttons end the list.
+              let ready = asks ?? lines.lastIndex(where: { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ❯")) == "1. Submit answers" }),
               ready > title else { return false }
 
         // Strip quote bars ONLY inside confirmed quote-barred question-text sections ("│ ● <q.text>" up to the
@@ -729,7 +758,7 @@ extension QuestionAdapter {
             return pos + a.count <= fchars.count && Array(fchars[pos..<(pos + a.count)]) == a
         }
         func take(_ lit: String) -> Bool { guard has(lit) else { return false }; pos += lit.count; return true }
-        guard fstarts.contains(pos), take("Readytosubmityouranswers?") else { return false }
+        guard asks == nil || fstarts.contains(pos) && take("Readytosubmityouranswers?") else { return false }
         var marks = 0
         let first = fstarts.contains(pos)
         if take("❯") { marks += 1 }
