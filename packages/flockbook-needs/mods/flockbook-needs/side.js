@@ -143,6 +143,7 @@ export class SideView {
       const open = expandable && members.length > 0 && expanded.has(s.id);
       const rows = (open || highlight) && members.length ? tree(members, s.id) : [];
       const working = highlight && rows.some(row => row.status === "working");
+      const waiting = highlight && rows.some(row => row.status === "blocked"); // needs you: never dimmed
       const selectedRow = open && s.active && selected ? rows.find(row => row.address === selected.address) : null;
       const headerSelected = s.active && !selectedRow;
       const hovering = expandable && members.length && this.hovered === s.id && !dragging;
@@ -183,7 +184,7 @@ export class SideView {
         // A space where nothing waits or works reads quieter.
         .child(initials)
         .child(div().flex_1().min_w(0).truncate().text_size(13).when(headerSelected, (el) => el.font_weight(500))
-          .text_color((highlight ? working : s.active || (s.tabs ?? []).some((x) => x.status === "blocked" || x.status === "working")) ? t.foreground : t.muted).child(s.name))
+          .text_color((highlight ? working || waiting : s.active || (s.tabs ?? []).some((x) => x.status === "blocked" || x.status === "working")) ? t.foreground : t.muted).child(s.name))
         .child(h_flex().gap(3).items_center().flex_none()
           .children(shown.map((tab) => statusMark(tab.status, t, 12)))
           .when(more > 0, (el) => el.child(div().min_w(18).text_right().text_size(11).text_color(t.muted).child(`+${more}`))));

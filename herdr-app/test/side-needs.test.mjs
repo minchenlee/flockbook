@@ -153,6 +153,8 @@ test("highlighting works independently of expansion and includes live helpers", 
   assert.equal(byId(view.render(cx), "side-agent-t2"), null);
   fake.agents[1].status = "done";
   assert.equal(header().kids[0]._a.border_color, undefined);
+  assert.equal(header().kids[1]._a.text_color, "#foreground", "a workspace that waits for you (t1) is not dimmed");
+  for (const a of fake.agents) if (a.status === "blocked") a.status = "idle";
   assert.equal(header().kids[1]._a.text_color, "#muted");
   fake.terminals = [{ address: "t4", parent: "t2", state: "live", status: "working" }];
   assert.equal(header().kids[0]._a.border_color, "#foreground");
