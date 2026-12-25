@@ -554,10 +554,10 @@ public enum AgentBox {
     /// True: text. False: empty, or only its placeholder. Nil: the box is not found, or the agent is not one read
     /// here (then a send goes as before: no block on doubt).
     ///
-    /// Claude Code with prompt suggestions on (`claudeSuggests`, its default) shows a suggested prompt dim in the
-    /// empty box, and the screen's text has no dim: then only a box that starts with "/" (a command being typed; a
-    /// suggestion is not one) counts as text, and any other text is a doubt.
-    public static func hasText(kind: String, screen: String, claudeSuggests: Bool) -> Bool? {
+    /// Claude Code with prompt suggestions on (its default) shows a suggested prompt dim in the empty box, and the
+    /// screen's text has no dim: a suggestion counts as text here, and the terminal's paint tells the two apart
+    /// (`suggestionInPaint`).
+    public static func hasText(kind: String, screen: String) -> Bool? {
         let lines = screen.components(separatedBy: "\n")
         func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).isEmpty }
         var rows: [String]
@@ -567,7 +567,6 @@ public enum AgentBox {
             guard let r = ruled(lines, mark: "❯") else { return nil }
             let hint = r.count == 1 && ((r[0].hasPrefix("Try \"") && r[0].hasSuffix("\"")) || r[0] == QueuedInput.claudePlaceholder)
             rows = hint ? [] : r
-            if claudeSuggests, rows.contains(where: { !blank($0) }), !rows[0].drop(while: \.isWhitespace).hasPrefix("/") { return nil }
         case "codex":
             guard lines.contains(where: { $0.hasPrefix("› ") || $0.trimmingCharacters(in: .whitespaces) == "›" }) else { return nil }
             rows = QueuePull.codexBox(lines)
@@ -614,23 +613,26 @@ public enum AgentBox {
     /// How long a send looks at a pane's first paint for a dim suggestion (Rust: `cards::LOOK_LIMIT`).
     public static let lookLimit: TimeInterval = 0.5
 
-    /// Claude Code's box when it is one row starting with "/" (with prompt suggestions on, `hasText` counts it as
-    /// text, and it may be a dim suggestion): that row, trimmed. Rust: `claude_slash_row`.
-    public static func claudeSlashRow(_ screen: String) -> String? {
-        guard let rows = ruled(screen.components(separatedBy: "\n"), mark: "❯"), rows.count == 1,
-              rows[0].drop(while: \.isWhitespace).hasPrefix("/") else { return nil }
-        return rows[0].trimmingCharacters(in: .whitespaces)
+    /// The rows of Claude Code's box when it shows text (typed, or a dim prompt suggestion; a long one wraps to more
+    /// rows). Rust: `claude_box_text`.
+    public static func claudeText(_ screen: String) -> [String]? {
+        guard let rows = ruled(screen.components(separatedBy: "\n"), mark: "❯"),
+              rows.contains(where: { !visible($0).isEmpty }) else { return nil }
+        return rows
     }
 
-    /// Whether Claude Code's box row in `paint` (a terminal's first paint, from a watch-only attach) holds only a dim
-    /// prompt suggestion that reads `text`: every character after "❯ " is dim, they read `text`, and the cursor stands
-    /// at the box's start. Typed text is not dim and the cursor stands after it. Any doubt: false (the send is
-    /// refused). Rust: `claude_suggestion_in_paint`.
-    public static func suggestionInPaint(_ paint: Data, text: String) -> Bool {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return false }
+    /// The characters of `s` that are not spaces.
+    private static func visible(_ s: String) -> [Unicode.Scalar] { s.unicodeScalars.filter { !$0.properties.isWhitespace } }
+
+    /// Whether Claude Code's box in `paint` (a terminal's first paint, from a watch-only attach) holds only a dim
+    /// prompt suggestion that reads `text` (the box's rows on the screen, `claudeText`): every character after "❯ " and
+    /// on the rows under it is dim, each row reads as the screen's (spaces aside: a paint may jump over them), and the
+    /// cursor stands at the box's start. Typed text is not dim and the cursor stands after it. Any doubt: false (the
+    /// send is refused). Rust: `claude_suggestion_in_paint`.
+    public static func suggestionInPaint(_ paint: Data, text: [String]) -> Bool {
+        guard text.contains(where: { !visible($0).isEmpty }) else { return false }
         guard let (cells, cursor) = paintCells(String(decoding: paint, as: UTF8.self)) else { return false }
-        // The box row: the last row whose first visible character is "❯".
+        // The box's first row: the last row whose first visible character is "❯".
         var box: (row: Int, mark: Int)?
         for r in cells.keys.sorted().reversed() {
             let line = cells[r] ?? [:]
@@ -638,12 +640,12 @@ public enum AgentBox {
             if line[first]!.c == "❯" { box = (r, first); break }
         }
         guard let box, cursor.row == box.row, cursor.col == box.mark + 2 else { return false }
-        let line = cells[box.row] ?? [:]
-        let after = line.keys.sorted().filter { $0 >= box.mark + 2 }.map { line[$0]! }
-        var shown = String.UnicodeScalarView()
-        for cell in after { shown.append(cell.c == "\u{a0}" ? " " : cell.c) }
-        return String(shown).trimmingCharacters(in: .whitespacesAndNewlines) == text
-            && after.allSatisfy { $0.dim || $0.c.properties.isWhitespace }
+        return text.enumerated().allSatisfy { i, want in
+            let line = cells[box.row + i] ?? [:]
+            let from = i == 0 ? box.mark + 2 : 0
+            let shown = line.keys.sorted().filter { $0 >= from }.map { line[$0]! }.filter { !$0.c.properties.isWhitespace }
+            return shown.allSatisfy(\.dim) && shown.map(\.c) == visible(want)
+        }
     }
 
     struct PaintCell { var c: Unicode.Scalar; var dim: Bool }

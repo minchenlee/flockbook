@@ -188,12 +188,19 @@ extension ContentTests {
         screen = claude("❯\u{a0}/compact")
         r = await model.deliverResult("hello", pane: pane.id, kind: "claude")
         step("dim, but the paint reads other text than the screen: not sent (\(r))", r == .failed && typed == ["hello"] && MessageSender.takeRefusal("hello") == AgentBox.notEmpty)
+        // Any other text, the same look (issue #79): a half-typed draft holds the send back, a suggestion does not.
+        typed = []
+        screen = claude("❯\u{a0}run the tests")
+        painted = paint("❯\u{a0}run the tests", 16)
+        r = await model.deliverResult("hello", pane: pane.id, kind: "claude")
+        step("a half-typed draft: not sent (\(r))", r == .failed && typed.isEmpty && MessageSender.takeRefusal("hello") == AgentBox.notEmpty)
+        painted = paint("❯\u{a0}\u{1b}[0m\u{1b}[2mrun the tests\u{1b}[0m", 3)
+        r = await model.deliverResult("hello", pane: pane.id, kind: "claude")
+        step("the same text as a dim suggestion: sent (\(r))", r == .sent && typed == ["hello"])
         model.paintHook = nil
         typed = []
-        screen = claude("❯\u{a0}/sta")
-        screen = claude("❯\u{a0}run the tests")
         r = await model.deliverResult("hello", pane: pane.id, kind: "claude")
-        step("Claude Code with prompt suggestions on: other text may be a suggestion, so it is sent (\(r))", r == .sent && typed == ["hello"])
+        step("a pane with no look at the paint: other text may be a suggestion, so it is sent (\(r))", r == .sent && typed == ["hello"])
         put(home.appendingPathComponent(".claude/settings.json"), #"{"promptSuggestionEnabled": false}"#)
         r = await model.deliverResult("again", pane: pane.id, kind: "claude")
         step("suggestions off in the settings: the same text holds the send back (\(r))", r == .failed && typed == ["hello"] && MessageSender.takeRefusal("again") == AgentBox.notEmpty)

@@ -101,11 +101,11 @@ pub fn claude_suggests(home: Option<&Path>) -> bool {
 /// How long `send` looks at a pane's first paint for a dim suggestion.
 pub const LOOK_LIMIT: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Claude Code's box shows "/…" that may be its dim prompt suggestion, not typed text (issue #11, item 2). One
-/// watch-only look at the first paint (no keys, no resize; detached at once, `LOOK_LIMIT` at most): true only when it
-/// reads the same text, all dim, with the cursor at the box start. Any error or doubt: false (refused as before).
+/// Claude Code's box shows text that may be its dim prompt suggestion, not typed text (issue #11, item 2; issue #79).
+/// One watch-only look at the first paint (no keys, no resize; detached at once, `LOOK_LIMIT` at most): true only when
+/// it reads the same text, all dim, with the cursor at the box start. Any error or doubt: false (refused).
 fn dim_suggestion(client: &HcClient, pane_id: &str, screen: &str) -> bool {
-    let Some(text) = crate::queue::claude_slash_row(screen) else { return false };
+    let Some(text) = crate::queue::claude_box_text(screen) else { return false };
     client.first_paint(pane_id, LOOK_LIMIT).is_ok_and(|p| crate::queue::claude_suggestion_in_paint(&p, &text))
 }
 
@@ -500,10 +500,10 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
     // The text would go after what is in the agent's box ("/" + "/status" = "//status"). A box not found, an agent
     // not read, or no screen: it goes as before.
     let kind = pane.agent.as_ref().map(|a| a.kind.as_str()).unwrap_or("");
-    let suggests = kind == "claude" && claude_suggests(std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
+    let suggests = || kind == "claude" && claude_suggests(std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
     if let Ok(screen) = client.visible_text(&pane.id) {
-        if crate::queue::box_has_text(kind, &screen, suggests) == Some(true) {
-            if !(suggests && dim_suggestion(client, &pane.id, &screen)) {
+        if crate::queue::box_has_text(kind, &screen) == Some(true) {
+            if !(suggests() && dim_suggestion(client, &pane.id, &screen)) {
                 return box_not_empty();
             }
             // The look took up to LOOK_LIMIT: another agent may have come in meanwhile. Gate again before typing.

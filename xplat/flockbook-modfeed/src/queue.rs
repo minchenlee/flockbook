@@ -635,21 +635,17 @@ fn box_rows(lines: &[String], mark: char) -> Vec<String> {
 /// block on doubt). Spike 11-10 (Claude Code 2.1, Codex 0.167, pi 1.3, agy 1.5, Grok Build 1.0): `send` types after
 /// whatever is in the box, so a half-typed "/" turned "/status" into "//status".
 ///
-/// Claude Code with prompt suggestions on (`claude_suggests`, its default) shows a suggested prompt dim in the empty
-/// box, and the screen's text has no dim: then only a box that starts with "/" (a command being typed; a suggestion
-/// is not one) counts as text, and any other text is a doubt.
-pub fn box_has_text(kind: &str, screen: &str, claude_suggests: bool) -> Option<bool> {
+/// Claude Code with prompt suggestions on (its default) shows a suggested prompt dim in the empty box, and the
+/// screen's text has no dim: a suggestion counts as text here, and the terminal's paint tells the two apart
+/// (`claude_suggestion_in_paint`).
+pub fn box_has_text(kind: &str, screen: &str) -> Option<bool> {
     let lines = lines_of(screen);
     let rows = match kind {
         // "❯ " and its rows between the last two rules; its placeholder: "Try \"…\"", or the queue's.
         "claude" => {
             let rows = ruled(&lines, Some('❯'))?;
             let hint = rows.len() == 1 && ((rows[0].starts_with("Try \"") && rows[0].ends_with('"')) || rows[0] == CLAUDE_PLACEHOLDER);
-            let rows = if hint { vec![] } else { rows };
-            if claude_suggests && rows.iter().any(|r| !trim(r).is_empty()) && !rows[0].trim_start().starts_with('/') {
-                return None;
-            }
-            rows
+            if hint { vec![] } else { rows }
         }
         "codex" => {
             if !lines.iter().any(|l| l.starts_with("› ") || trim(l) == "›") {
@@ -687,26 +683,22 @@ pub fn box_has_text(kind: &str, screen: &str, claude_suggests: bool) -> Option<b
     Some(rows.iter().any(|r| !trim(r).is_empty()))
 }
 
-/// Claude Code's box when it is one row starting with "/" (with prompt suggestions on, `box_has_text` counts it as
-/// text, and it may be a dim suggestion): that row, trimmed.
-pub fn claude_slash_row(screen: &str) -> Option<String> {
-    let rows = ruled(&lines_of(screen), Some('❯'))?;
-    match &rows[..] {
-        [r] if r.trim_start().starts_with('/') => Some(trim(r).to_string()),
-        _ => None,
-    }
+/// The rows of Claude Code's box when it shows text (typed, or a dim prompt suggestion; a long one wraps to more rows).
+pub fn claude_box_text(screen: &str) -> Option<Vec<String>> {
+    ruled(&lines_of(screen), Some('❯')).filter(|rows| rows.iter().any(|r| !trim(r).is_empty()))
 }
 
-/// Whether Claude Code's box row in `paint` (a terminal's first paint, from a watch-only attach) holds only a dim
-/// prompt suggestion that reads `text`: every character after "❯ " is dim, they read `text`, and the cursor stands at
-/// the box's start. Typed text is not dim and the cursor stands after it. Any doubt: false (the send is refused).
-pub fn claude_suggestion_in_paint(paint: &[u8], text: &str) -> bool {
-    let text = text.trim();
-    if text.is_empty() {
+/// Whether Claude Code's box in `paint` (a terminal's first paint, from a watch-only attach) holds only a dim prompt
+/// suggestion that reads `text` (the box's rows on the screen, `claude_box_text`): every character after "❯ " and on
+/// the rows under it is dim, each row reads as the screen's (spaces aside: a paint may jump over them), and the cursor
+/// stands at the box's start. Typed text is not dim and the cursor stands after it. Any doubt: false (the send is
+/// refused).
+pub fn claude_suggestion_in_paint(paint: &[u8], text: &[String]) -> bool {
+    if text.iter().all(|r| trim(r).is_empty()) {
         return false;
     }
     let Some((cells, cursor)) = paint_cells(&String::from_utf8_lossy(paint)) else { return false };
-    // The box row: the last row whose first visible character is "❯".
+    // The box's first row: the last row whose first visible character is "❯".
     let mut rows: Vec<u32> = cells.keys().map(|&(r, _)| r).collect();
     rows.dedup();
     let Some((row, mark)) = rows.into_iter().rev().find_map(|r| {
@@ -718,9 +710,11 @@ pub fn claude_suggestion_in_paint(paint: &[u8], text: &str) -> bool {
     if cursor != (row, mark + 2) {
         return false;
     }
-    let after: Vec<&(char, bool)> = cells.range((row, mark + 2)..(row + 1, 0)).map(|(_, v)| v).collect();
-    let shown: String = after.iter().map(|(c, _)| if *c == '\u{a0}' { ' ' } else { *c }).collect();
-    shown.trim() == text && after.iter().all(|(c, dim)| *dim || c.is_whitespace())
+    text.iter().zip(row..).all(|(want, r)| {
+        let from = if r == row { mark + 2 } else { 0 };
+        let shown: Vec<(char, bool)> = cells.range((r, from)..(r + 1, 0)).map(|(_, &v)| v).filter(|(c, _)| !c.is_whitespace()).collect();
+        shown.iter().all(|&(_, dim)| dim) && shown.iter().map(|&(c, _)| c).eq(want.chars().filter(|c| !c.is_whitespace()))
+    })
 }
 
 /// No screen has more rows or columns: a position or move past it is doubt. Swift: `AgentBox.maxCoord`.
@@ -907,11 +901,10 @@ impl PullIo for Live<'_> {
 
 #[cfg(test)]
 mod box_tests {
-    fn box_has_text(kind: &str, screen: &str) -> Option<bool> {
-        super::box_has_text(kind, screen, false)
-    }
+    use super::box_has_text;
+
     fn box_has_text_c(screen: &str) -> Option<bool> {
-        super::box_has_text("claude", screen, false)
+        box_has_text("claude", screen)
     }
 
     const RULE: &str = "────────────────────────────────────────";
@@ -933,13 +926,13 @@ mod box_tests {
     }
 
     #[test]
-    fn claude_with_prompt_suggestions() {
-        let c = |row: &str| super::box_has_text("claude", &claude(row), true);
-        assert_eq!(c("❯\u{a0}run the tests"), None, "maybe its dim suggestion: a doubt, sent as before");
-        assert_eq!(c("❯\u{a0}/"), Some(true), "a command being typed is never a suggestion");
-        assert_eq!(c("❯\u{a0}/sta"), Some(true));
-        assert_eq!(c("❯\u{a0}"), Some(false));
-        assert_eq!(c("❯\u{a0}Try \"fix typecheck errors\""), Some(false));
+    fn claude_box_text() {
+        let c = |row: &str| super::claude_box_text(&claude(row));
+        assert_eq!(c("❯\u{a0}/clear"), Some(vec!["/clear".to_string()]));
+        assert_eq!(c("❯\u{a0}run the tests"), Some(vec!["run the tests".to_string()]));
+        assert_eq!(c("❯\u{a0}run the\n  tests"), Some(vec!["run the".to_string(), "tests".to_string()]), "wrapped");
+        assert_eq!(c("❯\u{a0}"), None, "an empty box");
+        assert_eq!(c(" Do you want to proceed?\n ❯ 1. Yes"), None, "a dialog: not the box");
     }
 
     // A first paint as Claude Code 2.1.322 gives it (spike 11-12, redacted): rule, box row, rule, footer; the cursor
@@ -952,9 +945,35 @@ mod box_tests {
     const DIM: &str = "❯\u{a0}\x1b[0m\x1b[2m/clear\x1b[0m";
     const TYPED: &str = "❯\u{a0}\x1b[0m\x1b[38;2;177;185;249m/clear\x1b[0m";
 
+    /// `text`: the box's rows on the screen, one per line.
+    fn suggestion(paint: &[u8], text: &str) -> bool {
+        super::claude_suggestion_in_paint(paint, &text.split('\n').map(String::from).collect::<Vec<_>>())
+    }
+
+    /// Issue #79: any text, not only "/…": the same characters typed or suggested, on one row or wrapped.
+    #[test]
+    fn any_suggestion_in_paint() {
+        let s = suggestion;
+        assert!(s(&paint("❯\u{a0}\x1b[0m\x1b[2mrun the tests\x1b[0m", 3), "run the tests"));
+        assert!(!s(&paint("❯\u{a0}run the tests", 16), "run the tests"), "typed, in the default colour");
+        assert!(!s(&paint("❯\u{a0}run\x1b[2m the tests\x1b[0m", 6), "run the tests"), "typed, with a dim completion after it");
+        assert!(s(&paint("❯\u{a0}\x1b[2mrun\x1b[1Cthe\x1b[1Ctests\x1b[0m", 3), "run the tests"), "spaces jumped over");
+        assert!(s(&paint("❯\u{a0}\x1b[2m跑測試\x1b[4;10H再說\x1b[0m", 3), "跑測試 再說"), "wide characters");
+        // Wrapped: the box's second row stands where `paint` has the lower rule.
+        let two = |a: &str, b: &str, at: &str| [paint(a, 3), format!("\x1b[5;1H\x1b[2K  {b}\x1b[6;1H{}\x1b[{at}H", "─".repeat(40)).into_bytes()].concat();
+        let dim = |t: &str| format!("\x1b[2m{t}\x1b[0m");
+        let first = format!("❯\u{a0}{}", dim("run the"));
+        assert!(s(&two(&first, &dim("tests"), "4;3"), "run the\ntests"), "a wrapped suggestion");
+        assert!(!s(&two("❯\u{a0}run the", "tests", "5;8"), "run the\ntests"), "a wrapped draft");
+        assert!(!s(&two("❯\u{a0}run the", "tests", "4;3"), "run the\ntests"), "a wrapped draft, the cursor moved to its start");
+        assert!(!s(&two(&first, "tests", "4;3"), "run the\ntests"), "the second row not dim");
+        assert!(!s(&two(&first, &dim("lints"), "4;3"), "run the\ntests"), "the second row reads other text");
+        assert!(!s(&paint(&first, 3), "run the\ntests"), "the second row is not in the paint");
+    }
+
     #[test]
     fn suggestion_in_paint() {
-        let s = super::claude_suggestion_in_paint;
+        let s = suggestion;
         assert!(s(&paint(DIM, 3), "/clear"), "dim, cursor at the box start: a suggestion");
         assert!(!s(&paint(TYPED, 9), "/clear"), "typed: a colour, cursor after it");
         assert!(!s(&paint(TYPED, 3), "/clear"), "not dim, wherever the cursor is");
@@ -973,7 +992,7 @@ mod box_tests {
     /// time) is doubt: the cut sequence may move the cursor or clear the row.
     #[test]
     fn a_cut_sequence_is_doubt() {
-        let s = super::claude_suggestion_in_paint;
+        let s = suggestion;
         for (cut, why) in [("\x1b[4;", "a CSI without its final byte"), ("\x1b", "a lone ESC"), ("\x1b]0;title", "an OSC without BEL or ST"),
                            ("\x1b]0;title\x1b", "an OSC cut inside its ST"), ("\x1b(", "a charset choice without its charset")] {
             let mut p = paint(DIM, 3);
@@ -992,7 +1011,7 @@ mod box_tests {
     /// "1" in its place.
     #[test]
     fn a_number_too_big_is_doubt() {
-        let s = super::claude_suggestion_in_paint;
+        let s = suggestion;
         for (tail, why) in [
             ("\x1b[4;2H\x1b[99999999999C", "a number too big to read"),
             ("\x1b[4;2H\x1b[99999C", "a move past any screen"),
