@@ -597,10 +597,16 @@ fn claude_box(lines: &[String]) -> Vec<String> {
 }
 
 /// Codex: the last row that starts with "› ", and the rows under it down to the footer. A newer footer has a
-/// status line with no "% left" (model · folder · thread title, after a blank line): that line is the footer's.
+/// status line with no "% left" (model · folder · thread title, after a blank line): that line is the footer's. With
+/// a draft in the box Codex can hide the shortcuts row: then the status line at the screen's end is the whole footer.
 fn codex_box(lines: &[String]) -> Vec<String> {
     let Some(i) = lines.iter().rposition(|l| l.starts_with("› ")) else { return vec![] };
-    let Some(end) = lines[i + 1..].iter().position(|l| l.contains("% left") || l.contains("? for shortcuts")) else { return vec![] };
+    let under = &lines[i + 1..];
+    let status_only = || {
+        let blank = under.windows(2).rposition(|w| trim(&w[0]).is_empty() && w[1].starts_with("  ") && w[1].contains(" · "))?;
+        (under.len() - blank <= 4).then_some(blank + 1)
+    };
+    let Some(end) = under.iter().position(|l| l.contains("% left") || l.contains("? for shortcuts")).or_else(status_only) else { return vec![] };
     let mut rows = &lines[i..i + 1 + end];
     if let [.., blank, status] = rows {
         if rows.len() > 2 && trim(blank).is_empty() && status.starts_with("  ") && status.contains(" · ") {

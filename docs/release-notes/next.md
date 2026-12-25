@@ -11,6 +11,7 @@ One short line: what this release is about.
 ### 🔒 Security
 
 ### 🐛 Bug Fixes
+- Chat (Herdr app and phone page, Codex): a long message no longer stays unsent in the terminal while the chat says it was sent. When Codex takes the Enter as a line break, Flockbook presses Enter once more; if Codex still does not start, the chat says so and keeps your text.
 - On Windows a resumed Codex pane checks which recent log it has open, so it no longer picks a newer conversation just because it shares the folder.
 
 - Herdr mod: `flockbook-modfeed uninstall --home <another home>` (a test home, say) no longer turns off the phone page or deletes `~/.flockbook/serve/` when they belong to your usual home.
