@@ -11,6 +11,7 @@ One short line: what this release is about.
 ### 🔒 Security
 
 ### 🐛 Bug Fixes
+- In the Herdr app, a chat on another machine that is slow to answer no longer keeps every other chat on the loading screen. Going to another layout and back shows a chat's messages at once.
 - On Windows a resumed Codex pane checks which recent log it has open, so it no longer picks a newer conversation just because it shares the folder.
 
 - Herdr mod: `flockbook-modfeed uninstall --home <another home>` (a test home, say) no longer turns off the phone page or deletes `~/.flockbook/serve/` when they belong to your usual home.
