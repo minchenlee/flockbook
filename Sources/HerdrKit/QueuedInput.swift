@@ -48,7 +48,12 @@ public struct QueuedInput: Codable, Hashable, Sendable {
 
     static func claudeRows(_ screen: String) -> (rows: [Row], inputEmpty: Bool)? {
         let lines = screen.components(separatedBy: "\n")
-        guard let hint = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces) == claudeHint }) else { return nil }
+        // Since 2.1.358 it is a result row: "  ⎿  Queued · ctrl+enter to send now".
+        func result(_ l: String) -> Bool { l.trimmingCharacters(in: .whitespaces).hasPrefix("⎿") }
+        guard let hint = lines.lastIndex(where: {
+            let t = $0.trimmingCharacters(in: .whitespaces)
+            return t == claudeHint || (result($0) && t.hasSuffix("Queued · " + claudeHint))
+        }) else { return nil }
         var groups: [Row] = [], cont: [String] = []
         var i = hint - 1
         while i >= 0 {
@@ -59,6 +64,8 @@ public struct QueuedInput: Codable, Hashable, Sendable {
                 if !groups.isEmpty, rows.count > 1, rows.last == "" { rows.removeLast() }   // the empty row above the next message
                 groups.insert(Row(text: rows.joined(separator: "\n"), gapped: gapped), at: 0)
                 cont = []
+            } else if result(l) {   // under a message Claude took already
+                break
             } else if blank, !groups.isEmpty || !cont.isEmpty {   // the newest message sits right on the hint
                 cont.append("")
             } else if l.hasPrefix("  "), !blank {
@@ -79,7 +86,8 @@ public struct QueuedInput: Codable, Hashable, Sendable {
     /// with an empty line (that row and the ones above it may be rows above the queue).
     static func claude(screen: String, log: ClaudeQueueLog) -> QueuedInput? {
         guard let shown = claudeRows(screen) else { return nil }
-        let rows = shown.rows, entries = log.items
+        // The log wraps a paste in `<pasted_content>`; the screen shows it as typed.
+        let rows = shown.rows, entries = log.items.map { e in e.map { $0.contains("<pasted_content") ? ConversationParser.unwrapPasted($0) : $0 } }
         var m = 0
         while m < entries.count, m < rows.count {
             let e = entries[entries.count - 1 - m], r = rows[rows.count - 1 - m]

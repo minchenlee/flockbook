@@ -8,7 +8,7 @@
 //! Pulling back (`pull`): only Claude Code's, only text the log gives exactly, and only with Up, then Ctrl-U one at a
 //! time (`ALLOWED_KEYS`). Never Escape: it interrupts the running turn.
 
-use herdr_core::conversation::ClaudeQueueLog;
+use herdr_core::conversation::{unwrap_pasted, ClaudeQueueLog};
 use herdr_core::{Agent, AgentStatus, BackendKind};
 use serde_json::{json, Value};
 
@@ -123,7 +123,9 @@ pub fn claude_screen(screen: &str) -> Option<(Vec<String>, bool)> {
 /// is `gapped`: `claude` keeps it only when the log has its text with the same blank lines.
 fn claude_rows(screen: &str) -> Option<(Vec<Row>, bool)> {
     let lines = lines_of(screen);
-    let hint = lines.iter().rposition(|l| trim(l) == CLAUDE_HINT)?;
+    // Since 2.1.358 it is a result row: "  ⎿  Queued · ctrl+enter to send now".
+    let result = |l: &str| trim(l).starts_with('⎿');
+    let hint = lines.iter().rposition(|l| trim(l) == CLAUDE_HINT || (result(l) && trim(l).ends_with(&format!("Queued · {CLAUDE_HINT}"))))?;
     let mut groups: Vec<Row> = vec![];
     let mut cont: Vec<String> = vec![];
     let mut i = hint as i64 - 1;
@@ -139,6 +141,8 @@ fn claude_rows(screen: &str) -> Option<(Vec<Row>, bool)> {
             }
             groups.insert(0, Row { text: rows.join("\n"), gapped });
             cont.clear();
+        } else if result(l) {
+            break; // under a message Claude took already
         } else if blank && (!groups.is_empty() || !cont.is_empty()) {
             cont.push(String::new()); // the newest message sits right on the hint
         } else if l.starts_with("  ") && !blank {
@@ -160,7 +164,8 @@ fn claude_rows(screen: &str) -> Option<(Vec<Row>, bool)> {
 /// one.
 fn claude(screen: &str, log: &ClaudeQueueLog) -> Option<Queued> {
     let (rows, input_empty) = claude_rows(screen)?;
-    let entries = &log.items;
+    // The log wraps a paste in `<pasted_content>`; the screen shows it as typed.
+    let entries: Vec<Option<String>> = log.items.iter().map(|e| e.as_deref().map(|e| if e.contains("<pasted_content") { unwrap_pasted(e) } else { e.to_string() })).collect();
     let mut m = 0;
     while m < entries.len() && m < rows.len() {
         let e = &entries[entries.len() - 1 - m];
