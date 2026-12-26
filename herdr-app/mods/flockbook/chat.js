@@ -34,6 +34,7 @@ import { KEY_JUMP, KEY_INPUT_H, term, readingLayout } from "./resources.js";
 import { openViewer } from "./viewer.js";
 // The key of a split row's second list item (ChatView.reveal): the row's id and this.
 const PART2 = "~part2";
+const LIST_END = "~end";  // the 1 px item after the last row (toNewest)
 
 export const POLL_MS = 2000;
 const POLL_SENT_MS = 800;   // while a message you sent is not in the log yet
@@ -103,6 +104,8 @@ export class ChatView {
     this.copied = null;          // "install" or "details": the problem screen's button that says Copied
     this.width = 0;              // the pane's width, from on_size_change
     this.follow = true;          // keep the newest row on screen
+    this.endSeen = false;        // the last frame drew the last row (any part of it)
+    this.lastAt = null;          // where the list was at the last look (watchScroll)
     this.open = new Set();       // tool rows that show their calls
     this.heights = new WeakMap(); // row → { w, open, k, zoom, h }
     this.split = null;            // { id, cut }: a row drawn as two list items, cut `cut` px from its top (reveal)
@@ -149,7 +152,7 @@ export class ChatView {
     if (f) closeWindow(f);
     this.findBar?.drop();
     this.split = null;
-    this.follow = true; this.open = new Set(); this.autoOlder = 0; this.pendingJump = null;
+    this.follow = true; this.lastAt = null; this.open = new Set(); this.autoOlder = 0; this.pendingJump = null;
     this.arriving = Date.now(); this.away = null;
     this.toNewest();
   }
@@ -176,7 +179,7 @@ export class ChatView {
     if (f?.win && !f.rows.some((r) => r.id === id)) closeWindow(f);
     const i = f?.rows.findIndex((r) => r.id === id) ?? -1;
     if (i < 0) return;
-    this.follow = false; this.scroll.scroll_to_item(this.itemAt(i), "top"); cx.notify();
+    this.follow = false; this.toRow(i); cx.notify();
   }
 
   // The list's items: a row each, but the split row (reveal) as two, its first part `cut` px tall and the rest.
@@ -202,21 +205,45 @@ export class ChatView {
   }
 
   // A match on screen, in the middle (find bar). A row taller than the chat would show its middle, not the match:
-  // it is split in two list items at about half a screen above the match, and the second goes to the top.
+  // the list goes to about half a screen above the match.
   // `at`: the match's start in the row's text.
   reveal(i, at) {
     const row = this.feed()?.rows[i];
     this.split = null;
     if (!row) return;
     const h = this.height(row);
-    const seen = this.scroll.viewport_size?.()?.height;
-    const view = Number.isFinite(seen) && seen > 0 ? seen : (shared(KEY_WIN_H) ?? 800) - 120;
+    const view = this.viewHeight();
     if (h <= view || !Number.isInteger(at)) { this.scroll.scroll_to_item(this.itemAt(i), "center"); return; }
     const y = textY(row, this.colWidth(), at, textScale(), appZoom());
-    const cut = Math.min(h - 1, Math.round(y - view / 2));
-    if (!Number.isFinite(cut) || cut <= 0) { this.scroll.scroll_to_item(this.itemAt(i), "top"); return; }
-    this.split = { id: row.id, cut };
-    this.scroll.scroll_to_item(i + 1, "top");
+    this.toRow(i, Number.isFinite(y) ? Math.max(0, Math.min(h - 1, Math.round(y - view / 2))) : 0);
+  }
+
+  // The list at `y` px from its start, to the pixel. Herdr only brings an item into view: one below the screen comes
+  // with its end at the bottom, so a long reply asked for "at the top" showed its last lines (measured on 0.1.21).
+  // "center" is exact, so the row in the middle of the screen is split where one of its parts has its own middle there.
+  toPlace(y) {
+    const rows = this.feed()?.rows ?? [], mid = y + this.viewHeight() / 2;
+    this.split = null;
+    let top = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const h = this.height(rows[i]), at = mid - top;
+      if (at < h) {
+        const second = at * 2 >= h, cut = second ? at * 2 - h : at * 2;
+        if (cut > 0) this.split = { id: rows[i].id, cut };
+        this.scroll.scroll_to_item(second && cut > 0 ? i + 1 : i, "center");
+        return;
+      }
+      top += h;
+    }
+    this.toNewest();
+  }
+  // Row `i` at the top of the screen, or the place `down` px into it.
+  toRow(i, down = 0) { this.toPlace(this.heightOf(i) + down); }
+  // The first `n` rows' height.
+  heightOf(n) { return (this.feed()?.rows ?? []).slice(0, n).reduce((sum, row) => sum + this.height(row), 0); }
+  viewHeight() {
+    const seen = this.scroll.viewport_size?.()?.height;
+    return Number.isFinite(seen) && seen > 0 ? seen : (shared(KEY_WIN_H) ?? 800) - 120;
   }
 
   tick(cx) {
@@ -259,6 +286,7 @@ export class ChatView {
     // On the way in, the glance is asked now, not after the usual wait.
     if (screen === "chat") { const force = Boolean(this.arriving) && this.forced !== this.arriving; if (force) this.forced = this.arriving; cx.spawn((cx) => pollGlance(cx, force)); this.see(cx); }
     cx.spawn((cx) => this.composer.pollStatus(cx));
+    this.watchScroll(cx);
     const waiting = this.composer.outbox.of(this.address).length;
     // A bubble under the list came or went: the list's height with it.
     if (waiting !== this.waiting) { this.waiting = waiting; if (this.follow) this.toNewest(); }
@@ -330,8 +358,8 @@ export class ChatView {
       const answer = await sidecar.older(f.address, before, f.path, await this.picturesOn(f));
       record("feed.older", now() - t0);
       const added = applyOlder(f, answer, before, gen);
-      // Following the end: rows added on top keep the end in view. Reading: the same row stays where it was.
-      if (added && f === this.feed()) { if (this.follow) this.toNewest(); else this.scroll.scroll_to_item(this.itemAt(added), "top"); }
+      // Following the end: rows added on top keep the end in view. Reading: the same text stays where it was.
+      if (added && f === this.feed()) { this.watchScroll(cx); if (this.follow) this.toNewest(); else this.toRow(added, this.scroll.offset?.()?.y ?? 0); }
       // Only tool output in that range: go on back, within the same cap.
       const back = olderFrom(f);
       if (!added && f === this.feed() && back !== null && back < before && this.autoOlder < AUTO_OLDER) { this.autoOlder++; this.wantOlder = true; }
@@ -374,6 +402,7 @@ export class ChatView {
       record("feed.exec", t1 - t0);
       record("feed.apply", now() - t1, at >= 0 ? 1 : 0);
       if (at >= 0 && f === this.feed()) {
+        this.watchScroll(cx);
         if (this.follow) this.toNewest();
         cx.notify();
       }
@@ -397,9 +426,25 @@ export class ChatView {
     return (this.hasPicture = await sidecar.hasCommand("picture"));
   }
 
+  // Follow the newest row or not, by where the list is. Back at the end: follow. Moved up with the same rows on it
+  // (the scrollbar): stop. The last row on screen is not enough: in a reply taller than the chat it shows all the
+  // way up, and the next new row pulled the reader down to its end.
+  watchScroll(cx) {
+    const y = this.scroll.offset?.()?.y, view = this.scroll.viewport_size?.()?.height, all = this.scroll.content_size?.()?.height;
+    const known = [y, view, all].every(Number.isFinite) && view > 0, was = this.lastAt;
+    this.lastAt = known ? { y, view, all } : null;
+    if (this.feed()?.win) return;
+    const end = known ? y + view >= all - 1 : this.endSeen;   // an older Herdr does not say where the list is
+    const follow = this.follow ? end || !(was && known && was.view === view && was.all === all && y < was.y - 1) : this.endSeen && end;
+    if (follow !== this.follow) { this.follow = follow; cx.notify(); }
+  }
+
   toNewest() {
+    // To the 1 px item after the last row (list). Asked for the last row itself, or for the bottom, Herdr brings a row
+    // taller than the chat to its own top when it grew while its end was on screen, and to its end on the next call
+    // (measured on 0.1.21): a long reply jumped up and down as it was written.
     const n = this.feed()?.rows.length ?? 0;
-    if (n) this.scroll.scroll_to_item(this.itemAt(n - 1), "top");
+    if (n) this.scroll.scroll_to_item(this.itemAt(n), "top");
   }
 
   // The same with the Resources window open or closed (resources.js readingLayout).
@@ -684,10 +729,11 @@ export class ChatView {
         // Older rows load only when you scroll up while the first row is on screen.
         if (up && this.topSeen && olderFrom(f) !== null) this.wantOlder = true;
       })
-      .child(v_virtual_list("chat", n, sizes, (i) => items[i].key, (range) => {
+      .child(v_virtual_list("chat", n ? n + 1 : 0, n ? [...sizes, 1] : sizes, (i) => items[i]?.key ?? LIST_END, (range) => {
         const t0 = now();
-        // The end of a jump window: read on down. The end of the tail: follow it again.
-        if (range.end >= n) { if (f.win) { if (!f.win.stuck && !this.newerBusy) this.wantNewer = true; } else this.follow = true; }
+        // The end of a jump window: read on down. The end of the tail: follow it again (watchScroll).
+        this.endSeen = range.end >= n;
+        if (this.endSeen && f.win && !f.win.stuck && !this.newerBusy) this.wantNewer = true;
         this.topSeen = range.start === 0; this.rangeStart = range.start;
         // All rows fit on screen: a list that does not scroll gets no wheel to load older rows, so load them here.
         const fits = range.end >= n || sizes.reduce((a, b) => a + b, 0) < (shared(KEY_WIN_H) ?? 800) + FILL_PX;
@@ -695,7 +741,7 @@ export class ChatView {
           this.autoOlder++; this.wantOlder = true;
         }
         const out = [];
-        for (let i = range.start; i < range.end; i++) out.push(this.item(items[i], t));
+        for (let i = range.start; i < range.end; i++) out.push(items[i] ? this.item(items[i], t) : div().h(1));
         record("chat.rows", now() - t0, range.end - range.start);
         return out;
       }).track_scroll(this.scroll).on_item_click((key, cx) => this.click(key, cx))
