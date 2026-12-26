@@ -12,6 +12,7 @@ import { startTop, command } from "../mods/flockbook/top.js";
 import { viewOnScreen } from "../mods/flockbook/state.js";
 import { forgetCommands } from "../mods/flockbook/sidecar.js";
 import { KEY_JUMP, KEY_ON } from "../mods/flockbook/resources.js";
+import { placeOf, smallScreen } from "./place.mjs";
 
 const jl = (...lines) => ({ code: 0, stdout: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
 const header = (command) => ({ type: "header", protocol: 1, sidecar: "0.1.0", command });
@@ -123,12 +124,13 @@ test("chat: Show in chat waits for the chat on screen and its first read, then f
   fake.shared[KEY_JUMP] = { terminal: "t1", row: "u2", at: Date.now() };
   await v.tick(cx); await cx.settle();
   assert.equal(v.pendingJump, null, "not taken while the chat is away");
+  smallScreen(v);
   calls.length = 0;
   fake.layout = own("chat");
   await v.tick(cx); await cx.settle();
   await v.tick(cx); await cx.settle();
   assert.deepEqual(log.notify, [], "no 'not found' from the rows read before");
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item").at(-1), ["scroll_to_item", 2, "top"], "the row read on the way in");
+  assert.equal(placeOf(v), v.heightOf(2), "the row read on the way in");
   assert.equal(v.pendingJump, null);
 });
 
@@ -187,6 +189,7 @@ test("chat: Show in chat after the chat was away keeps waiting through a failed 
   await v.tick(cx); await cx.settle();
   assert.deepEqual(log.notify, [], "a failed read is not the read it waits for");
   assert.ok(v.pendingJump);
+  smallScreen(v);
   // The agent started a new log while the chat was away: the row is in it.
   answer = () => jl(header("feed"), { type: "log", agent: "claude", path: "/logs/new.jsonl", start: 0, size: 10, cursor: "n1", model: "m" },
     { type: "splice", at: 0, count: 2 }, { type: "row", id: "u9", k: "user", text: "q", ts: 1 }, { type: "row", id: "a9", k: "assistant", text: "a", ts: 2 }, end);
@@ -194,7 +197,7 @@ test("chat: Show in chat after the chat was away keeps waiting through a failed 
   await v.tick(cx); await cx.settle();
   assert.equal(v.pendingJump, null);
   assert.deepEqual(log.notify, []);
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item").at(-1), ["scroll_to_item", 0, "top"]);
+  assert.equal(placeOf(v), 0);
 });
 
 test("the Resources key asks the helper again after it could not answer", async () => {
