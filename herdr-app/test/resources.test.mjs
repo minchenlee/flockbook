@@ -11,6 +11,7 @@ import { ChatView } from "../mods/flockbook/chat.js";
 import { calls } from "./stub/ui.mjs";
 import { readFileSync } from "node:fs";
 import { columnWidth } from "../mods/flockbook/estimate.js";
+import { placeOf, smallScreen } from "./place.mjs";
 
 const jl = (...lines) => ({ code: 0, stdout: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
 const header = (cmd) => ({ type: "header", protocol: 1, sidecar: "0.1.0", cmd });
@@ -301,8 +302,9 @@ test("the chat scrolls to the row once, for its own agent", () => {
   calls.length = 0;
   fake.shared[R.KEY_JUMP] = { terminal: "t1", row: "r2", at: 5 };
   chat.screen = "chat"; fake.shared["flockbook.screen"] = "chat";
-  chat.tick(fakeCx());
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item"), [["scroll_to_item", 1, "top"]]);
+  smallScreen(chat).tick(fakeCx());
+  assert.equal(calls.filter((c) => c[0] === "scroll_to_item").length, 1);
+  assert.equal(placeOf(chat), chat.heightOf(1));
   calls.length = 0;
   chat.tick(fakeCx());
   assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item"), [], "once");
