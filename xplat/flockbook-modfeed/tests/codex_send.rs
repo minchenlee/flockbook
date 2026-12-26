@@ -119,6 +119,40 @@ fn a_message_queued_while_codex_works_is_sent() {
 }
 
 #[test]
+fn a_message_in_the_history_of_a_working_codex_is_sent_at_once() {
+    let c = Case::new(|st| {
+        st.screens.insert("t1".into(), format!("› Is there any way you could try to reproduce\n  that so we can fix it?\n\n{}", screen("› Ask Codex to do anything")));
+        json!({"turn": 3, "status": "working", "started": true})
+    });
+    let at = std::time::Instant::now();
+    assert_eq!(c.send(), ("sent".into(), 1, vec![]));
+    assert!(at.elapsed().as_millis() < 1200, "{:?}", at.elapsed());
+}
+
+/// Codex works at turn 3 and `rows` are in its box after the paste. `takes`: the Enter empties the box.
+fn busy(rows: &'static str, takes: bool) -> Case {
+    let c = Case::new(move |st| {
+        st.terminals = vec![codex(3, "working")];
+        st.screens.insert("t1".into(), screen(rows));
+        json!({"turn": 3, "status": "working", "started": true})
+    });
+    if takes {
+        c.fake.on_keys(Some(Arc::new(|_, _, st| {
+            st.screens.insert("t1".into(), screen("› Ask Codex to do anything"));
+        })));
+    }
+    c
+}
+
+#[test]
+fn a_draft_left_while_codex_works_gets_one_more_enter() {
+    let rows = "› Is there any way you could try to reproduce\n  that so we can fix it?\n";
+    assert_eq!(busy(rows, true).send(), ("sent".into(), 1, enter()));
+    assert_eq!(busy(rows, false).send(), ("failed".into(), 1, enter()), "it stays: not sent, and no second paste");
+    assert_eq!(busy("› Is there any way", false).send(), ("failed".into(), 1, vec![]), "another text: no key");
+}
+
+#[test]
 fn a_core_that_does_not_say_is_trusted_as_before() {
     let c = Case::new(|_| json!({"turn": 3, "status": "idle"}));
     assert_eq!(c.send(), ("sent".into(), 1, vec![]));
