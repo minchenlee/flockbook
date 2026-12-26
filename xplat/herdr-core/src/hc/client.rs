@@ -135,8 +135,12 @@ impl HcClient {
 
     /// `terminal.send`: pastes `text` and presses Enter once nobody has typed for ~3 s.
     pub fn send(&self, text: &str, pane_id: &str) -> Result<(), HerdrError> {
-        self.call("terminal.send", json!({"terminal": Self::address(pane_id)?, "text": text}), Some(self.send_timeout))?;
-        Ok(())
+        self.send_report(text, pane_id).map(|_| ())
+    }
+
+    /// `send`, with hc's reply: `turn` and `status` as they were before the text, and `started`, whether a turn began.
+    pub fn send_report(&self, text: &str, pane_id: &str) -> Result<Value, HerdrError> {
+        self.call("terminal.send", json!({"terminal": Self::address(pane_id)?, "text": text}), Some(self.send_timeout))
     }
 
     /// `send`, as the composer needs it: a timeout is `Unconfirmed`, anything else that fails is `Failed`.

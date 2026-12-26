@@ -9,6 +9,8 @@ use std::os::unix::net::UnixListener;
 use std::sync::{Arc, Mutex};
 
 pub type OnKeys = Arc<dyn Fn(&str, &[String], &mut State) + Send + Sync>;
+/// What `terminal.send` does to the terminal; its value is the reply.
+pub type OnSend = Arc<dyn Fn(&str, &str, &mut State) -> Value + Send + Sync>;
 
 #[derive(Default)]
 pub struct State {
@@ -16,6 +18,8 @@ pub struct State {
     pub screens: HashMap<String, String>,
     pub calls: Vec<(String, Value)>,
     pub on_keys: Option<OnKeys>,
+    /// Without: every send starts a turn.
+    pub on_send: Option<OnSend>,
     /// Seconds `terminal.send` takes before it answers (0: at once; negative: never).
     pub send_delay: f64,
     /// Seconds `terminal.keys` takes before it answers (hc's typing-quiet rule can hold keys this long).
@@ -102,6 +106,9 @@ impl FakeHc {
     }
     pub fn on_keys(&self, f: Option<OnKeys>) {
         self.state.lock().unwrap().on_keys = f;
+    }
+    pub fn on_send(&self, f: OnSend) {
+        self.state.lock().unwrap().on_send = Some(f);
     }
     pub fn keys(&self) -> Vec<Vec<String>> {
         self.state
@@ -207,6 +214,10 @@ fn serve(mut s: std::os::unix::net::UnixStream, st: Arc<Mutex<State>>) {
             g.calls.push((m.clone(), p.clone()));
             match m.as_str() {
                 "terminal.list" => Some(reply(json!({"terminals": g.terminals, "hidden_finished": 0, "machines": []}))),
+                "terminal.get" => Some(match g.terminals.iter().find(|t| t["address"] == a.as_str()) {
+                    Some(t) => reply(t.clone()),
+                    None => err(format!("no terminal {a}")),
+                }),
                 "doc.get" => {
                     let name = p["name"].as_str().unwrap_or("");
                     let key = p["on"].as_str().map_or(name.to_string(), |m| format!("{m}/{name}"));
@@ -275,11 +286,15 @@ fn serve(mut s: std::os::unix::net::UnixStream, st: Arc<Mutex<State>>) {
                     if d < 0.0 {
                         None
                     } else {
+                        let r = match g.on_send.clone() {
+                            Some(cb) => cb(&a, p["text"].as_str().unwrap_or(""), &mut g),
+                            None => json!({"turn": 0, "status": "idle", "started": true}),
+                        };
                         drop(g);
                         if d > 0.0 {
                             std::thread::sleep(std::time::Duration::from_secs_f64(d));
                         }
-                        Some(reply(json!({"turn": 0, "status": "idle", "started": true})))
+                        Some(reply(r))
                     }
                 }
                 _ => Some(err(format!("unknown method {m}"))),

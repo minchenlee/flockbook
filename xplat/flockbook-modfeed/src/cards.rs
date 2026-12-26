@@ -512,6 +512,9 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
             }
         }
     }
+    if kind == "codex" && files.is_empty() {
+        return crate::codex_send::send(client, pane, text);
+    }
     let r = if files.is_empty() { client.deliver(text, &pane.id) } else { client.deliver_files(text, &pane.id, files) };
     match r {
         DeliveryOutcome::Sent => Done::new("sent", None),
