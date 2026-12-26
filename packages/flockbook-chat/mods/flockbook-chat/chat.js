@@ -9,7 +9,7 @@ import { Appear } from "./motion.js";
 import { now, record, flush, loadTiming } from "./timing.js";
 import * as sidecar from "./sidecar.js";
 import { installCommand } from "./install.js";
-import { emptyFeed, applyFeed, applyOlder, olderFrom, newerFrom, applyNewer, closeWindow, liveRows } from "./feedstate.js";
+import { emptyFeed, applyFeed, applyOlder, olderFrom, newerFrom, applyNewer, closeWindow, liveRows, keepFeed, keptFeed, dropFeed } from "./feedstate.js";
 import { FindBar } from "./findbar.js";
 import { notify } from "herdr";
 import { rowHeight, textY, pictureBox } from "./estimate.js";
@@ -38,6 +38,7 @@ const PART2 = "~part2";
 export const POLL_MS = 2000;
 const POLL_SENT_MS = 800;   // while a message you sent is not in the log yet
 const CHECK_MS = 400;
+const READ_MAX_MS = 60000; // longer than any read can take (the helper gives another machine 35 s)
 // Older rows load by themselves while all rows fit on screen (with FILL_PX to spare), at most AUTO_OLDER
 // times a chat is opened: a log whose last 2 MB is only tool output can hold no rows for a long way back.
 const AUTO_OLDER = 5, FILL_PX = 400;
@@ -106,7 +107,6 @@ export class ChatView {
     this.open = new Set();       // tool rows that show their calls
     this.heights = new WeakMap(); // row → { w, open, k, zoom, h }
     this.split = null;            // { id, cut }: a row drawn as two list items, cut `cut` px from its top (reveal)
-    this.busy = false;
     this.lastPoll = 0;
     this.composer = new Composer(cx);
     this.composer.seen = (address) => { const f = this.feeds.get(address); return f ? { agent: f.agent ?? null, path: f.path ?? null } : null; };
@@ -144,7 +144,7 @@ export class ChatView {
   // Every chat opens at its newest message, also one read before.
   switchTo(address) {
     this.address = address; this.cards.shown = address;
-    if (address && !this.feeds.has(address)) this.feeds.set(address, emptyFeed(address));
+    if (address && !this.feeds.has(address)) this.feeds.set(address, keptFeed(address) ?? emptyFeed(address));
     const f = address ? this.feeds.get(address) : null;
     if (f) closeWindow(f);
     this.findBar?.drop();
@@ -360,15 +360,20 @@ export class ChatView {
   // One `feed` for the shown agent. Notifies only when rows or the error changed.
   async poll(cx) {
     const f = this.feed();
-    if (!f || this.busy) return;
-    this.busy = true; this.lastPoll = Date.now();
+    // One read at a time for each chat, so a slow machine holds up only its own chats. One that never ends is given up.
+    if (!f || (f.busy && Date.now() - f.busy.at < READ_MAX_MS)) return;
+    const read = f.busy = { at: Date.now() };
+    this.lastPoll = Date.now();
     const way = this.wayIn;
     try {
       const t0 = now();
       const answer = await sidecar.feed(f.address, f.cursor, this.hasPicture !== undefined && !machineOf(f.address) ? this.hasPicture : await this.picturesOn(f));
+      if (f.busy !== read) return;
       const t1 = now();
       const path = f.path;
       const at = applyFeed(f, answer);
+      if (!answer.error && f.path && f.rows.length) keepFeed(f);
+      else if (!f.rows.length) dropFeed(f.address);
       if (f.path !== path) this.pictures.forget(f.path);
       if (!answer.error) f.readFor = way;   // read since the chat last came on screen (tick)
       record("feed.exec", t1 - t0);
@@ -377,7 +382,7 @@ export class ChatView {
         if (this.follow) this.toNewest();
         cx.notify();
       }
-    } finally { this.busy = false; }
+    } finally { if (f.busy === read) f.busy = null; }
   }
 
   // ↓ or Back to newest: the end of the chat (a jump window closed).
