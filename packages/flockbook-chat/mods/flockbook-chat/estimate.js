@@ -18,6 +18,12 @@ const isWide = (c) => c >= 0x1100 && (c <= 0x115f || (c >= 0x2e80 && c <= 0xa4cf
 
 // Body text size and line height, in px.
 export const FS = 16, LH = 26;
+// Headings 1 to 6 at the default text size: the text's size for the wrapping, counted a little wide, and a line's
+// height on screen; the whole gap above one that follows other text (none after a code box or a table), and above one
+// right under another heading. RULE_H: a horizontal rule with its gaps. Measured on Herdr 0.1.21 at Small, Default
+// and Large: all follow the text size, not the zoom.
+const HEAD_FS = [30, 25, 20, 18, 17, 16], HEAD_LH = [36, 29, 24.5, 22, 20, 19], HEAD_TOP = [32, 34.5, 26, 23, 21.5, 20], HEAD_NEXT = 16;
+const RULE_H = 53;
 // Kept under the prose, for what the count misses (a bold word, an emoji). Small: the guess is meant to
 // be within a line of the drawn height.
 const END_PAD = 6;
@@ -37,6 +43,14 @@ const latinWidth = (u, fs) => {
   for (const ch of u) { const c = ch.codePointAt(0); w += c >= 33 && c <= 126 ? HELV[c - 33] : 600; }
   return w * LATIN_SCALE * fs / 1000;
 };
+// Prose keeps its size on screen whatever Herdr's zoom (TextView's own size, 1rem, does not follow it; measured on
+// Herdr 0.1.21), so in layout px it shrinks as the zoom grows. mdblocks.js states the same size. Code boxes, tables,
+// gaps and the column do follow the zoom.
+export const proseSize = (k = 1, zoom = 1) => FS * k / zoom;
+// A Markdown link draws its text only: "[text](address)" → "text". Not in inline code, drawn as written.
+// Counted with its address, one long link left a thousand px empty under a reply.
+const LINK = /(`[^`]*`)|!?\[((?:[^[\]`]|`[^`]*`)*)\]\((?:<[^<>\n]*>|(?:[^()\s<>]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g;
+export const linkText = (text) => { const s = String(text); return s.includes("](") ? s.replace(LINK, (all, code, seen) => (code ? all : seen)) : s; };
 // Inline code: Menlo at 14 px, 0.6 em a character, 4 px padding each side.
 const CODE_CH = 14 * 0.6, CODE_PAD = 8;
 // Full-width punctuation that may not start a line: it goes down with the character before it.
@@ -84,7 +98,7 @@ const CELL_CODE_CH = 7.1, CELL_CODE_PAD = 5;
 export function cellLines(text, width, fs = 13.5, k = 1) {
   const gs = [];
   let code = false;
-  for (const ch of String(text).replace(/\*\*/g, "")) {
+  for (const ch of linkText(text).replace(/\*\*/g, "")) {
     if (ch === "`") { code = !code; gs.push({ ch: "", w: CELL_CODE_PAD }); continue; }
     const wide = isWide(ch.codePointAt(0));
     gs.push({ ch, wide, w: code ? CELL_CODE_CH * k : wide ? fs : ch === " " ? fs * 0.3 : latinWidth(ch, fs) });
@@ -131,7 +145,7 @@ export function lineHeight(size, zoom = 1) {
 export function markdownHeight(text, width, spans = null, k = 1, zoom = 1) {
   const CODE_LH = lineHeight(13 * k, zoom);    // TextView at 13 px (Menlo): its own line height
   const CELL_LH = lineHeight(13.5 * k, zoom);  // table text at 13.5 px (measured 11-10)
-  const fs = FS * k, lh = lineHeight(fs, zoom), up = Math.max(1, k);
+  const pk = k / zoom, fs = proseSize(k, zoom), lh = lineHeight(fs, zoom), up = Math.max(1, k) / zoom;
   let h = 0, p = 0, prevBlank = true;  // h: drawn exactly; p: prose, wraps
   // A blank line is a 10 px paragraph gap, but not next to a code box or table: their margin is the gap.
   let gap = 0;
@@ -141,7 +155,7 @@ export function markdownHeight(text, width, spans = null, k = 1, zoom = 1) {
   // message with short source lines came out many lines too tall.
   let para = null, lastLevel = null;  // lastLevel: the last list item's nesting, while in a list
   // "**" (bold) is markup, not drawn.
-  const close = () => { if (para) p += proseLines(para.text.replace(/\*\*/g, ""), para.width, para.fs, k) * para.lh + para.extra; para = null; };
+  const close = () => { if (para) p += proseLines(linkText(para.text).replace(/\*\*/g, ""), para.width, para.fs, pk) * para.lh + para.extra; para = null; };
   // The blocks mdblocks.js draws (blocks.js): code boxes and tables on their own, the rest markdown.
   for (const b of splitBlocks(text)) {
     if (b.k === "code") {
@@ -170,15 +184,26 @@ export function markdownHeight(text, width, spans = null, k = 1, zoom = 1) {
       prevBlank = true;
       continue;
     }
+    let last = null;   // what this block drew last: "head", "text", or nothing yet
     let hard = false;  // the line before ended in a hard break: two or more spaces, or a backslash
     for (const raw of b.text.split("\n")) {
       const line = raw.replace(/\t/g, "    ");
-      const brk = hard;
+      const brk = hard, tight = !prevBlank;  // tight: no blank line above
       hard = / {2,}$|\\$/.test(raw);
       if (!line.trim()) { close(); if (!prevBlank) { h += 10; gap = 10; } prevBlank = true; continue; }
       prevBlank = false; gap = 0;
       let m;
-      if ((m = /^(#{1,6})\s/.exec(line))) { close(); lastLevel = null; const size = [30, 25, 22, 20, 17, 16][m[1].length - 1] * up; p += proseLines(line, width, size, k) * size * 1.62 + 12; continue; }
+      const after = last;
+      last = "text";
+      if ((m = /^(#{1,6})\s+/.exec(line))) {
+        close(); lastLevel = null; last = "head";
+        const n = m[1].length - 1;
+        // The blank line above counted 10 px of the gap.
+        if (after) p += Math.max(0, (after === "head" ? HEAD_NEXT : HEAD_TOP[n]) * pk - (tight ? 0 : 10));
+        p += proseLines(linkText(line.slice(m[0].length)).replace(/\*\*/g, ""), width, HEAD_FS[n] * pk, pk) * Math.ceil(HEAD_LH[n] * k) / zoom;
+        continue;
+      }
+      if (tight && after === "head") p += 10;
       if ((m = /^(\s*)([-*+]|\d+\.)\s/.exec(line))) {
         // Text is 22 px in per level (measured). A list right under a paragraph (no blank line) still gets
         // the paragraph gap above it.
@@ -194,8 +219,8 @@ export function markdownHeight(text, width, spans = null, k = 1, zoom = 1) {
         close(); lastLevel = null; para = { text: line.replace(/^>\s?/, ""), width: width - 24 * up, fs, lh, extra: 0 };
         continue;
       }
-      // A line under a rule-like or setext marker is left as its own line (rare in chat; counted high).
-      if (/^\s*([-*_=])(\s*\1){2,}\s*$/.test(line)) { close(); lastLevel = null; p += lh; continue; }
+      // A rule: its gaps are in RULE_H, less the two blank lines' 10 px. A setext marker counts as one (rare in chat).
+      if (/^\s*([-*_=])(\s*\1){2,}\s*$/.test(line)) { close(); lastLevel = null; p += RULE_H * pk - (tight ? 0 : Math.min(20, RULE_H * pk)); continue; }
       // A hard break starts a new line in the same paragraph (no gap); a soft break joins with a space.
       if (para && brk) { const q = para; close(); para = { ...q, text: line.trim(), extra: 0 }; continue; }
       if (para) { para.text += " " + line.trim(); continue; }
@@ -211,7 +236,7 @@ export { tableCells };
 // One line of text, in px at font size fs (markdown marks left out; leans wide like wrapLines).
 export function textWidth(text, fs = 13.5) {
   let w = 0;
-  for (const ch of String(text).replace(/\*\*|__|`/g, "")) w += isWide(ch.charCodeAt(0)) ? fs : fs * 0.58;
+  for (const ch of linkText(text).replace(/\*\*|__|`/g, "")) w += isWide(ch.charCodeAt(0)) ? fs : fs * 0.58;
   return Math.ceil(w);
 }
 
@@ -305,7 +330,7 @@ export function textY(row, width, at, k = 1, zoom = 1) {
   // A long paragraph or list item is one source line that wraps to many: measure up to the match itself, less
   // one line (the match's own). A table row does not wrap that way: its start is the place.
   const inLine = at > from && !text.slice(from, at).trimStart().startsWith("|");
-  const lh = lineHeight(FS * k, zoom);
+  const lh = lineHeight(proseSize(k, zoom), zoom);
   const above = (w) => {
     const y = pre ? markdownHeight(pre, w, null, k, zoom) : 0;
     return inLine ? Math.max(y, markdownHeight(text.slice(0, at), w, null, k, zoom) - lh) : y;
