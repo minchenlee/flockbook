@@ -422,7 +422,7 @@ export class ChatView {
   // `vid`: the views' id (the second part of a split row draws the row again, under another id).
   body(row, t, vid = row.id) {
     // Links only on the agent's replies (the helper sends them for no other row).
-    const md = (text, w = this.colWidth()) => markdownView(vid, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null, this.findBar.marks(row.id));
+    const md = (text, w = this.colWidth()) => markdownView(vid, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null, this.findBar.marks(row.id), appZoom());
     switch (row.k) {
       case "shell":
         return v_flex().w_full().py(ROW_PAD_Y)
