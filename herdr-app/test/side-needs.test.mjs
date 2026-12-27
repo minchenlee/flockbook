@@ -125,6 +125,26 @@ test("show nested live helpers once, peek a remote helper and follow a kept chil
   assert.equal(byId(view.render(cx), "side-agent-ghost/t3"), null);
 });
 
+test("a renamed tab has its new name in the list, also when its terminal was started with a name", () => {
+  fake.shared["flockbook.config"] = { file: { expandable_workspaces: "on" } };
+  fake.agents = [agent("t1", "working", { tab_name: "1" })];
+  fake.terminals = [{ address: "t1", name: "release-lead", state: "live", parent: null }];
+  const cx = { ...fakeCx(), stop_propagation() {} }, view = new SideView(cx);
+  byId(view.render(cx), "agents-toggle-sp1")._h.on_click({}, cx);
+  const name = (id) => textOf(byId(view.render(cx), "side-agent-" + id)).trim();
+  assert.equal(name("t1"), "release-lead", "not renamed");
+  fake.agents[0].tab_name = "Releases";
+  assert.equal(name("t1"), "Releases");
+  fake.agents[0].pane_name = "Old pane";
+  assert.equal(name("t1"), "Releases", "alone in its tab");
+  // A second agent in the tab keeps its own name; the tab's name is for the one that no other agent started.
+  fake.agents.unshift(agent("t2", "idle", { tab: fake.agents[0].tab, tab_name: "Releases" }));
+  fake.terminals.push({ address: "t2", name: "test-writer", state: "live", parent: "t1" });
+  assert.deepEqual([name("t1"), name("t2")], ["Old pane", "test-writer"], "in a split tab a pane's name says more");
+  delete fake.agents[1].pane_name;
+  assert.deepEqual([name("t1"), name("t2")], ["Releases", "test-writer"]);
+});
+
 test("active initials and outlines follow the theme while idle initials stay muted", (t) => {
   t.after(() => { delete fake.theme; });
   fake.shared["flockbook.config"] = { file: { highlight_workspaces: "on", expandable_workspaces: "on" } };
