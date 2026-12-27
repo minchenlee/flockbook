@@ -173,6 +173,14 @@ test("tab marks: up to 5 shown, else 3 and +N; monograms", () => {
   assert.equal(monogram("api"), "AP");
 });
 
+test("a space's initials are the Mac app's and the phone page's", async () => {
+  // The cases of ChecksMonogram.swift and scripts/web-test.mjs, then names with a dash or a symbol between words.
+  for (const [name, want] of [["Brandon's Brain", "BB"], ["Brandon’s Brain", "BB"], ["O'Neil Lab", "OL"], ["Don't Panic", "DP"],
+    ["[ME] Meadow · Migration", "MM"], ["OpenAtlas", "OA"], ["flockbook", "FL"], ["[ME]", "ME"],
+    ["Studio – North", "SN"], ["Studio — North", "SN"], ["Docs & Tests", "DT"], ["api_server", "AS"], ["", "?"]])
+    assert.equal(monogram(name), want, name);
+});
+
 test("side: Needs you badge, one row per space, clicks run herdr commands", () => {
   const el = new SideView(fakeCx()).render(fakeCx());
   assert.match(textOf(byId(el, "side-needs")), /Needs you 2/);
