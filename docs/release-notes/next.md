@@ -19,5 +19,6 @@ One short line: what this release is about.
 - Herdr mod and Flockbook for Mac: questions from newer Claude Code versions (tried on 2.1.330, 2.1.354 and 2.1.358) can be answered from the card again. Before, the card said "the question is not on screen", or stopped at the last step.
 - In Herdr Desktop, widening a zoomed window keeps the chat column centered and prevents messages from wrapping sooner.
 - omp: a chat resumed after its folder moved, or with an advisor or subagents running, shows its own conversation, not another one from that folder.
+- Herdr app: Rename… on a chat changes its name in the sidebar's agent list too, also when its terminal was started with a name of its own.
 
 ### ⚙️ Changes
