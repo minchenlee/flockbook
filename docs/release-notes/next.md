@@ -12,6 +12,7 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 - On Windows a resumed Codex pane checks which recent log it has open, so it no longer picks a newer conversation just because it shares the folder.
+- Phone page (Herdr app): a chat that cannot be read says why, for example that the helper does not run on that machine. Before, it said "Loading…" for good.
 
 - Herdr mod: `flockbook-modfeed uninstall --home <another home>` (a test home, say) no longer turns off the phone page or deletes `~/.flockbook/serve/` when they belong to your usual home.
 - Flockbook for the Herdr app now shows commands you entered with Claude Code’s `!` shortcut in chat history.
