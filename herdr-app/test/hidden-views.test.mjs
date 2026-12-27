@@ -163,6 +163,20 @@ test("the Resources badge is asked by the bar alone, while it is on screen", asy
   assert.ok(asked().includes("resources"));
 });
 
+test("Needs you, Overview and History stay when they are opened for the first time; a new tab still goes to its chat", () => {
+  fake.layout = null;
+  const picked = () => log.run.filter(([n]) => n === "layout.select").map(([, a]) => a.child);
+  const start = (view) => { const cx = fakeCx(); log.run.length = 0; startTop(cx, {}, view); return () => cx.timers.find((t) => t.ms === 300).f(cx); };
+  for (const view of ["needs", "overview", "history"]) {
+    fake.spaces = [space("sp1", { tabs: [{ id: "tb-t1", index: 1, name: "1", active: true, status: "idle", panes: 1 }] })];
+    const sync = start(view);
+    sync(); assert.deepEqual(picked(), [], view);
+    fake.spaces[0].tabs[0].id = "tb-t9";
+    sync(); assert.equal(picked().length, 1, view + ": another tab");
+  }
+  start("top")(); assert.equal(picked().length, 1, "the bar puts the tab's screen up at the start");
+});
+
 test("the Resources key works in a layout without the bar, which never asked the helper", async () => {
   fake.exec = (_c, args) => args[0] === "version"
     ? jl(header("version"), { type: "version", commands: ["version", "resources"] }, end)

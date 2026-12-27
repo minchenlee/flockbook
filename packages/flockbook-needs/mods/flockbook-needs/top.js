@@ -68,7 +68,9 @@ export function command(c) {
 // work: the key commands, the screen sync, the saved sidebar state. Should the app hand one key
 // to every copy, the first acts and the others see it in KEY_CMD and skip it.
 export function startTop(cx, owner, view) {
-  owner.seen = undefined;
+  // Herdr builds a screen when it is first opened. Needs you, Overview and History are opened by hand: they start
+  // from the tab as it is, else their first look at it would go straight back to the chat.
+  owner.seen = ["needs", "overview", "history"].includes(view) ? tabScreen() : undefined;
   cx?.timer?.every(SYNC_MS, () => syncScreen(owner));
   cx?.spawn?.(async (cx) => {
     for (;;) {
@@ -98,12 +100,12 @@ export function startTop(cx, owner, view) {
   cx?.timer?.every(QUOTA_MS / 4, quota);
 }
 
+const tabScreen = () => { const tab = activeTab(); return tab ? `${tab.id}:${screenFor(tab)}` : null; };
 // Keeps the screen right for the shown tab: the chat for an agent, the tab's terminals for a
 // shell. It acts only when the tab changes or an agent starts or stops in it, so a choice
 // made by hand (Needs you, the tab's terminals) stays until then.
 export function syncScreen(owner) {
-  const tab = activeTab();
-  const now = tab ? `${tab.id}:${screenFor(tab)}` : null;
+  const tab = activeTab(), now = tabScreen();
   noteTab(tab?.id);
   if (now === owner.seen) return;
   owner.seen = now;
