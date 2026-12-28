@@ -22,6 +22,7 @@ pub mod prstatus;
 pub mod quota;
 pub mod remote;
 pub mod resources;
+pub mod room;
 pub mod rows;
 pub mod search;
 pub mod serve;

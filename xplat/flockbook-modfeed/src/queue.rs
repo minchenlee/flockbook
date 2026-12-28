@@ -683,6 +683,11 @@ pub fn box_has_text(kind: &str, screen: &str) -> Option<bool> {
     Some(rows.iter().any(|r| !trim(r).is_empty()))
 }
 
+/// Claude Code's box is in shell mode ("! " in place of "❯ "): a message typed there would run as a command.
+pub fn claude_shell(screen: &str) -> bool {
+    ruled(&lines_of(screen), Some('!')).is_some()
+}
+
 /// The rows of Claude Code's box when it shows text (typed, or a dim prompt suggestion; a long one wraps to more rows).
 pub fn claude_box_text(screen: &str) -> Option<Vec<String>> {
     ruled(&lines_of(screen), Some('❯')).filter(|rows| rows.iter().any(|r| !trim(r).is_empty()))

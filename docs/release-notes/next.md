@@ -11,6 +11,7 @@ One short line: what this release is about.
 ### 🔒 Security
 
 ### 🐛 Bug Fixes
+- Chat (Herdr app and phone page, Claude Code): you can send a message while something is typed in the agent's terminal. The text there is set aside (Claude Code's Ctrl+S), your message goes alone, and the text comes back. Before, the send was refused, or it hung and could go out joined to that text. When Claude Code already keeps one text aside and has another in its box, nothing is sent and the chat says why.
 - On Windows a resumed Codex pane checks which recent log it has open, so it no longer picks a newer conversation just because it shares the folder.
 
 - Herdr mod: `flockbook-modfeed uninstall --home <another home>` (a test home, say) no longer turns off the phone page or deletes `~/.flockbook/serve/` when they belong to your usual home.
