@@ -1,6 +1,6 @@
 //! The phone page's protocol (remote protocol v1, `web/src/protocol.ts`; the Mac app's `HubSession.swift`) on the
 //! sidecar's own commands. A subset: hello, snapshot, watch (conversation, prompt, the agent's queue), loadEarlier,
-//! pulledAck, picture, ping. Approve, answer, send, pullQueued and attach come only over `POST /api` (`post`); on the
+//! pulledAck, picture, ping. Approve, answer, send, pullQueued, attach and seen come only over `POST /api` (`post`); on the
 //! socket they are refused. Notifications are not offered: those requests get a `failed` reply.
 //!
 //! Every read and every key goes through `cli::run`, the same code the mod's sidecar runs, so the claims, the
@@ -24,7 +24,7 @@ pub const MAX_SEND: usize = 16_000;
 pub const MAX_OTHER: usize = 2_000;
 
 /// The requests that send keys or store something (`attach`): only `POST /api` takes them.
-pub const KEYS: [&str; 5] = ["approve", "answer", "send", "pullQueued", "attach"];
+pub const KEYS: [&str; 6] = ["approve", "answer", "send", "pullQueued", "attach", "seen"];
 
 /// A picture goes as it is in the log (no re-encoding, unlike the Mac hub): PNG, JPEG and WebP only, at most
 /// `MAX_PICTURE` bytes (`HubImage.maxBytes`) and `MAX_SIDE`/`MAX_PIXELS`, in parts of `PICTURE_PART` bytes.
@@ -558,7 +558,7 @@ impl Session {
         };
         let ty = m["type"].as_str().unwrap_or("");
         if !KEYS.contains(&ty) {
-            return vec![fail(&id, "badRequest", "POST /api takes approve, answer, send, pullQueued and attach.")];
+            return vec![fail(&id, "badRequest", "POST /api takes approve, answer, send, pullQueued, attach and seen.")];
         }
         if self.cfg.read_only {
             return vec![fail(&id, "readOnly", "This helper was started with --read-only.")];
@@ -571,6 +571,13 @@ impl Session {
         let Some(p) = self.pane(&pane).cloned() else { return vec![fail(&id, "notFound", &format!("No pane {pane}."))] };
         if p.agent.is_none() {
             return vec![fail(&id, "readOnly", "Remote input goes to agents only.")];
+        }
+        // The page shows this chat: its check goes, on every machine and in every window.
+        if ty == "seen" {
+            return match HcClient::new(HcSession::resolve_env(), 8, 22).mark_seen(&p.terminal_id) {
+                Ok(_) => vec![ok(&id)],
+                Err(e) => vec![fail(&id, "failed", &format!("Not noted as seen: {e}"))],
+            };
         }
         // Typed values to the sidecar's own functions (`cli::keys`): nothing from the page is parsed as an option.
         let cache = self.cfg.cache.as_deref().map(std::path::Path::new);

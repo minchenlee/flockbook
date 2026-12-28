@@ -11,6 +11,7 @@ import { fill, statusMark, on as onColor } from "./ui.js";
 import { dragger, dropPlace } from "./drag.js";
 import { toggleResources, pollResources, panelOpen, badgeFor, KEY_ON, KEY_WIN_W, KEY_SIDE_W } from "./resources.js";
 import { hasCommand } from "./sidecar.js";
+import { keepSeen } from "./seen.js";
 import { pollQuota, quotaMark, QUOTA_MS } from "./quota.js";
 
 function find(node, id) {
@@ -70,6 +71,8 @@ export function command(c) {
 export function startTop(cx, owner, view) {
   owner.seen = undefined;
   cx?.timer?.every(SYNC_MS, () => syncScreen(owner));
+  // The green check of the chat on screen goes (seen.js).
+  cx?.timer?.every(SYNC_MS, (cx) => cx.spawn(() => keepSeen()));
   cx?.spawn?.(async (cx) => {
     for (;;) {
       const c = await nextCommand();

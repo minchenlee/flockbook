@@ -333,6 +333,9 @@ pub fn workspaces_with(terms: &[Value], app_doc: &Value, machine_docs: &[(String
                 if let Some(title) = docs.get(m).and_then(|d| d.pane_title(own)) {
                     p.label = Some(title);
                 }
+                if let Some(a) = p.agent.as_mut().filter(|_| mapper::looked_at(t)) {
+                    a.status = AgentStatus::Idle; // here only: the key gates read the agent's own word
+                }
                 Some(p)
             })
             .collect();

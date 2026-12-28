@@ -635,8 +635,19 @@ function render(): void {
   if (opening || (morphing && (!state.watching || !morphed))) { held = true; return; }
   draw();
 }
+/** A finished agent whose chat is on the page has been looked at: its check goes, here and in every Herdr window. */
+let noted = { pane: "", at: 0 };
+function noteSeen(): void {
+  const pane = shown() ? state.watching! : "";
+  if (!pane || find(pane)?.p.agent?.status !== "done") { noted = { pane: "", at: 0 }; return; }
+  if (!helper?.post.includes("seen") || !canInput() || (noted.pane === pane && Date.now() - noted.at < 10000)) return;
+  noted = { pane, at: Date.now() };
+  void request({ type: "seen", pane });
+}
+document.addEventListener("visibilitychange", noteSeen);
 function draw(): void {
   held = false;
+  noteSeen();
   const anchor = keepTopRow ? topRow() : null;
   keepTopRow = false;
   const focused = document.activeElement?.id;   // read first: the list's rows are made anew below
