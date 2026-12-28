@@ -117,7 +117,7 @@ fn who_is_refused() {
     assert_eq!(http(p, "GET", "/", &[("Host", HOST), ("Tailscale-Funnel-Request", "?1")], "").0, 403, "Funnel without identity");
     let (c, hub) = http(p, "GET", "/hub.json", &me, "");
     assert_eq!(c, 200);
-    assert_eq!(serde_json::from_str::<Value>(&hub).unwrap(), json!({"auth": "tailscale", "post": ["approve", "answer", "send", "pullQueued", "attach"]}));
+    assert_eq!(serde_json::from_str::<Value>(&hub).unwrap(), json!({"auth": "tailscale", "post": ["approve", "answer", "send", "pullQueued", "attach", "seen"]}));
     assert_eq!(http(p, "GET", "/hub.json", &[("Host", HOST)], "").0, 403, "every path is gated");
     assert_eq!(http(p, "GET", "/nope.js", &me, "").0, 404);
 
@@ -800,4 +800,32 @@ fn pictures_go_up_with_post_and_out_with_send() {
     assert_eq!(code(&send("s3", "again", &["img-1"])), "badRequest", "sent: no longer held");
     assert_eq!(fake.calls("terminal.send").len(), 1);
     assert!(files[0].exists(), "the agent reads it later; the purge removes it");
+}
+
+/// A finished agent has its check until someone looks at it: in a Herdr window, or on this page.
+#[test]
+fn a_look_clears_the_check() {
+    let fake = FakeHc::start();
+    let mut t = claude("t1", "done", "none");
+    t["turn"] = json!(4);
+    t["labels"] = json!({"herdr.seen": "3"});
+    fake.set_terminals(vec![t.clone()]);
+    let srv = start(&fake.path, &[]);
+    let status = || {
+        let mut ws = socket(srv.port);
+        say(&mut ws, json!({"v": 1, "id": "h", "type": "hello", "token": "", "client": "test", "clientVersion": "1"}));
+        let got = read_until(&mut ws, |v| v["type"] == "reply" && v["re"] == "h");
+        let tab = got.iter().find(|m| m["type"] == "snapshot").unwrap()["workspaces"][0]["tabs"][0].clone();
+        assert_eq!(tab["status"], tab["panes"][0]["agent"]["status"]);
+        tab["status"].clone()
+    };
+    assert_eq!(status(), "done", "an older turn was seen");
+    let r: Value = serde_json::from_str(&api(srv.port, &[], &json!({"v": 1, "id": "s", "type": "seen", "pane": "hc:t1"})).1).unwrap();
+    assert_eq!(r[0]["ok"], true);
+    assert_eq!(status(), "idle");
+    t["turn"] = json!(5);
+    t["labels"] = json!({"herdr.seen": "4"});
+    fake.set_terminals(vec![t]);
+    assert_eq!(status(), "done", "the next finish is news again");
+    assert!(fake.keys().is_empty() && fake.calls("terminal.send").is_empty(), "nothing typed");
 }
