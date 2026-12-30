@@ -39,7 +39,7 @@ fn open_check_refuses_a_real_path_that_is_not_utf8() {
 fn protocol_lines() {
     let v = run("/nonexistent.sock", &["version"]);
     assert_eq!(v[0], serde_json::json!({"type":"header","protocol":1,"sidecar":"0.1.0","cmd":"version"}));
-    assert_eq!(v[1]["commands"], serde_json::json!(["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline", "interrupt"]));
+    assert_eq!(v[1]["commands"], serde_json::json!(["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline", "interrupt", "seen"]));
     assert_eq!(v.last().unwrap()["type"], "end");
     assert_eq!(v.last().unwrap()["ok"], true);
 
@@ -385,4 +385,23 @@ fn search_reads_in_parts_and_checks_the_log() {
     let capped = run(&fake.path, &["search", "--terminal", "t1", "--cache", &cache_s, "--q", "needle", "--limit", "3"]);
     let e = capped.last().unwrap();
     assert_eq!((e["capped"].as_bool(), e["more"].as_bool(), e["hits"].as_u64()), (Some(true), Some(false), Some(3)));
+}
+
+/// Looking at a finished agent is Herdr's own label with its turn, once; one that works again keeps its next check.
+#[test]
+fn seen_notes_the_finished_turn() {
+    let fake = FakeHc::start();
+    let mut t = claude("t1", "done", "none");
+    t["turn"] = serde_json::json!(4);
+    let mut busy = claude("t2", "working", "none");
+    busy["turn"] = serde_json::json!(5);
+    fake.set_terminals(vec![t, busy]);
+    let seen = |a: &str| run(&fake.path, &["seen", "--terminal", a])[1].clone();
+    assert_eq!(seen("t1")["result"], "seen");
+    assert_eq!(fake.calls("terminal.label"), [serde_json::json!({"terminal": "t1", "labels": {"herdr.seen": "4"}})]);
+    assert_eq!(seen("t1")["result"], "nothing", "noted already");
+    assert_eq!(seen("t2")["result"], "nothing", "it works again");
+    assert_eq!(fake.calls("terminal.label").len(), 1);
+    assert_eq!(seen("t9")["code"], "core");
+    assert_eq!(run(&fake.path, &["seen"])[1]["code"], "usage");
 }

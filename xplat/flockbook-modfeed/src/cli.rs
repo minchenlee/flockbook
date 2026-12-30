@@ -111,7 +111,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline", "interrupt"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline", "interrupt", "seen"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -320,6 +320,21 @@ pub fn run(argv: &[String]) -> String {
                     r.finish(true)
                 }
                 Err((code, message)) => r.fail(code, &message),
+            }
+        }
+        "seen" => {
+            // The chat of a finished agent is on screen (`HcClient::mark_seen`). A label; nothing goes to the agent.
+            let Some(t) = opt("--terminal").filter(|t| !t.is_empty()) else { return r.fail("usage", "seen needs --terminal <address>") };
+            let session = HcSession::resolve_env();
+            if !session.is_available() {
+                return r.fail("no-core", "herdr-core is not running");
+            }
+            match HcClient::new(session, 8, 22).mark_seen(&t) {
+                Ok(noted) => {
+                    r.out.emit_value(json!({"type": "done", "result": if noted { "seen" } else { "nothing" }}));
+                    r.finish(true)
+                }
+                Err(e) => r.fail("core", &e.to_string()),
             }
         }
         "glance" => {
