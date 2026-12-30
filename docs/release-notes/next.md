@@ -13,6 +13,7 @@ One short line: what this release is about.
 ### 🐛 Bug Fixes
 - On Windows a resumed Codex pane checks which recent log it has open, so it no longer picks a newer conversation just because it shares the folder.
 
+- Herdr app: the first time Flockbook runs, it knows whether the sidebar was left open, so the sidebar button works on the first click.
 - Herdr mod: `flockbook-modfeed uninstall --home <another home>` (a test home, say) no longer turns off the phone page or deletes `~/.flockbook/serve/` when they belong to your usual home.
 - Flockbook for the Herdr app now shows commands you entered with Claude Code’s `!` shortcut in chat history.
 - Chat (Herdr app): scrolling up in a long reply stays where you are when the agent writes more or older messages load, and a long reply no longer jumps up and down while it is written.

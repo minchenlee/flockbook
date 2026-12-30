@@ -97,6 +97,15 @@ test("the sidebar state starts from the app's saved layout state", async () => {
   fake.readText = null;
 });
 
+test("a first run (Herdr has null for a value never set) still reads whether the sidebar was open", async () => {
+  const { loadSidebar, sidebarShown } = await import("../mods/flockbook/state.js");
+  fake.shared["flockbook.sidebar"] = null;
+  fake.readText = () => JSON.stringify({ nodes: { sidebar: { hidden: false } } });
+  await loadSidebar();
+  assert.equal(sidebarShown(), true);
+  fake.readText = null;
+});
+
 test("no tabs: a plain note, and + stays", () => {
   fake.agents = []; fake.spaces[0].tabs = [];
   const el = new TopView(fakeCx()).render(fakeCx());

@@ -107,14 +107,14 @@ export function peekClosed(id) {
 export const watchEdge = (el) => el.on_mouse_move((e) => peekAtEdge(e));
 
 export async function loadSidebar() {
-  if (shared(KEY_SIDEBAR) !== undefined) return;
+  if (shared(KEY_SIDEBAR) != null) return; // Herdr has null for a value never set
   let hidden = true;
   try {
     const text = await readTextFile(`${appHome()}/layouts/.state/flockbook.json`);
     const v = text ? JSON.parse(text)?.nodes?.sidebar?.hidden : undefined;
     if (typeof v === "boolean") hidden = v;
   } catch { /* no saved state: the file's default */ }
-  if (shared(KEY_SIDEBAR) === undefined) setShared(KEY_SIDEBAR, !hidden);
+  if (shared(KEY_SIDEBAR) == null) setShared(KEY_SIDEBAR, !hidden);
 }
 
 // The agents of the shown space, in herdr's order.
