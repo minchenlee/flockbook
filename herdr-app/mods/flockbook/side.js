@@ -64,11 +64,14 @@ export function tabMarks(tabs) {
   return { shown: live.filter((_t, i) => keep.has(i)), more: live.length - 3 };
 }
 
-// Two letters for the monogram: the first letters of the first two words, else the first two letters.
+// The two letters of a space's monogram, as the Mac app (WorkspaceMonogram) and the phone page (web/src/monogram.ts) make them:
+// "[ME] Meadow · Migration" -> "MM", "OpenAtlas" -> "OA", "Brandon's Brain" -> "BB".
 export function monogram(name) {
-  const words = String(name || "?").split(/[\s\-_/.]+/).filter(Boolean);
-  const s = words.length >= 2 ? words[0][0] + words[1][0] : (words[0] || "?").slice(0, 2);
-  return s.toUpperCase();
+  const raw = String(name || "?");
+  const s = (raw.replace(/^\[[^\]]*\]\s*/, "") || raw).replace(/(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])/gu, "");
+  let words = s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (words.length === 1) words = words[0].split(/(?=\p{Lu})/u);
+  return (words.length >= 2 ? words[0][0] + words[1][0] : s.slice(0, 2)).toUpperCase();
 }
 
 export class SideView {
