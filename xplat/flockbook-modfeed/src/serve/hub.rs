@@ -353,6 +353,8 @@ struct Feed {
     /// The oldest item the page has after a `loadEarlier`; None: the newest WINDOW.
     from: Option<Value>,
     sent: Option<Vec<Value>>,
+    /// Why there are no messages (the page shows it instead of "Loading"); None while there are some.
+    note: Option<String>,
     prompt: Option<Value>,
     /// The last `queued` sent (None: none yet, as an empty one); when the queue was last read.
     queued: Option<Value>,
@@ -392,6 +394,15 @@ fn update(sent: Option<&Vec<Value>>, now: &[Value]) -> Option<(&'static str, Vec
         return Some(("append", changed));
     }
     Some(("replace", now.to_vec()))
+}
+
+/// Why `feed` gave no messages: its error, else that there are none yet.
+fn note(lines: &[Value]) -> String {
+    let of = |t: &str| lines.iter().find(|l| l["type"] == t);
+    if let Some(m) = of("error").and_then(|l| l["message"].as_str()) {
+        return m.into();
+    }
+    if of("log").is_some_and(|l| l["path"].is_string()) { "No messages yet." } else { "No conversation yet. No log was found for this terminal." }.into()
 }
 
 /// One page connection (or one POST): its watched panes and what it was sent last.
@@ -699,10 +710,16 @@ impl Session {
         let items = feed.items();
         let lo = feed.from.as_ref().and_then(|f| items.iter().position(|i| &i["id"] == f)).unwrap_or(items.len().saturating_sub(WINDOW));
         let tail = &items[lo..];
-        if let Some((mode, send)) = update(feed.sent.as_ref(), tail) {
+        let why = items.is_empty().then(|| note(&lines));
+        if let Some((mode, send)) = update(feed.sent.as_ref(), tail).or_else(|| (why != feed.note).then(|| ("append", vec![]))) {
             let earlier = lo > 0 || feed.older_from().is_some();
-            out.push(json!({"type": "conversation", "pane": pane, "session": feed.session, "mode": mode, "items": send, "hasEarlier": earlier}));
+            let mut c = json!({"type": "conversation", "pane": pane, "session": feed.session, "mode": mode, "items": send, "hasEarlier": earlier});
+            if let Some(n) = &why {
+                c["note"] = json!(n);
+            }
+            out.push(c);
             feed.sent = Some(tail.to_vec());
+            feed.note = why;
         }
         // The screen is read only when there may be a prompt: the agent is blocked, or the log ends with a question.
         let blocked = p.agent.as_ref().is_some_and(|a| a.status == AgentStatus::Blocked);
@@ -954,6 +971,13 @@ mod tests {
         assert!(sent.is_empty());
         sent.push_back((t0, MAX_PICTURE_BYTES));
         assert!(!picture_room(&mut sent, t0), "bytes");
+    }
+
+    #[test]
+    fn an_empty_conversation_says_why() {
+        assert_eq!(note(&[json!({"type": "error", "code": "remote_failed", "message": "box is off"})]), "box is off");
+        assert_eq!(note(&[json!({"type": "log", "path": "/a.jsonl"})]), "No messages yet.");
+        assert!(note(&[json!({"type": "log", "path": null})]).starts_with("No conversation yet."));
     }
 
     #[test]
