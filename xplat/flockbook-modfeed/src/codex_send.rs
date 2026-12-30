@@ -1,6 +1,6 @@
 //! The composer's send to Codex, checked. herdr-core pastes the text and presses Enter; after a long paste Codex can
 //! take that Enter as one more line of the draft. hc then says `started: false`. When the same draft is still in the
-//! box, Enter goes once more. The text is never pasted twice, and "sent" means a turn began. A working Codex loses the
+//! box, Enter goes once more. The text is never pasted twice, and "sent" means a turn began (a command starts none: it must have left the box). A working Codex loses the
 //! Enter the same way, and there hc cannot tell (`started: true` or nothing): the box is watched instead.
 
 use crate::cards::{gate, Done};
@@ -38,7 +38,14 @@ pub fn send(client: &HcClient, pane: &Pane, text: &str) -> Done {
     }
     let Some(turn) = reply["turn"].as_u64() else { return doubt("herdr-core gave no turn") };
     std::thread::sleep(SETTLE);
-    let Some(now) = codex(client, pane) else { return doubt("the terminal changed") };
+    let now = codex(client, pane);
+    // Codex's commands ("/status") and shell commands ("!ls") start no turn, and "/quit" ends it. Only one that is
+    // still in the box was not taken. No Enter for it: on "/…" that picks from Codex's list.
+    if text.trim_start().starts_with(['/', '!']) {
+        let stays = now.is_some() && client.visible_text(&pane.id).is_ok_and(|s| crate::queue::box_has_text("codex", &s) == Some(true));
+        return if stays { doubt("the text is still in its box") } else { sent() };
+    }
+    let Some(now) = now else { return doubt("the terminal changed") };
     if began(&now, turn) {
         return sent();
     }
