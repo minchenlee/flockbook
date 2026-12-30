@@ -157,3 +157,24 @@ fn a_core_that_does_not_say_is_trusted_as_before() {
     let c = Case::new(|_| json!({"turn": 3, "status": "idle"}));
     assert_eq!(c.send(), ("sent".into(), 1, vec![]));
 }
+
+#[test]
+fn a_command_that_starts_no_turn_is_sent() {
+    // "/status" and "!ls" run in Codex without a turn, and "/quit" ends it: hc says `started: false` for each.
+    let run = |text: &str, after: fn(&mut State)| {
+        let c = Case::new(move |st| {
+            after(st);
+            json!({"turn": 3, "status": "idle", "started": false})
+        });
+        let d = cards::send(&c.pane, &c.hc, text, &[], None, None, None, None);
+        (d.result.to_string(), c.fake.calls("terminal.send").len(), c.fake.keys())
+    };
+    assert_eq!(run("/status", |_| {}), ("sent".into(), 1, vec![]));
+    assert_eq!(run("!ls", |_| {}), ("sent".into(), 1, vec![]));
+    assert_eq!(run("/quit", |st| st.terminals.clear()), ("sent".into(), 1, vec![]));
+    // Still in the box: not sent, and no Enter, which could pick another command from Codex's list.
+    let left = |st: &mut State| {
+        st.screens.insert("t1".into(), screen("› /status"));
+    };
+    assert_eq!(run("/status", left), ("failed".into(), 1, vec![]));
+}
