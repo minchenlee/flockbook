@@ -198,3 +198,32 @@ test("a narrow table column with long inline code is guessed at least as drawn (
   assert.ok(guess >= drawn, `${guess} < ${drawn}`);
   assert.ok(guess - drawn < 22, `${guess} is a line or more over ${drawn}`);
 });
+
+test("at a zoom, prose keeps its size on screen: the guess counts it so, not as if it grew", () => {
+  // Drawn, measured in the Windows app (Herdr 0.1.21, 760 px column, 12-26): a two-line paragraph is 52 window px
+  // at zoom 1, 1.2 and 1.3. Counted as 26 px a line at zoom 1.3 the row was left 40% empty.
+  const text = "Both installer tests pass. Now I'll install on the PC, then check both machines, including a real send through the installed helper from the Mac to throwaway busy agents on this PC.";
+  for (const zoom of [1, 1.2, 1.3]) {
+    const drawn = 2 * 26, guess = markdownHeight(text, 760, null, 1, zoom) * zoom;
+    assert.ok(guess >= drawn && guess <= drawn + 12, `zoom ${zoom}: ${guess} for ${drawn}`);
+  }
+});
+
+test("a link counts as its text, not its address: in prose, a list and a table", () => {
+  const url = "https://github.com/o/r/compare/main...x:fix?body=" + "On%20Windows%2C%20a%20message".repeat(60);
+  for (const f of [(l) => `See ${l} for more.`, (l) => `- **${l}**, the fix`, (l) => `| App | Note |\n|---|---|\n| ${l} | Short |`, (l) => `## ${l}`])
+    assert.equal(markdownHeight(f(`[the pull request](${url})`), 760), markdownHeight(f("the pull request"), 760), f("[…](…)"));
+  assert.equal(markdownHeight(`[a](https://x.y/z_(w)) and [b](<https://x.y/a b> "title")`, 760), markdownHeight("a and b", 760));
+  // In inline code the brackets are drawn as written.
+  assert.ok(markdownHeight("`[a](" + "b".repeat(200) + ")`", 760) > markdownHeight("a", 760));
+});
+
+test("headings and rules are guessed at their drawn height, whatever is above them", () => {
+  // [text, drawn window px at zoom 1, at zoom 1.3], measured in the Windows app (Herdr 0.1.21, 12-26).
+  for (const [text, one, z13] of [["# B", 36, 36], ["## B", 29, 29], ["### B", 24, 24], ["###### B", 19, 19], ["A\n\n# B", 94, 94], ["A\n\n## B", 89, 89],
+    ["A\n\n### B", 76, 76], ["- a\n\n## B", 89, 89], ["# A\n\n## B", 80, 80], ["# A\n## B", 80, 80], ["```\nx\n```\n\n## B", 84, 100], ["A\n\n---\n\nB", 105, 105]])
+    for (const [zoom, drawn] of [[1, one], [1.3, z13]]) {
+      const guess = markdownHeight(text, 760, null, 1, zoom) * zoom;
+      assert.ok(guess >= drawn && guess <= drawn + 14, `${JSON.stringify(text)} at ${zoom}: ${guess} for ${drawn}`);
+    }
+});
