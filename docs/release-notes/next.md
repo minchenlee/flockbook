@@ -28,5 +28,6 @@ One short line: what this release is about.
 - omp: a chat resumed after its folder moved, or with an advisor or subagents running, shows its own conversation, not another one from that folder.
 - Chat (Herdr app, phone page and Mac app, Claude Code 2.1.358): a message sent while Claude works shows as queued again. Before, it left the chat after 20 seconds although Claude still had it.
 - Herdr app: the first click on Needs you, Overview or History after a start no longer jumps back to the chat.
+- Herdr app: Rename… on a chat changes its name in the sidebar's agent list too, also when its terminal was started with a name of its own.
 
 ### ⚙️ Changes
