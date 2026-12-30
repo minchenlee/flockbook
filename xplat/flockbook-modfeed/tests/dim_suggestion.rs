@@ -41,7 +41,8 @@ fn a_dim_slash_suggestion_does_not_block_a_send() {
         let frames = fake.calls("frame");
         assert!(frames.iter().all(|f| f["kind"] == 2), "only CLOSE frames ({frames:?})");
         assert!(fake.calls("terminal.attach").iter().all(|a| a["observe"] == true), "watch only");
-        assert!(fake.calls("terminal.keys").is_empty(), "no keys");
+        // Ctrl+S sets a typed text aside, Ctrl+A and Ctrl+U are for an empty box (`room`): nothing is typed.
+        assert!(fake.calls("terminal.keys").iter().all(|k| ["ctrl+s", "ctrl+a", "ctrl+u"].contains(&k["keys"][0].as_str().unwrap())), "no text");
     };
 
     // Typed "/clear": a colour, the cursor after it. Refused.
@@ -58,7 +59,7 @@ fn a_dim_slash_suggestion_does_not_block_a_send() {
     fake.state.lock().unwrap().paints.clear();
     let t0 = Instant::now();
     assert_eq!(send(&fake.path)["result"], "box_not_empty", "no paint");
-    assert!(t0.elapsed() < Duration::from_secs(3), "the look ends at its limit ({:?})", t0.elapsed());
+    assert!(t0.elapsed() < Duration::from_secs(4), "the look and the wait for Ctrl+S end at their limits ({:?})", t0.elapsed());
     assert_eq!(sends(), 0);
     watch_only();
 
@@ -92,7 +93,8 @@ fn a_draft_blocks_a_send_and_a_suggestion_does_not() {
         };
         fake.set_paint("t1", &paint(rows.iter().map(|r| r.to_string()).collect(), end));
         assert_eq!(send(&fake.path)["result"], "box_not_empty", "a draft ({rows:?})");
-        assert!(fake.calls("terminal.send").is_empty() && fake.calls("terminal.keys").is_empty(), "nothing typed ({rows:?})");
+        assert!(fake.calls("terminal.send").is_empty(), "nothing typed ({rows:?})");
+        assert_eq!(fake.keys(), [["ctrl+s"]], "this box did not take it: nothing more ({rows:?})");
         fake.set_paint("t1", &paint(rows.iter().map(|r| dim(r)).collect(), "4;3"));
         assert_eq!(send(&fake.path)["result"], "sent", "a suggestion ({rows:?})");
         assert_eq!(fake.calls("terminal.send").len(), 1);

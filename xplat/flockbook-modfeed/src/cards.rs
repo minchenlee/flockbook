@@ -113,6 +113,8 @@ pub const BOX_NOT_EMPTY: &str = "The agent's box has text in it. Clear it in the
 pub fn box_not_empty() -> Done {
     Done::new("box_not_empty", Some(BOX_NOT_EMPTY))
 }
+/// Claude Code keeps one text set aside: another would replace it (`room`).
+pub const TWO_DRAFTS: &str = "The agent's box has text in it, and it keeps another text set aside. Send or clear the one in the box first. Nothing was sent.";
 /// Why the gate said no: the agent changed, or it has no identity to check, which no retry fixes.
 pub fn refused(pane: &Pane) -> Done {
     if pane.agent.as_ref().map(KeyGate::has_identity) == Some(true) {
@@ -497,22 +499,32 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
     if !keygate::passes(client, Some(&gate(pane)), &pane.id, None, None) {
         return refused(pane);
     }
-    // The text would go after what is in the agent's box ("/" + "/status" = "//status"). A box not found, an agent
-    // not read, or no screen: it goes as before.
+    // The text would go after what is in the agent's box ("/" + "/status" = "//status"): that is set aside first, or
+    // the send is refused (`room`). A box not found, an agent not read, or no screen: it goes as before.
     let kind = pane.agent.as_ref().map(|a| a.kind.as_str()).unwrap_or("");
     let suggests = || kind == "claude" && claude_suggests(std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
-    if let Ok(screen) = client.visible_text(&pane.id) {
-        if crate::queue::box_has_text(kind, &screen) == Some(true) {
-            if !(suggests() && dim_suggestion(client, &pane.id, &screen)) {
-                return box_not_empty();
-            }
-            // The look took up to LOOK_LIMIT: another agent may have come in meanwhile. Gate again before typing.
-            if !keygate::passes(client, Some(&gate(pane)), &pane.id, None, None) {
-                return refused(pane);
-            }
+    let typed = |screen: &str| match crate::queue::box_has_text(kind, screen) {
+        None if kind == "claude" && crate::queue::claude_shell(screen) => Some(true),
+        Some(true) => Some(!(suggests() && dim_suggestion(client, &pane.id, screen))),
+        other => other,
+    };
+    let room = match crate::room::make(client, pane, &typed) {
+        Ok(r) => r,
+        Err(crate::room::No::Agent) => return refused(pane),
+        Err(crate::room::No::Text) => {
+            let two = kind == "claude" && client.visible_text(&pane.id).is_ok_and(|s| crate::room::set_aside(&s));
+            return if two { Done::new("box_not_empty", Some(TWO_DRAFTS)) } else { box_not_empty() };
         }
+    };
+    // That took time: another agent may have come in meanwhile. Gate again before typing.
+    if !keygate::passes(client, Some(&gate(pane)), &pane.id, None, None) {
+        return refused(pane);
     }
     let r = if files.is_empty() { client.deliver(text, &pane.id) } else { client.deliver_files(text, &pane.id, files) };
+    // Not after "unconfirmed": the message may still be on its way into the box.
+    if room == crate::room::Room::Kept && r != DeliveryOutcome::Unconfirmed {
+        crate::room::give_back(client, pane);
+    }
     match r {
         DeliveryOutcome::Sent => Done::new("sent", None),
         DeliveryOutcome::Unconfirmed => Done::new("unconfirmed", Some("no answer in time; the text may still arrive")),
