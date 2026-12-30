@@ -49,6 +49,41 @@ final class AppModel {
         if let id = shownTabID { u.remove(id) }
         if u != unread { unread = u }
     }
+    /// The finished agents someone looks at now: hc panes on screen in the tab that shows, in the app in front.
+    func finishedOnScreen() -> [String] {
+        guard screen == .tab, let t = tab, inFront() else { return [] }
+        return shownPanes(of: t).filter { HCMapper.address(fromPaneId: $0.id) != nil && $0.agent?.status == .done }.map(\.id)
+    }
+    /// The app is the active one and its window can be seen (checks replace it).
+    @ObservationIgnored var inFront: @MainActor () -> Bool = {
+        NSApp.isActive && !NSApp.isHidden && NSApp.occlusionState.contains(.visible) && NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized }
+    }
+    /// Checks: takes the pane in place of herdr-core.
+    @ObservationIgnored var seenHook: ((String) -> Void)?
+    /// When each pane was noted as looked at; asked again after `seenAgain` while its check still shows (a machine that
+    /// did not answer).
+    @ObservationIgnored private var seenAt: [String: Date] = [:]
+    static let seenAgain: TimeInterval = 10
+    /// The green check is news: it goes when someone looks at the chat (Herdr's own note on the terminal,
+    /// `HCClient.markSeen`), in every window, on every machine and on the phone page, until the agent finishes again. As
+    /// `seen.js` in the Herdr app. Call on every workspace update, when another tab or screen shows, and when the app
+    /// comes to the front.
+    func keepSeen(now: Date = Date()) {
+        let panes = finishedOnScreen()
+        seenAt = seenAt.filter { panes.contains($0.key) }
+        guard writesEnabled, seenHook != nil || store.hcClient != nil else { return }
+        for id in panes {
+            if let at = seenAt[id], now.timeIntervalSince(at) < Self.seenAgain { continue }
+            seenAt[id] = now
+            if let seenHook { seenHook(id); continue }
+            Task { [weak self, hc = store.hcClient] in
+                _ = try? await hc?.markSeen(paneId: id)
+                try? await Task.sleep(for: .seconds(Self.seenAgain))
+                self?.keepSeen()
+            }
+        }
+    }
+
     private func markShownRead() {
         if let id = shownTabID, unread.contains(id) { unread.remove(id) }
     }
@@ -466,9 +501,11 @@ final class AppModel {
     func updateVisibleSessions() {
         let tabScreen = screen == .tab || (screen == .settings && screenBeforeSettings == .tab)
         guard tabScreen, let t = tab else { store.setVisibleSessions([]); return }
-        let zoomed = zoomedPaneID(in: t)
-        let panes = zoomed.map { id in t.panes.filter { $0.id == id } } ?? t.panes
-        store.setVisibleSessions(Set(panes.compactMap { $0.agent?.sessionId }))
+        store.setVisibleSessions(Set(shownPanes(of: t).compactMap { $0.agent?.sessionId }))
+    }
+    /// The tab's panes that are drawn: the zoomed one, else all.
+    private func shownPanes(of t: Tab) -> [Pane] {
+        zoomedPaneID(in: t).map { id in t.panes.filter { $0.id == id } } ?? t.panes
     }
 
     /// Drops per-tab state for tabs and panes that no longer exist.
@@ -614,7 +651,19 @@ final class AppModel {
         }
         noteSent(id)
         let outcome: DeliveryOutcome
-        if let sendHook { outcome = await sendHook(id, text) ? .sent : .failed }
+        if let hc = roomClient(pane: id, kind: kind) {
+            // Text a person typed in Claude Code's box is set aside first and put back after (`BoxRoom`).
+            let seen = store.workspaces.lazy.flatMap(\.tabs).flatMap(\.panes).first { $0.id == id }?.agent
+            let gate = KeyGate.onMac(seen, allowed: { [weak self] in self?.writesEnabled ?? false })
+            let r = await BoxRoom.around(hc: hc, paneId: id, gate: gate, typed: { [weak self] in await self?.typedText($0, pane: id, kind: "claude") }) {
+                await MessageSender.deliverHC(text, to: id, hc: hc)
+            }
+            switch r {
+            case .went(let o): outcome = o
+            case .refused(let why): MessageSender.refuse(text, why); return .failed
+            case .changed: MessageSender.refuse(text, Self.agentChanged); return .failed
+            }
+        } else if let sendHook { outcome = await sendHook(id, text) ? .sent : .failed }
         else if HCMapper.address(fromPaneId: id) != nil { outcome = await MessageSender.deliverHC(text, to: id, hc: store.hcClient) }
         else { outcome = await MessageSender.send(text, to: id, client: store.client, kind: kind) ? .sent : .failed }
         if outcome != .failed { composerSent(pane: id) }
@@ -632,36 +681,55 @@ final class AppModel {
     ///    show (`SlashCommands.opensScreen`).
     /// 2. The agent's input box already holds text: a send types after it, so the two would go out as one message
     ///    (`AgentBox.hasText`, from one read of the visible screen). A box that cannot be read for sure is a doubt,
-    ///    and a doubt sends as before.
+    ///    and a doubt sends as before. Not for Claude Code on hc: its text is set aside for the send (`BoxRoom`).
     /// The helper of the Herdr app mod has the same two checks in the same order (`cards.rs`, `send`).
     func sendRefusal(_ text: String, pane id: String, kind: String?) async -> String? {
         guard let kind else { return nil }
-        let home = slashHome(pane: id)
         if text.contains("/") {
+            let home = slashHome(pane: id)
             let note = await Task.detached { SlashCommands.opensScreen(kind, text: text, home: home) }.value
             if let note { return note }
         }
+        if roomClient(pane: id, kind: kind) != nil { return nil }
         let shown: String?
         if let screenHook { shown = await screenHook(id) }
         else if sendHook != nil { shown = nil }   // checks: no real pane is read
         else { shown = try? await screen(paneId: id)?.visibleText(paneId: id) }
         guard let shown else { return nil }
-        guard AgentBox.hasText(kind: kind, screen: shown) == true else { return nil }
-        guard kind == "claude", let rows = AgentBox.claudeText(shown) else { return AgentBox.notEmpty }
+        return await typedText(shown, pane: id, kind: kind) == true ? AgentBox.notEmpty : nil
+    }
+
+    static let agentChanged = "Another agent is in this pane now, or Flockbook could not tell. Nothing was sent."
+
+    /// herdr-core's client when a send to the pane can set the text in the agent's box aside: Claude Code on hc. Nil in
+    /// checks (no key goes to a real pane).
+    func roomClient(pane id: String, kind: String?) -> HCClient? {
+        guard kind == "claude", sendHook == nil, screenHook == nil, paintHook == nil, HCMapper.address(fromPaneId: id) != nil else { return nil }
+        return store.hcClient
+    }
+
+    /// Whether the agent's box on `shown` holds text that a person typed (nil: the box is not found).
+    func typedText(_ shown: String, pane id: String, kind: String) async -> Bool? {
+        // Shell mode ("!"): the message would run as a command. Only where the text can be set aside: elsewhere as before.
+        if roomClient(pane: id, kind: kind) != nil, AgentBox.claudeShell(shown) { return true }
+        let has = AgentBox.hasText(kind: kind, screen: shown)
+        guard has == true else { return has }
+        guard kind == "claude", let rows = AgentBox.claudeText(shown) else { return true }
+        let home = slashHome(pane: id)
         // Claude Code's prompt suggestions: its setting on this Mac; an agent on another machine: on (its default).
         let suggests = await Task.detached { [local = agentIsLocal(pane: id)] in AgentBox.claudeSuggests(home: local ? home : nil) }.value
-        guard suggests else { return AgentBox.notEmpty }
+        guard suggests else { return true }
         // The text may be its dim prompt suggestion, not typed text (issue #11, item 2; issue #79). One watch-only look
         // at the first paint (hc only; no keys, no resize; detached at once, `AgentBox.lookLimit` at most): sent only
         // when it reads the same text, all dim, with the cursor at the box start. Any doubt: held back.
         // A phone's send checks the agent again after this (`readyForText` and its gate), as the helper's server does.
         if canLook(pane: id) {
-            if let paint = await firstPaint(pane: id), AgentBox.suggestionInPaint(paint, text: rows) { return nil }
-            return AgentBox.notEmpty
+            if let paint = await firstPaint(pane: id), AgentBox.suggestionInPaint(paint, text: rows) { return false }
+            return true
         }
         // herdr's own panes have no such look. Holding back every send while a suggestion stands in the box would stop
         // the chat, so only a "/" command counts as typed there; other text is a doubt and sends as before.
-        return rows[0].drop(while: \.isWhitespace).hasPrefix("/") ? AgentBox.notEmpty : nil
+        return rows[0].drop(while: \.isWhitespace).hasPrefix("/")
     }
 
     /// Whether the dim-suggestion look works on the pane: hc panes only. Checks: only with a paint hook.

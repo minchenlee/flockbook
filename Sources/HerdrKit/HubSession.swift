@@ -39,6 +39,8 @@ import CryptoKit
     /// hub saw a queue it may pull. `allowed` as for `send`; `keep` saves the text before the first Ctrl-U (false: none).
     func pullQueued(pane: String, agent: Agent, log: ClaudeQueueLog, keep: @escaping @MainActor @Sendable (String) -> Bool,
                     allowed: @escaping @MainActor @Sendable () -> Bool) async -> QueuePull.Outcome
+    /// Notes that the pane's finished agent was looked at (`HCClient.markSeen`). False: it could not be noted.
+    func seen(pane: String) async -> Bool
     /// Pulled texts kept until the device that pulled them has them (`PulledText`).
     var pulledTexts: MemoryPulledStore { get }
     /// The hub's VAPID public key (base64url) for the PWA; nil: no Web Push.
@@ -213,7 +215,7 @@ extension Hub {
             helloLevel = d.level
             lastSnapshot = snapshot()
             return [.welcome(HubWelcome(hub: backend.hubName, hubVersion: backend.hubVersion, level: d.level, session: backend.sessionName,
-                                        pushKey: backend.pushKey, pushOn: backend.pushKey == nil ? nil : backend.pushSubscribed(device: d.id))),
+                                        pushKey: backend.pushKey, pushOn: backend.pushKey == nil ? nil : backend.pushSubscribed(device: d.id), seen: true)),
                     .snapshot(lastSnapshot ?? [])]
                 // Pulled texts this device's composer did not confirm yet (the connection dropped before), with the
                 // warning they had (or `unfinished`, when the hub stopped mid-pull).
@@ -329,6 +331,11 @@ extension Hub {
         case .pulledAck(let pulled):
             _ = backend.pulledTexts.take(id: pulled, device: device.id)
             return [ok(m.id)]
+        case .seen(let id):
+            // It writes a label for every window, so it needs input, as in the helper.
+            guard canInput else { return [readOnly(m.id)] }
+            guard pane(id) != nil else { return [fail(m.id, .notFound, "No pane \(id).")] }
+            return [await backend.seen(pane: id) ? ok(m.id) : fail(m.id, .failed, "Not noted as seen.")]
         case .picture(let id, let item, let index, let full):
             // Any level: a picture is part of the conversation the device already reads.
             return await picture(m.id, device: device, pane: id, item: item, index: index, full: full)

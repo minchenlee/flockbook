@@ -292,9 +292,30 @@ public actor HCClient {
     /// A paired device's send: the files first (on another machine each is a call there), then the key gate on a
     /// fresh read, then the text in one `terminal.send`. Unconfirmed counts as sent: the core may still type it.
     public func sendFromDevice(text: String, to paneId: String, files: [String], gate: KeyGate) async -> HubSendResult {
+        switch await deliverFromDevice(text: text, to: paneId, files: files, gate: gate) {
+        case nil: .changed
+        case .failed?: .failed
+        case .sent?, .unconfirmed?: .sent
+        }
+    }
+
+    /// The same with the outcome as it is; nil: the gate said no, nothing was sent.
+    public func deliverFromDevice(text: String, to paneId: String, files: [String], gate: KeyGate) async -> DeliveryOutcome? {
         guard let typed = await placed(text: text, to: paneId, files: files) else { return .failed }
-        guard await passes(gate, paneId: paneId) else { return .changed }
-        return await deliver(text: typed, to: paneId) == .failed ? .failed : .sent
+        guard await passes(gate, paneId: paneId) else { return nil }
+        return await deliver(text: typed, to: paneId)
+    }
+
+    /// Notes that someone looked at a finished agent (`HCMapper.seen`): the green check goes in every window, on every
+    /// machine and on the phone page. Whether there was something to note: an agent that works again keeps its next
+    /// check. Rust: `mark_seen`.
+    @discardableResult
+    public func markSeen(paneId: String) async throws -> Bool {
+        let a = try address(paneId)
+        let record = try await call("terminal.get", ["terminal": a])
+        guard let t = HCMapper.Term(record.object), HCMapper.finished(t), !HCMapper.lookedAt(t), let turn = t.turn else { return false }
+        _ = try await call("terminal.label", ["terminal": a, "labels": [HCMapper.seen: String(turn)]])
+        return true
     }
 
     /// `text` with each pasted file put beside a terminal on another machine and named by that copy; as it is for

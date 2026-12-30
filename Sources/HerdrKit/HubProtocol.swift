@@ -7,7 +7,7 @@ public enum Hub {
     public static let version = 1
     /// Every client message type. Intent only: there is no type for keys or terminal bytes (`attach` carries image
     /// data, which the hub re-encodes into a file of its own; it never reaches the terminal).
-    public static let clientTypes = ["pair", "hello", "watch", "unwatch", "loadEarlier", "send", "attach", "approve", "answer", "ping", "pushSubscribe", "pushUnsubscribe", "pullQueued", "pulledAck", "picture"]
+    public static let clientTypes = ["pair", "hello", "watch", "unwatch", "loadEarlier", "send", "attach", "approve", "answer", "ping", "pushSubscribe", "pushUnsubscribe", "pullQueued", "pulledAck", "picture", "seen"]
     public static let hubTypes = ["paired", "welcome", "reply", "snapshot", "status", "conversation", "screen", "prompt", "attached", "pong", "queued", "pulled", "picturePart", "statusLine"]
     /// Finished uploads a `send` may name.
     public static let maxAttachments = 4
@@ -172,6 +172,8 @@ public struct ClientMessage: Codable, Hashable, Sendable {
         /// The `index`th picture of a conversation item in a watched pane (remote-protocol.md 3.4): a preview, or the
         /// full picture when `full`. Answered with `picturePart` messages, then the reply.
         case picture(pane: String, item: String, index: Int, full: Bool)
+        /// The finished agent's chat is on this device's screen: its green check goes, everywhere.
+        case seen(pane: String)
 
         public var type: String {
             switch self {
@@ -190,6 +192,7 @@ public struct ClientMessage: Codable, Hashable, Sendable {
             case .pullQueued: "pullQueued"
             case .pulledAck: "pulledAck"
             case .picture: "picture"
+            case .seen: "seen"
             }
         }
     }
@@ -220,6 +223,7 @@ public struct ClientMessage: Codable, Hashable, Sendable {
         case "pulledAck": body = .pulledAck(pulled: try s(.pulled))
         case "picture": body = .picture(pane: try s(.pane), item: try s(.item), index: try c.decode(Int.self, forKey: .index),
                                         full: try c.decodeIfPresent(Bool.self, forKey: .full) ?? false)
+        case "seen": body = .seen(pane: try s(.pane))
         case let t: throw Hub.DecodeError.unknownType(t)
         }
     }
@@ -234,7 +238,7 @@ public struct ClientMessage: Codable, Hashable, Sendable {
             try c.encode(secret, forKey: .secret); try c.encode(name, forKey: .name)
         case .hello(let token, let client, let version):
             try c.encode(token, forKey: .token); try c.encode(client, forKey: .client); try c.encode(version, forKey: .clientVersion)
-        case .watch(let pane), .unwatch(let pane), .pullQueued(let pane):
+        case .watch(let pane), .unwatch(let pane), .pullQueued(let pane), .seen(let pane):
             try c.encode(pane, forKey: .pane)
         case .loadEarlier(let session, let before):
             try c.encode(session, forKey: .session); try c.encode(before, forKey: .before)
@@ -282,8 +286,11 @@ public struct HubWelcome: Codable, Hashable, Sendable {
     /// With `pushKey`: this device has a subscription on the hub. False after the owner removed it on the Mac (or the
     /// push service dropped it): the page then drops its own instead of subscribing again.
     public var pushOn: Bool?
-    public init(hub: String, hubVersion: String, level: HubLevel, session: String? = nil, pushKey: String? = nil, pushOn: Bool? = nil) {
+    /// This hub takes `seen` (nil: an older hub).
+    public var seen: Bool?
+    public init(hub: String, hubVersion: String, level: HubLevel, session: String? = nil, pushKey: String? = nil, pushOn: Bool? = nil, seen: Bool? = nil) {
         self.hub = hub; self.hubVersion = hubVersion; self.level = level; self.session = session; self.pushKey = pushKey; self.pushOn = pushOn
+        self.seen = seen
     }
 }
 

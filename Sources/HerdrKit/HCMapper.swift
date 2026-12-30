@@ -38,6 +38,8 @@ public enum HCMapper {
         var fgCwd: String?
         var fgPid: Int?
         var created: Int
+        /// Counts the agent's turns.
+        var turn: Int?
 
         init?(_ o: [String: Any]) {
             guard let a = o["address"] as? String, !a.isEmpty else { return nil }
@@ -62,7 +64,19 @@ public enum HCMapper {
             fgCwd = (fg?["cwd"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             fgPid = (fg?["pid"] as? NSNumber)?.intValue
             created = (o["created_ms"] as? NSNumber)?.intValue ?? 0
+            turn = (o["turn"] as? NSNumber)?.intValue
         }
+    }
+
+    /// Herdr's own note that a finished turn was looked at: the `turn` of the terminal's record then. Its windows show an
+    /// agent as done only while its turn is past this one, so one look, anywhere, turns the check into an empty circle.
+    /// Rust: `mapper::SEEN`, `looked_at`.
+    static let seen = "herdr.seen"
+    static func finished(_ t: Term) -> Bool { t.status == "done" || t.status == "error" }
+    /// Finished, and someone has looked at it since.
+    static func lookedAt(_ t: Term) -> Bool {
+        guard finished(t), let turn = t.turn, let s = t.labels[seen].flatMap({ Int($0) }) else { return false }
+        return s >= turn
     }
 
     /// Agent programs Flockbook knows, by executable name. Anything else with no status report is a plain shell pane.
@@ -186,7 +200,9 @@ public enum HCMapper {
         for p in [t.fgPid, t.pid].compactMap({ $0 }) where p > 0 && !pids.contains(Int32(p)) { pids.append(Int32(p)) }
         // Remote terminals (`host2/t7`) run on another machine: their pids mean nothing here.
         if t.address.contains("/") { pids = [] }
-        return Pane(id: paneId(t.address), terminalId: t.address, cwd: t.fgCwd ?? t.cwd, agent: agent(t, check: check), label: title ?? t.name,
+        var a = agent(t, check: check)
+        if lookedAt(t) { a?.status = .idle }   // the key gates ask only for blocked: idle and done are the same to them
+        return Pane(id: paneId(t.address), terminalId: t.address, cwd: t.fgCwd ?? t.cwd, agent: a, label: title ?? t.name,
                     backend: .hc, processIds: pids)
     }
 

@@ -607,6 +607,10 @@ public enum AgentBox {
         return rows.contains { !blank($0) }
     }
 
+    /// Claude Code's box is in shell mode ("! " in place of "❯ "): a message typed there would run as a command. Rust:
+    /// `claude_shell`.
+    public static func claudeShell(_ screen: String) -> Bool { ruled(screen.components(separatedBy: "\n"), mark: "!") != nil }
+
     /// The rows between the last two rule lines, the first starting with `mark` (taken off with its space); another
     /// first row (a dialog, a menu): nil.
     private static func ruled(_ lines: [String], mark: Character?) -> [String]? {

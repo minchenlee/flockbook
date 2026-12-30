@@ -399,9 +399,12 @@ struct RootView: View {
                 if !flat { Notifier.shared.start() }
             }
             .onChange(of: model.store.snapshots) { _, _ in model.prunePulled() }
+            .onChange(of: model.shownTabID) { _, _ in model.keepSeen() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.keepSeen() }
             .onChange(of: model.store.workspaces) { _, ws in
                 model.prune()
                 model.noteFinished(ws)
+                model.keepSeen()
                 if !flat { Notifier.shared.update(ws) }
             }
     }
