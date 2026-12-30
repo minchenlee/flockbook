@@ -27,5 +27,6 @@ One short line: what this release is about.
 - Chat (Herdr app): no more large empty space under messages when Herdr is zoomed in, or under a message with a long link. Zoomed out, the last lines are no longer cut off.
 - omp: a chat resumed after its folder moved, or with an advisor or subagents running, shows its own conversation, not another one from that folder.
 - Chat (Herdr app, phone page and Mac app, Claude Code 2.1.358): a message sent while Claude works shows as queued again. Before, it left the chat after 20 seconds although Claude still had it.
+- Herdr app: the first click on Needs you, Overview or History after a start no longer jumps back to the chat.
 
 ### ⚙️ Changes
