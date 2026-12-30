@@ -18,11 +18,21 @@ const drag = dragger("y");
 
 const EXPANDED = "flockbook.expandedSpaces";
 
+// The agent a tab's name is for: its first one that no other agent started. Tab id -> { address, alone }.
+function tabLeads(all, byAddress) {
+  const started = (address) => Boolean(byAddress.get(address)?.parent), leads = new Map();
+  for (const a of all) {
+    const was = leads.get(a.tab);
+    leads.set(a.tab, { address: !was || (started(was.address) && !started(a.address)) ? a.address : was.address, alone: !was });
+  }
+  return leads;
+}
+
 // A live helper need not have a pane. Once kept as a tab it appears in both lists.
 function agentTree(all, live) {
   const listed = new Map(all.map(a => [a.address, a]));
   const byAddress = new Map(live.map(k => [k.address, k]));
-  const children = new Map();
+  const children = new Map(), leads = tabLeads(all, byAddress);
   for (const k of live) {
     if (!k.parent || k.state !== "live") continue;
     if (!children.has(k.parent)) children.set(k.parent, []);
@@ -36,7 +46,10 @@ function agentTree(all, live) {
       seen.add(address);
       const a = listed.get(address), k = byAddress.get(address);
       const tab = a?.tab_name && !/^(?:tb)?\d+$/.test(a.tab_name) && a.tab_name !== a.program?.name ? a.tab_name : null;
-      const name = a?.pane_name || k?.name || tab || a?.title || k?.template || agentName(a) || k?.program?.name || address;
+      // "Rename…" names the tab, and a terminal keeps the name it was started with for as long as it runs: the tab's
+      // name comes first for the agent it is for. In a split tab a name given to the pane says more.
+      const lead = leads.get(a?.tab), renamed = lead?.address === address && (lead.alone || !a.pane_name) ? tab : null;
+      const name = renamed || a?.pane_name || k?.name || tab || a?.title || k?.template || agentName(a) || k?.program?.name || address;
       const status = a?.status ?? (k?.status === "error" ? "blocked" : k?.status);
       rows.push({ address, depth, name, status, pane: !!a });
       for (const child of children.get(address) ?? []) visit(child.address, depth + 1);
@@ -64,11 +77,14 @@ export function tabMarks(tabs) {
   return { shown: live.filter((_t, i) => keep.has(i)), more: live.length - 3 };
 }
 
-// Two letters for the monogram: the first letters of the first two words, else the first two letters.
+// The two letters of a space's monogram, as the Mac app (WorkspaceMonogram) and the phone page (web/src/monogram.ts) make them:
+// "[ME] Meadow · Migration" -> "MM", "OpenAtlas" -> "OA", "Brandon's Brain" -> "BB".
 export function monogram(name) {
-  const words = String(name || "?").split(/[\s\-_/.]+/).filter(Boolean);
-  const s = words.length >= 2 ? words[0][0] + words[1][0] : (words[0] || "?").slice(0, 2);
-  return s.toUpperCase();
+  const raw = String(name || "?");
+  const s = (raw.replace(/^\[[^\]]*\]\s*/, "") || raw).replace(/(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])/gu, "");
+  let words = s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (words.length === 1) words = words[0].split(/(?=\p{Lu})/u);
+  return (words.length >= 2 ? words[0][0] + words[1][0] : s.slice(0, 2)).toUpperCase();
 }
 
 export class SideView {

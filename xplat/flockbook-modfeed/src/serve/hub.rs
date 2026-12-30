@@ -1,6 +1,6 @@
 //! The phone page's protocol (remote protocol v1, `web/src/protocol.ts`; the Mac app's `HubSession.swift`) on the
 //! sidecar's own commands. A subset: hello, snapshot, watch (conversation, prompt, the agent's queue), loadEarlier,
-//! pulledAck, picture, ping. Approve, answer, send, pullQueued and attach come only over `POST /api` (`post`); on the
+//! pulledAck, picture, ping. Approve, answer, send, pullQueued, attach and seen come only over `POST /api` (`post`); on the
 //! socket they are refused. Notifications are not offered: those requests get a `failed` reply.
 //!
 //! Every read and every key goes through `cli::run`, the same code the mod's sidecar runs, so the claims, the
@@ -24,7 +24,7 @@ pub const MAX_SEND: usize = 16_000;
 pub const MAX_OTHER: usize = 2_000;
 
 /// The requests that send keys or store something (`attach`): only `POST /api` takes them.
-pub const KEYS: [&str; 5] = ["approve", "answer", "send", "pullQueued", "attach"];
+pub const KEYS: [&str; 6] = ["approve", "answer", "send", "pullQueued", "attach", "seen"];
 
 /// A picture goes as it is in the log (no re-encoding, unlike the Mac hub): PNG, JPEG and WebP only, at most
 /// `MAX_PICTURE` bytes (`HubImage.maxBytes`) and `MAX_SIDE`/`MAX_PIXELS`, in parts of `PICTURE_PART` bytes.
@@ -353,6 +353,8 @@ struct Feed {
     /// The oldest item the page has after a `loadEarlier`; None: the newest WINDOW.
     from: Option<Value>,
     sent: Option<Vec<Value>>,
+    /// Why there are no messages (the page shows it instead of "Loading"); None while there are some.
+    note: Option<String>,
     prompt: Option<Value>,
     /// The last `queued` sent (None: none yet, as an empty one); when the queue was last read.
     queued: Option<Value>,
@@ -392,6 +394,15 @@ fn update(sent: Option<&Vec<Value>>, now: &[Value]) -> Option<(&'static str, Vec
         return Some(("append", changed));
     }
     Some(("replace", now.to_vec()))
+}
+
+/// Why `feed` gave no messages: its error, else that there are none yet.
+fn note(lines: &[Value]) -> String {
+    let of = |t: &str| lines.iter().find(|l| l["type"] == t);
+    if let Some(m) = of("error").and_then(|l| l["message"].as_str()) {
+        return m.into();
+    }
+    if of("log").is_some_and(|l| l["path"].is_string()) { "No messages yet." } else { "No conversation yet. No log was found for this terminal." }.into()
 }
 
 /// One page connection (or one POST): its watched panes and what it was sent last.
@@ -558,7 +569,7 @@ impl Session {
         };
         let ty = m["type"].as_str().unwrap_or("");
         if !KEYS.contains(&ty) {
-            return vec![fail(&id, "badRequest", "POST /api takes approve, answer, send, pullQueued and attach.")];
+            return vec![fail(&id, "badRequest", "POST /api takes approve, answer, send, pullQueued, attach and seen.")];
         }
         if self.cfg.read_only {
             return vec![fail(&id, "readOnly", "This helper was started with --read-only.")];
@@ -571,6 +582,13 @@ impl Session {
         let Some(p) = self.pane(&pane).cloned() else { return vec![fail(&id, "notFound", &format!("No pane {pane}."))] };
         if p.agent.is_none() {
             return vec![fail(&id, "readOnly", "Remote input goes to agents only.")];
+        }
+        // The page shows this chat: its check goes, on every machine and in every window.
+        if ty == "seen" {
+            return match HcClient::new(HcSession::resolve_env(), 8, 22).mark_seen(&p.terminal_id) {
+                Ok(_) => vec![ok(&id)],
+                Err(e) => vec![fail(&id, "failed", &format!("Not noted as seen: {e}"))],
+            };
         }
         // Typed values to the sidecar's own functions (`cli::keys`): nothing from the page is parsed as an option.
         let cache = self.cfg.cache.as_deref().map(std::path::Path::new);
@@ -699,10 +717,16 @@ impl Session {
         let items = feed.items();
         let lo = feed.from.as_ref().and_then(|f| items.iter().position(|i| &i["id"] == f)).unwrap_or(items.len().saturating_sub(WINDOW));
         let tail = &items[lo..];
-        if let Some((mode, send)) = update(feed.sent.as_ref(), tail) {
+        let why = items.is_empty().then(|| note(&lines));
+        if let Some((mode, send)) = update(feed.sent.as_ref(), tail).or_else(|| (why != feed.note).then(|| ("append", vec![]))) {
             let earlier = lo > 0 || feed.older_from().is_some();
-            out.push(json!({"type": "conversation", "pane": pane, "session": feed.session, "mode": mode, "items": send, "hasEarlier": earlier}));
+            let mut c = json!({"type": "conversation", "pane": pane, "session": feed.session, "mode": mode, "items": send, "hasEarlier": earlier});
+            if let Some(n) = &why {
+                c["note"] = json!(n);
+            }
+            out.push(c);
             feed.sent = Some(tail.to_vec());
+            feed.note = why;
         }
         // The screen is read only when there may be a prompt: the agent is blocked, or the log ends with a question.
         let blocked = p.agent.as_ref().is_some_and(|a| a.status == AgentStatus::Blocked);
@@ -954,6 +978,13 @@ mod tests {
         assert!(sent.is_empty());
         sent.push_back((t0, MAX_PICTURE_BYTES));
         assert!(!picture_room(&mut sent, t0), "bytes");
+    }
+
+    #[test]
+    fn an_empty_conversation_says_why() {
+        assert_eq!(note(&[json!({"type": "error", "code": "remote_failed", "message": "box is off"})]), "box is off");
+        assert_eq!(note(&[json!({"type": "log", "path": "/a.jsonl"})]), "No messages yet.");
+        assert!(note(&[json!({"type": "log", "path": null})]).starts_with("No conversation yet."));
     }
 
     #[test]

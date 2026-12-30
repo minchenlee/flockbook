@@ -4,6 +4,19 @@ export function emptyFeed(address) {
     cursor: null, path: null, size: null, agent: null, model: null, error: null, loaded: false, win: null, gen: 0 };
 }
 
+// The chats read last, so a chat view made again (another screen or layout) shows its messages at once and reads on
+// from there. Module code is shared by every view; each view gets its own copy of the state.
+const KEPT_MAX = 24;
+const kept = new Map();
+export function keepFeed(f) {
+  kept.delete(f.address);
+  kept.set(f.address, { ...f, rows: liveRows(f), win: null, busy: null });
+  while (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value);
+}
+export const keptFeed = (address) => (kept.has(address) ? { ...kept.get(address) } : null);
+export const dropFeed = (address) => kept.delete(address);
+export const forgetFeeds = () => kept.clear();   // for tests
+
 // `rows` is what the chat draws: the older rows read on scroll-up, then the tail the feed keeps current. With a
 // jump window open (a search hit older than what is loaded), the window's rows instead: a part of the log away from
 // the tail, read with `feed --before` and `feed --after` until it reaches the tail (docs/protocol.md `newer`).

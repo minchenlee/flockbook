@@ -39,7 +39,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, 
 interface Attachment { name: string; file: File; preview: string; uploaded: boolean }
 const MAX_IMAGES = 4, MAX_IMAGE_BYTES = 10 * 1024 * 1024, PART_BYTES = 640 * 1024;
 /** `waiting`: older rows that came in and go in front of `items` a few per frame (oldest first). */
-interface PaneView { session?: string; items: Item[]; waiting?: Item[]; hasEarlier: boolean; screen?: string; approval?: Approval; question?: QuestionRequest; queue?: Queue; statusLine?: StatusLine }
+interface PaneView { session?: string; items: Item[]; waiting?: Item[]; hasEarlier: boolean; screen?: string; approval?: Approval; question?: QuestionRequest; queue?: Queue; statusLine?: StatusLine; note?: string }
 const state = {
   token: load(TOKEN_KEY),
   pairSecret: null as string | null,
@@ -236,6 +236,7 @@ function receive(m: HubMessage): void {
       if (m.pane === state.watching && v.session !== undefined && v.session !== m.session) { cancelRound(); following = true; }
       if (v.session !== m.session) v.waiting = undefined;
       v.session = m.session;
+      v.note = m.note;
       v.hasEarlier = m.hasEarlier;
       if (m.mode === "prepend" && m.pane === state.watching) keepTopRow = true;
       if (m.mode === "replace") { v.items = m.items; v.waiting = undefined; }
@@ -635,8 +636,19 @@ function render(): void {
   if (opening || (morphing && (!state.watching || !morphed))) { held = true; return; }
   draw();
 }
+/** A finished agent whose chat is on the page has been looked at: its check goes, here and in every Herdr window. */
+let noted = { pane: "", at: 0 };
+function noteSeen(): void {
+  const pane = shown() ? state.watching! : "";
+  if (!pane || find(pane)?.p.agent?.status !== "done") { noted = { pane: "", at: 0 }; return; }
+  if (!helper?.post.includes("seen") || !canInput() || (noted.pane === pane && Date.now() - noted.at < 10000)) return;
+  noted = { pane, at: Date.now() };
+  void request({ type: "seen", pane });
+}
+document.addEventListener("visibilitychange", noteSeen);
 function draw(): void {
   held = false;
+  noteSeen();
   const anchor = keepTopRow ? topRow() : null;
   keepTopRow = false;
   const focused = document.activeElement?.id;   // read first: the list's rows are made anew below
@@ -1309,7 +1321,7 @@ function conversationScreen(pane: string): HTMLElement {
       mine?.failed && !mine.busy ? "Try again" : "Load earlier"));
   }
   items.push(...rowsFor(pane, rows));
-  if (!all.length && !v.screen && team !== "waitingForLead") items.push(h("p", { class: "center muted" }, where ? "Loading…" : "This agent is gone."));
+  if (!all.length && !v.screen && team !== "waitingForLead") items.push(h("p", { class: "center muted" }, where ? v.note ?? "Loading…" : "This agent is gone."));
   if (v.screen) items.push(screenView(pane, v.screen, !all.length || where?.p.agent === undefined));
   if (v.queue && status === "working") items.push(queueView(pane, v.queue));
 

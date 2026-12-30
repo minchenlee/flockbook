@@ -127,6 +127,16 @@ impl HcClient {
         super::observe::first_paint(self.connector.as_ref(), &Self::address(pane_id)?, limit)
     }
 
+    /// Notes that someone looked at a finished agent (`mapper::SEEN`). Whether there was something to note: an agent
+    /// that works again keeps its next check.
+    pub fn mark_seen(&self, address: &str) -> Result<bool, HerdrError> {
+        let t = self.call("terminal.get", json!({"terminal": address}), None)?;
+        let finished = matches!(t["status"]["state"].as_str(), Some("done" | "error"));
+        let Some(turn) = t["turn"].as_i64().filter(|_| finished && !mapper::looked_at(&t)) else { return Ok(false) };
+        self.call("terminal.label", json!({"terminal": address, "labels": {mapper::SEEN: turn.to_string()}}), None)?;
+        Ok(true)
+    }
+
     fn address(pane_id: &str) -> Result<String, HerdrError> {
         mapper::address_from_pane_id(pane_id)
             .filter(|a| !a.is_empty())
@@ -135,8 +145,12 @@ impl HcClient {
 
     /// `terminal.send`: pastes `text` and presses Enter once nobody has typed for ~3 s.
     pub fn send(&self, text: &str, pane_id: &str) -> Result<(), HerdrError> {
-        self.call("terminal.send", json!({"terminal": Self::address(pane_id)?, "text": text}), Some(self.send_timeout))?;
-        Ok(())
+        self.send_report(text, pane_id).map(|_| ())
+    }
+
+    /// `send`, with hc's reply: `turn` and `status` as they were before the text, and `started`, whether a turn began.
+    pub fn send_report(&self, text: &str, pane_id: &str) -> Result<Value, HerdrError> {
+        self.call("terminal.send", json!({"terminal": Self::address(pane_id)?, "text": text}), Some(self.send_timeout))
     }
 
     /// `send`, as the composer needs it: a timeout is `Unconfirmed`, anything else that fails is `Failed`.

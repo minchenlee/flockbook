@@ -186,7 +186,7 @@ Rules:
 | `reply` | `re`, `ok`, `error?` {`code`, `message`} | Once per client message. |
 | `snapshot` | `workspaces` | After `welcome`, and on every change of workspaces, tabs, panes or agents. Full list each time (it is small). |
 | `status` | `pane`, `status` | An agent's status changed (cheap update between snapshots). |
-| `conversation` | `pane`, `session`, `mode` (`replace` / `append` / `prepend`), `items`, `hasEarlier` | `replace` on `watch` (the tail), `append` for new items, `prepend` for `loadEarlier`. An item with a known `id` replaces the old one (tool results fill in later). |
+| `conversation` | `pane`, `session`, `mode` (`replace` / `append` / `prepend`), `items`, `hasEarlier`, `note?` | `replace` on `watch` (the tail), `append` for new items, `prepend` for `loadEarlier`. An item with a known `id` replaces the old one (tool results fill in later). `note`: why there are no messages, shown instead of "Loading…" (the Herdr app's phone page sends it; absent once there are some). |
 | `screen` | `pane`, `text` | The visible screen text of a watched pane, when it changes. |
 | `prompt` | `pane`, `approval?`, `question?` | The open prompt of a watched pane. Both absent = no prompt open. |
 | `attached` | `upload`, `width`, `height`, `bytes` | The last `attach` part was taken: the size of the re-encoded image. Before that part's `reply`. |

@@ -107,6 +107,9 @@ impl FakeHc {
     pub fn on_keys(&self, f: Option<OnKeys>) {
         self.state.lock().unwrap().on_keys = f;
     }
+    pub fn on_send(&self, f: OnSend) {
+        self.state.lock().unwrap().on_send = Some(f);
+    }
     pub fn keys(&self) -> Vec<Vec<String>> {
         self.state
             .lock()
@@ -211,12 +214,28 @@ fn serve(mut s: std::os::unix::net::UnixStream, st: Arc<Mutex<State>>) {
             g.calls.push((m.clone(), p.clone()));
             match m.as_str() {
                 "terminal.list" => Some(reply(json!({"terminals": g.terminals, "hidden_finished": 0, "machines": []}))),
+                "terminal.get" => Some(match g.terminals.iter().find(|t| t["address"] == a.as_str()) {
+                    Some(t) => reply(t.clone()),
+                    None => err(format!("no terminal {a}")),
+                }),
                 "doc.get" => {
                     let name = p["name"].as_str().unwrap_or("");
                     let key = p["on"].as_str().map_or(name.to_string(), |m| format!("{m}/{name}"));
                     Some(reply(json!({"name": name, "value": g.docs.get(&key).cloned().unwrap_or(Value::Null), "version": 1})))
                 }
                 "machine.list" => Some(reply(json!({"machines": g.machine_list}))),
+                "terminal.label" => Some(match g.terminals.iter_mut().find(|t| t["address"] == a.as_str()) {
+                    Some(t) => {
+                        for (k, v) in p["labels"].as_object().into_iter().flatten() {
+                            match v.as_str() {
+                                Some("") => drop(t["labels"].as_object_mut().unwrap().remove(k)),
+                                _ => t["labels"][k.as_str()] = v.clone(),
+                            }
+                        }
+                        reply(t.clone())
+                    }
+                    None => err(format!("no terminal {a}")),
+                }),
                 "terminal.put" => {
                     let name = p["name"].as_str().unwrap_or("");
                     Some(reply(json!({"path": format!("/remote/tmp/{name}"), "bytes": 1})))

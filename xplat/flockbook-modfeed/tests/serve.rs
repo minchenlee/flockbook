@@ -117,7 +117,7 @@ fn who_is_refused() {
     assert_eq!(http(p, "GET", "/", &[("Host", HOST), ("Tailscale-Funnel-Request", "?1")], "").0, 403, "Funnel without identity");
     let (c, hub) = http(p, "GET", "/hub.json", &me, "");
     assert_eq!(c, 200);
-    assert_eq!(serde_json::from_str::<Value>(&hub).unwrap(), json!({"auth": "tailscale", "post": ["approve", "answer", "send", "pullQueued", "attach"]}));
+    assert_eq!(serde_json::from_str::<Value>(&hub).unwrap(), json!({"auth": "tailscale", "post": ["approve", "answer", "send", "pullQueued", "attach", "seen"]}));
     assert_eq!(http(p, "GET", "/hub.json", &[("Host", HOST)], "").0, 403, "every path is gated");
     assert_eq!(http(p, "GET", "/nope.js", &me, "").0, 404);
 
@@ -506,6 +506,46 @@ fn tabs_on_other_machines() {
 }
 
 #[test]
+fn a_chat_without_messages_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    // A log with no messages yet: the page is told so, and no longer once there is one.
+    let log = dir.path().join("sess-n.jsonl");
+    std::fs::write(&log, "").unwrap();
+    let (here, cache) = with_log(dir.path(), &log);
+    let lab = |mut t: Value| {
+        t["labels"] = json!({"herdr.space": "sp1", "herdr.tab": "tb1"});
+        t
+    };
+    // A machine without the helper: its chat cannot be read.
+    let there = FakeHc::start();
+    here.set_terminals(vec![lab(claude("t1", "idle", "")), lab(claude("box/t3", "idle", ""))]);
+    there.set_terminals(vec![claude("t3", "idle", "")]);
+    here.add_machine("box", &dir.path().join("box-home"), &there.path);
+    here.set_machine_list(vec![json!({"name": "box", "state": "connected"})]);
+    here.set_doc("herdr-app", one_space("Here", "main", &[("t1", "")]));
+    here.set_doc("box/herdr-app", one_space("Remote", "build", &[("t3", "agent")]));
+
+    let srv = start(&here.path, &["--cache", &cache]);
+    let mut ws = socket(srv.port);
+    say(&mut ws, json!({"v": 1, "id": "h", "type": "hello", "token": "", "client": "test", "clientVersion": "1"}));
+    read_until(&mut ws, |v| v["type"] == "snapshot" && v["workspaces"].as_array().is_some_and(|w| w.len() == 2 && w[1]["label"] == "Remote"));
+
+    say(&mut ws, json!({"v": 1, "id": "w1", "type": "watch", "pane": "hc:box/t3"}));
+    let got = read_until(&mut ws, |v| v["type"] == "reply" && v["re"] == "w1");
+    let c = got.iter().find(|m| m["type"] == "conversation").unwrap();
+    assert_eq!(c["items"], json!([]));
+    assert!(c["note"].as_str().is_some_and(|n| n.contains("box")), "the helper's own words: {c}");
+
+    say(&mut ws, json!({"v": 1, "id": "w2", "type": "watch", "pane": "hc:t1"}));
+    let got = read_until(&mut ws, |v| v["type"] == "reply" && v["re"] == "w2");
+    let c = got.iter().find(|m| m["type"] == "conversation" && m["pane"] == "hc:t1").unwrap();
+    assert_eq!((&c["items"], c["note"].as_str()), (&json!([]), Some("No messages yet.")), "{c}");
+    std::fs::write(&log, user_line("u1", "hello") + "\n").unwrap();
+    let got = read_until(&mut ws, |v| v["type"] == "conversation" && v["pane"] == "hc:t1" && v["items"] != json!([]));
+    assert!(got.last().unwrap().get("note").is_none(), "{got:?}");
+}
+
+#[test]
 fn the_agents_queue_and_pull_back() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("sess-q.jsonl");
@@ -800,4 +840,32 @@ fn pictures_go_up_with_post_and_out_with_send() {
     assert_eq!(code(&send("s3", "again", &["img-1"])), "badRequest", "sent: no longer held");
     assert_eq!(fake.calls("terminal.send").len(), 1);
     assert!(files[0].exists(), "the agent reads it later; the purge removes it");
+}
+
+/// A finished agent has its check until someone looks at it: in a Herdr window, or on this page.
+#[test]
+fn a_look_clears_the_check() {
+    let fake = FakeHc::start();
+    let mut t = claude("t1", "done", "none");
+    t["turn"] = json!(4);
+    t["labels"] = json!({"herdr.seen": "3"});
+    fake.set_terminals(vec![t.clone()]);
+    let srv = start(&fake.path, &[]);
+    let status = || {
+        let mut ws = socket(srv.port);
+        say(&mut ws, json!({"v": 1, "id": "h", "type": "hello", "token": "", "client": "test", "clientVersion": "1"}));
+        let got = read_until(&mut ws, |v| v["type"] == "reply" && v["re"] == "h");
+        let tab = got.iter().find(|m| m["type"] == "snapshot").unwrap()["workspaces"][0]["tabs"][0].clone();
+        assert_eq!(tab["status"], tab["panes"][0]["agent"]["status"]);
+        tab["status"].clone()
+    };
+    assert_eq!(status(), "done", "an older turn was seen");
+    let r: Value = serde_json::from_str(&api(srv.port, &[], &json!({"v": 1, "id": "s", "type": "seen", "pane": "hc:t1"})).1).unwrap();
+    assert_eq!(r[0]["ok"], true);
+    assert_eq!(status(), "idle");
+    t["turn"] = json!(5);
+    t["labels"] = json!({"herdr.seen": "4"});
+    fake.set_terminals(vec![t]);
+    assert_eq!(status(), "done", "the next finish is news again");
+    assert!(fake.keys().is_empty() && fake.calls("terminal.send").is_empty(), "nothing typed");
 }

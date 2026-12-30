@@ -25,6 +25,17 @@ pub fn machine_prefix(address: &str) -> String {
     }
 }
 
+/// Herdr's own note that a finished turn was looked at: the `turn` of the terminal's record then. Its windows show an agent
+/// as done only while its turn is past this one, so one look, anywhere, turns the check into an empty circle.
+pub const SEEN: &str = "herdr.seen";
+
+/// Finished, and someone has looked at it since (`t`: a `terminal.list` record).
+pub fn looked_at(t: &Value) -> bool {
+    let finished = matches!(t["status"]["state"].as_str(), Some("done" | "error"));
+    let seen = t["labels"][SEEN].as_str().and_then(|s| s.parse::<i64>().ok());
+    finished && matches!((seen, t["turn"].as_i64()), (Some(s), Some(turn)) if s >= turn)
+}
+
 /// One terminal record, only the fields the app uses. Unknown or missing fields fall back to empty values.
 #[derive(Clone, Debug, Default)]
 pub struct Term {

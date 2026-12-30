@@ -1,8 +1,9 @@
+import { forgetFeeds } from "../../mods/flockbook/feedstate.js";
 // Fake "herdr" module. Tests set the live data in `fake` and read what the mod asked for in `log`.
 export const fake = { places: {}, spaces: [], agents: [], panes: [], focused: null, shared: {}, home: "/home/test", appHome: "/home/test/.config/herdr-app", exec: null,
   layout: null, window: { platform: "macos", titlebar: "none", buttons: false, maximized: false, fullscreen: false, active: true }, settings: { zoom: 1 } };
 export const log = { run: [], exec: [], notify: [], shared: [], overlays: [], shown: [], order: [], writes: [] };
-export function reset() { Object.assign(fake, { terminals: [], places: {}, props: {}, spaces: [], agents: [], panes: [], focused: null, shared: {}, exec: null, layout: null, readText: null, writeText: null }); for (const k of Object.keys(log)) log[k] = []; }
+export function reset() { forgetFeeds(); Object.assign(fake, { terminals: [], places: {}, props: {}, spaces: [], agents: [], panes: [], focused: null, shared: {}, exec: null, layout: null, readText: null, writeText: null }); for (const k of Object.keys(log)) log[k] = []; }
 export const theme = () => new Proxy(fake.theme ?? {}, { get: (t, k) => t[k] ?? (typeof k === "string" ? "#" + k : undefined) });
 export const spaces = () => fake.spaces;
 export const agents = () => fake.agents;

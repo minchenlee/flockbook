@@ -12,15 +12,24 @@ One short line: what this release is about.
 
 ### 🐛 Bug Fixes
 - Chat (Herdr app and phone page, Claude Code): you can send a message while something is typed in the agent's terminal. The text there is set aside (Claude Code's Ctrl+S), your message goes alone, and the text comes back. Before, the send was refused, or it hung and could go out joined to that text. When Claude Code already keeps one text aside and has another in its box, nothing is sent and the chat says why.
+- In the Herdr app, a chat on another machine that is slow to answer no longer keeps every other chat on the loading screen. Going to another layout and back shows a chat's messages at once.
+- The green check is a notification in the Herdr app and on the phone page: it goes when you open that chat, or when the agent finishes while you look at it, and comes back at the next finish. One look clears it on every machine.
+- Chat (Herdr app and phone page, Codex): a long message no longer stays unsent in the terminal while the chat says it was sent, also while Codex works. When Codex takes the Enter as a line break, Flockbook presses Enter once more; if Codex still does not start, the chat says so and keeps your text.
 - On Windows a resumed Codex pane checks which recent log it has open, so it no longer picks a newer conversation just because it shares the folder.
+- Phone page (Herdr app): a chat that cannot be read says why, for example that the helper does not run on that machine. Before, it said "Loading…" for good.
 
 - Herdr app: the first time Flockbook runs, it knows whether the sidebar was left open, so the sidebar button works on the first click.
 - Herdr mod: `flockbook-modfeed uninstall --home <another home>` (a test home, say) no longer turns off the phone page or deletes `~/.flockbook/serve/` when they belong to your usual home.
+- Herdr app sidebar: a space's initials are the same as in the Mac app and on the phone page. "Studio – North" shows SN, not "S–".
 - Flockbook for the Herdr app now shows commands you entered with Claude Code’s `!` shortcut in chat history.
 - Chat (Herdr app): scrolling up in a long reply stays where you are when the agent writes more or older messages load, and a long reply no longer jumps up and down while it is written.
-- Chat (Herdr app and Mac app, Claude Code): a message is no longer joined to a half-typed draft in the terminal. The send is held back with "The agent's box has text in it" and the draft stays, also with prompt suggestions on (Claude Code's default). A dim suggestion still does not stop a send. On the Mac this needs a terminal on the hc backend; in herdr's own terminals a draft that does not start with "/" is still joined while prompt suggestions are on. (#79)
+- Chat (Mac app, Claude Code): a message is no longer joined to a half-typed draft in the terminal. The send is held back with "The agent's box has text in it" and the draft stays, also with prompt suggestions on (Claude Code's default). A dim suggestion still does not stop a send. This needs a terminal on the hc backend; in herdr's own terminals a draft that does not start with "/" is still joined while prompt suggestions are on. (#79)
 - Herdr mod and Flockbook for Mac: questions from newer Claude Code versions (tried on 2.1.330, 2.1.354 and 2.1.358) can be answered from the card again. Before, the card said "the question is not on screen", or stopped at the last step.
 - In Herdr Desktop, widening a zoomed window keeps the chat column centered and prevents messages from wrapping sooner.
+- Chat (Herdr app): no more large empty space under messages when Herdr is zoomed in, or under a message with a long link. Zoomed out, the last lines are no longer cut off.
 - omp: a chat resumed after its folder moved, or with an advisor or subagents running, shows its own conversation, not another one from that folder.
+- Chat (Herdr app, phone page and Mac app, Claude Code 2.1.358): a message sent while Claude works shows as queued again. Before, it left the chat after 20 seconds although Claude still had it.
+- Herdr app: the first click on Needs you, Overview or History after a start no longer jumps back to the chat.
+- Herdr app: Rename… on a chat changes its name in the sidebar's agent list too, also when its terminal was started with a name of its own.
 
 ### ⚙️ Changes

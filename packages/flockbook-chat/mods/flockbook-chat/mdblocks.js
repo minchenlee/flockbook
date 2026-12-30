@@ -3,7 +3,7 @@
 // are drawn here (rounded), the rest stays TextView markdown.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { colWidths, markdownHeight } from "./estimate.js";
+import { colWidths, markdownHeight, proseSize } from "./estimate.js";
 import { splitBlocks, tableCells } from "./blocks.js";
 
 export { splitBlocks, tableCells };
@@ -163,16 +163,17 @@ function table(id, b, t, width, k, whole = "", marks = null) {
 // The whole text: one element. `id` keeps the TextView ids unique per row; `width` is the text's
 // width in px (tables need it). A text block's id is always md-<id>-<i>, one block or many: a message that
 // grows a code box while the agent writes keeps its first view (and the selection in it).
-// `k`: the chat's text size over the default 16 px (settings: text_size). At 1 nothing sets a size.
+// `k`: the chat's text size over the default 16 px (settings: text_size); `zoom`: Herdr's zoom, which prose does
+// not follow (estimate.js proseSize). With both at 1 nothing sets a size.
 // `links`: the row's links (assistant rows), drawn in prose blocks only. Heights and Copy use the text as it is.
 // `marks`: the find bar's matches in this text (find.js marksFor), or null.
-export function markdownView(id, text, t, width, k = 1, links = null, marks = null) {
+export function markdownView(id, text, t, width, k = 1, links = null, marks = null, zoom = 1) {
   const whole = String(text ?? "");
   const blocks = splitBlocks(whole);
   const prose = (key, b) => {
     const src = marks ? [] : null;
     const view = marked(TextView.markdown(key, linkedMarkdown(b.text, links, b.start ?? 0, src)).selectable(true), src, marks);
-    return k === 1 ? view : view.text_size(16 * k);
+    return k === 1 && zoom === 1 ? view : view.text_size(proseSize(k, zoom));
   };
   if (blocks.length === 1 && blocks[0].k === "md") return prose(`md-${id}-0`, blocks[0]);
   return v_flex().w_full().children(blocks.map((b, i) =>

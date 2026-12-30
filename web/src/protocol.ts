@@ -41,7 +41,7 @@ export type HubMessage =
   | { type: "reply"; re: string; ok: boolean; error?: HubError }
   | { type: "snapshot"; workspaces: Workspace[] }
   | { type: "status"; pane: string; status: Status }
-  | { type: "conversation"; pane: string; session: string; mode: "replace" | "append" | "prepend"; items: Item[]; hasEarlier: boolean }
+  | { type: "conversation"; pane: string; session: string; mode: "replace" | "append" | "prepend"; items: Item[]; hasEarlier: boolean; note?: string }
   | { type: "screen"; pane: string; text: string }
   | { type: "prompt"; pane: string; approval?: Approval; question?: QuestionRequest }
   | { type: "queued"; pane: string; agent: string; items: (string | null)[]; pullable: boolean; pullsAll: boolean }

@@ -8,7 +8,7 @@
 //! Pulling back (`pull`): only Claude Code's, only text the log gives exactly, and only with Up, then Ctrl-U one at a
 //! time (`ALLOWED_KEYS`). Never Escape: it interrupts the running turn.
 
-use herdr_core::conversation::ClaudeQueueLog;
+use herdr_core::conversation::{unwrap_pasted, ClaudeQueueLog};
 use herdr_core::{Agent, AgentStatus, BackendKind};
 use serde_json::{json, Value};
 
@@ -123,7 +123,9 @@ pub fn claude_screen(screen: &str) -> Option<(Vec<String>, bool)> {
 /// is `gapped`: `claude` keeps it only when the log has its text with the same blank lines.
 fn claude_rows(screen: &str) -> Option<(Vec<Row>, bool)> {
     let lines = lines_of(screen);
-    let hint = lines.iter().rposition(|l| trim(l) == CLAUDE_HINT)?;
+    // Since 2.1.358 it is a result row: "  ⎿  Queued · ctrl+enter to send now".
+    let result = |l: &str| trim(l).starts_with('⎿');
+    let hint = lines.iter().rposition(|l| trim(l) == CLAUDE_HINT || (result(l) && trim(l).ends_with(&format!("Queued · {CLAUDE_HINT}"))))?;
     let mut groups: Vec<Row> = vec![];
     let mut cont: Vec<String> = vec![];
     let mut i = hint as i64 - 1;
@@ -139,6 +141,8 @@ fn claude_rows(screen: &str) -> Option<(Vec<Row>, bool)> {
             }
             groups.insert(0, Row { text: rows.join("\n"), gapped });
             cont.clear();
+        } else if result(l) {
+            break; // under a message Claude took already
         } else if blank && (!groups.is_empty() || !cont.is_empty()) {
             cont.push(String::new()); // the newest message sits right on the hint
         } else if l.starts_with("  ") && !blank {
@@ -160,7 +164,8 @@ fn claude_rows(screen: &str) -> Option<(Vec<Row>, bool)> {
 /// one.
 fn claude(screen: &str, log: &ClaudeQueueLog) -> Option<Queued> {
     let (rows, input_empty) = claude_rows(screen)?;
-    let entries = &log.items;
+    // The log wraps a paste in `<pasted_content>`; the screen shows it as typed.
+    let entries: Vec<Option<String>> = log.items.iter().map(|e| e.as_deref().map(|e| if e.contains("<pasted_content") { unwrap_pasted(e) } else { e.to_string() })).collect();
     let mut m = 0;
     while m < entries.len() && m < rows.len() {
         let e = &entries[entries.len() - 1 - m];
@@ -597,10 +602,16 @@ fn claude_box(lines: &[String]) -> Vec<String> {
 }
 
 /// Codex: the last row that starts with "› ", and the rows under it down to the footer. A newer footer has a
-/// status line with no "% left" (model · folder · thread title, after a blank line): that line is the footer's.
+/// status line with no "% left" (model · folder · thread title, after a blank line): that line is the footer's. With
+/// a draft in the box Codex can hide the shortcuts row: then the status line at the screen's end is the whole footer.
 fn codex_box(lines: &[String]) -> Vec<String> {
     let Some(i) = lines.iter().rposition(|l| l.starts_with("› ")) else { return vec![] };
-    let Some(end) = lines[i + 1..].iter().position(|l| l.contains("% left") || l.contains("? for shortcuts")) else { return vec![] };
+    let under = &lines[i + 1..];
+    let status_only = || {
+        let blank = under.windows(2).rposition(|w| trim(&w[0]).is_empty() && w[1].starts_with("  ") && w[1].contains(" · "))?;
+        (under.len() - blank <= 4).then_some(blank + 1)
+    };
+    let Some(end) = under.iter().position(|l| l.contains("% left") || l.contains("? for shortcuts")).or_else(status_only) else { return vec![] };
     let mut rows = &lines[i..i + 1 + end];
     if let [.., blank, status] = rows {
         if rows.len() > 2 && trim(blank).is_empty() && status.starts_with("  ") && status.contains(" · ") {
@@ -1042,6 +1053,13 @@ mod box_tests {
         assert_eq!(box_has_text("codex", &titled("› Ask Codex to do anything")), Some(false));
         assert_eq!(box_has_text("codex", &titled("› hi there")), Some(true));
         assert_eq!(box_has_text("codex", &titled("› first line\n  second line")), Some(true));
+        // While a draft is in the box Codex can hide the shortcuts row: the status row alone ends the box.
+        let editing = |row: &str| format!("• Ran ls\n\n{row}\n\n  GPT-6.3 medium · ~/src/app\n");
+        assert_eq!(box_has_text("codex", &editing("› hi there")), Some(true));
+        assert_eq!(box_has_text("codex", &editing("› hi there\n")), Some(true), "an empty last row");
+        assert_eq!(box_has_text("codex", &editing("› first · half\n\n  second · half")), Some(true));
+        assert_eq!(box_has_text("codex", &editing("› Ask Codex to do anything")), Some(false));
+        assert_eq!(box_has_text("codex", "› an old message\n\n  a · b\n\n• a long\n  answer\n  under\n  it\n"), Some(false), "history, not the box");
     }
 
     #[test]

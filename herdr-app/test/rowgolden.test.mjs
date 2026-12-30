@@ -12,9 +12,10 @@ import { TEXTS, KNOWN_MISMATCH, WIDTHS, ROWS } from "./rowgolden.texts.mjs";
 // markdownHeight at WIDTHS (748, 400).
 const MARKDOWN = {
   short: [32, 32], latin: [110, 188], latinParas: [104, 182], softBreaks: [32, 58], cjk: [84, 136], cjkReply: [160, 238],
-  inlineCode: [84, 162], nestedList: [178, 178], listAfterPara: [128, 128], heading: [166, 166], quote: [58, 58],
+  inlineCode: [84, 162], nestedList: [178, 178], listAfterPara: [128, 128], heading: [123, 123], quote: [58, 58],
+  // heading was [166, 166] (drawn: 117) and rule [104, 104] (drawn: 105): both measured (estimate.js HEAD_LH, RULE_H).
   // table and tableInText were [128, 149] and [158, 158]: table lines are 22 px, not 21 (fix/cut-msg-table-list).
-  rule: [104, 104], table: [131, 153], tableInText: [160, 160], code: [134, 134], codeLong: [76, 118],
+  rule: [111, 111], table: [131, 153], tableInText: [160, 160], code: [134, 134], codeLong: [76, 118],
   twoCodes: [163, 163], codeUnclosed: [108, 108],
   // Were 68: the estimate saw no code box in a ~~~ fence and cut the drawn box off. fenceInfo kept its number
   // (the estimate counted its box already; the drawing now sees it too).
