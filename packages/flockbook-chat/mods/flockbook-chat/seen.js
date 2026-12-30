@@ -2,16 +2,19 @@
 // agent finishes again. Herdr clears it when it shows the agent's terminal, not when the chat is on screen, so the bar says
 // it for the chat (the helper's `seen`). It is Herdr's own note on the terminal: one look clears it in every window, on
 // every machine and on the phone page.
-import { shared, window } from "herdr";
-import { currentAgent, KEY_SCREEN, windowUp } from "./state.js";
+import { layout, shared, window } from "herdr";
+import { currentAgent, KEY_SCREEN, viewOnScreen, windowUp } from "./state.js";
 import { call, hasCommand } from "./sidecar.js";
 
 const AGAIN_MS = 10_000;   // a machine that did not answer is asked again after this
 let last = { key: "", at: 0 };
 
-// The finished agent someone looks at now: its chat (or its terminal) is on screen, in the window in front.
+// The finished agent someone looks at now: its chat is on screen, in the window in front. The live layout says so: it
+// can show another screen than the one this mod picked last. Herdr itself notes a terminal that is shown. A layout not
+// known yet: the picked screen.
 export function looking() {
-  if (!windowUp() || window()?.active === false || !["chat", "tab"].includes(shared(KEY_SCREEN) ?? "chat")) return null;
+  if (!windowUp() || window()?.active === false) return null;
+  if (layout() ? !viewOnScreen("chat") : !["chat", "tab"].includes(shared(KEY_SCREEN) ?? "chat")) return null;
   const a = currentAgent();
   return a?.status === "done" ? a : null;
 }

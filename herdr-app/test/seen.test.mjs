@@ -48,6 +48,15 @@ test("not from behind another window or app, nor from another screen", () => {
   fake.window = { ...front, visible: false }; assert.equal(looking(), null);
 });
 
+test("a layout that does not show the chat: not looked at, whatever screen was picked last", () => {
+  const view = (id) => ({ id, type: "block", content: { mod: "flockbook", props: { view: id } } });
+  const screen = (active, hidden = false) => ({ type: "column", children: [{ id: "mine", type: "stack", active, hidden, children: [view("chat"), view("overview")] }] });
+  fake.layout = screen("chat"); assert.equal(looking()?.address, "t1");
+  fake.layout = screen("overview"); assert.equal(looking(), null, "another child of the stack");
+  fake.layout = screen("chat", true); assert.equal(looking(), null, "hidden");
+  fake.layout = { type: "column", children: [view("top")] }; assert.equal(looking(), null, "no chat in it");
+});
+
 test("a machine that does not answer is asked again, not at every tick", async () => {
   answer = '{"type":"error","code":"core","message":"no"}\n{"type":"end","ok":false}';
   for (const t of [1000, 1300, 5000]) await keepSeen(t);
