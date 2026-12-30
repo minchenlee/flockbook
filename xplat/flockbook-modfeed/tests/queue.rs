@@ -186,6 +186,18 @@ fn claude_screen_and_log() {
     assert_eq!(queue::line(None)["items"].as_array().map(Vec::len), Some(0));
 }
 
+#[test]
+fn claude_queue_line_since_2_1_358() {
+    // The hint is a result row now; a message Claude took already has a result row of its own.
+    let screen = format!("❯ Run it\n\n  Ran 1 shell command\n\n❯ Note one\n  ⎿  30 skills available\n\n❯ Note two.\n\n  - point\n  ⎿  Queued · ctrl+enter to send now\n\n· Baking… (15s)\n\n{}\n❯ Press up to edit queued messages\n{}", rule(), rule());
+    let pasted = "<pasted_content id=\"7787\">\nNote two.\n\n- point\n</pasted_content id=\"7787\">";
+    let q = queue::read(Some(&working("claude")), Some(&screen), &logs(&[pasted]));
+    assert_eq!(q.as_ref().map(|q| q.pullable), Some(true));
+    assert_eq!(items(&q), some(&["Note two.\n\n- point"]), "one message, without the paste's wrapper");
+    let one = format!("❯ Note one\n  ⎿  30 skills available\n\n❯ Note two\n  ⎿  Queued · ctrl+enter to send now\n{}\n❯ \n{}", rule(), rule());
+    assert_eq!(items(&queue::read(Some(&working("claude")), Some(&one), &log(&[]))), some(&["Note two"]), "the taken one is not in the queue");
+}
+
 fn live(rows: &[&str], indented: bool) -> String {
     let mut l: Vec<String> = vec!["❯ Run the tests in the foreground".into(), "  and reply DONE.".into(), "".into(),
         format!("{}Running the tests · 4s", if indented { "  " } else { "⏺ " }), "  ⎿  $ run-tests (4s)".into(), "     (ctrl+b to run in background)".into(), "".into()];

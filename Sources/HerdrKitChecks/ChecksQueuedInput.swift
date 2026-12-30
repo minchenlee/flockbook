@@ -65,6 +65,16 @@ private func wrap(_ text: String, width: Int) -> [String] {
     check(QueuedInput.claudeScreen(claudeScreen(queued: ["QC"], input: "❯ half typed"))?.inputEmpty == false, "queue: Claude input with text is not empty")
     check(QueuedInput.claudeScreen("❯ hello\n⏺ Hi\n" + rule + "\n❯ \n" + rule) == nil, "queue: no hint line, no queue")
 
+    // Claude Code 2.1.358: the hint is a result row; a message it took already has a result row of its own.
+    let resultRow = "❯ Run it\n\n  Ran 1 shell command\n\n❯ Note one\n  ⎿  30 skills available\n\n❯ Note two.\n\n  - point\n  ⎿  Queued · ctrl+enter to send now\n\n· Baking… (15s)\n\n"
+        + rule + "\n❯ Press up to edit queued messages\n" + rule
+    var pasteLog = ClaudeQueueLog()
+    pasteLog.feed(["type": "queue-operation", "operation": "enqueue", "content": "<pasted_content id=\"7787\">\nNote two.\n\n- point\n</pasted_content id=\"7787\">"])
+    let pasted = QueuedInput.claude(screen: resultRow, log: pasteLog)
+    check(pasted?.items == ["Note two.\n\n- point"] && pasted?.pullable == true, "queue: Claude 2.1.358's 'Queued ·' row, a paste without its wrapper (\(String(describing: pasted)))")
+    let takenRow = "❯ Note one\n  ⎿  30 skills available\n\n❯ Note two\n  ⎿  Queued · ctrl+enter to send now\n" + rule + "\n❯ \n" + rule
+    check(QueuedInput.claude(screen: takenRow, log: ClaudeQueueLog())?.items == ["Note two"], "queue: a message Claude took already is not in the queue")
+
     // Claude Code: the log.
     var log = ClaudeQueueLog()
     for o: [String: Any] in [
