@@ -8,6 +8,8 @@ import Foundation
     var sessionName: String? = "demo"
     var workspaces: [Workspace]
     var writesEnabled = true
+    private(set) var seenPanes: [String] = []
+    func seen(pane: String) async -> Bool { seenPanes.append(pane); return true }
     var items: [String: [ConversationItem]] = [:]
     var screens: [String: String] = [:]
     /// Older items `loadEarlier` puts in front, once.

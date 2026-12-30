@@ -67,6 +67,8 @@ final class FakeHC: @unchecked Sendable {
     func clearScreen(_ address: String) { lock.withLock { _screens[address] = nil } }
     /// Called after each `terminal.keys` (address, keys), e.g. to move a fake picker on.
     var onKeys: (@Sendable (String, [String]) -> Void)?
+    /// Called on each `terminal.send` (address, text), before it answers: what the agent does with a message.
+    var onSend: (@Sendable (String, String) -> Void)?
     /// Called on each `terminal.put` (address), before it answers: e.g. another program starts meanwhile.
     var onPut: (@Sendable (String) -> Void)?
     private var seq = 0
@@ -341,6 +343,7 @@ final class FakeHC: @unchecked Sendable {
             return (reply(id: id, result: ["path": "\(putDir)/\(a.replacingOccurrences(of: "/", with: "-"))/\(name)", "bytes": data.count]), nil)
         case "terminal.send", "terminal.keys":
             if method == "terminal.send", sendDelay > 0 { Thread.sleep(forTimeInterval: sendDelay) }
+            if method == "terminal.send", let cb = onSend { cb(params["terminal"] as? String ?? "", params["text"] as? String ?? "") }
             if method == "terminal.keys", keysDelay > 0 { Thread.sleep(forTimeInterval: keysDelay) }
             if method == "terminal.keys", let cb = onKeys { cb(params["terminal"] as? String ?? "", params["keys"] as? [String] ?? []) }
             return (reply(id: id, result: ["turn": 0, "status": "idle", "started": true]), nil)
