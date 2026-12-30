@@ -66,7 +66,7 @@ final class AppModel {
     static let seenAgain: TimeInterval = 10
     /// The green check is news: it goes when someone looks at the chat (Herdr's own note on the terminal,
     /// `HCClient.markSeen`), in every window, on every machine and on the phone page, until the agent finishes again. As
-    /// `seen.js` in the Herdr app. Call on every workspace update, when another tab or screen shows, and when the app
+    /// `seen.js` in the Herdr app. Call on every workspace update, when `finishedOnScreen` changes, and when the app
     /// comes to the front.
     func keepSeen(now: Date = Date()) {
         let panes = finishedOnScreen()
