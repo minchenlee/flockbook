@@ -3,6 +3,7 @@
 pub mod answered;
 pub mod cards;
 pub mod cli;
+pub mod codex_send;
 pub mod commands;
 pub mod config;
 pub mod feed;

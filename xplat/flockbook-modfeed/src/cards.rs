@@ -520,6 +520,9 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
     if !keygate::passes(client, Some(&gate(pane)), &pane.id, None, None) {
         return refused(pane);
     }
+    if kind == "codex" && files.is_empty() {
+        return crate::codex_send::send(client, pane, text);
+    }
     let r = if files.is_empty() { client.deliver(text, &pane.id) } else { client.deliver_files(text, &pane.id, files) };
     // Not after "unconfirmed": the message may still be on its way into the box.
     if room == crate::room::Room::Kept && r != DeliveryOutcome::Unconfirmed {

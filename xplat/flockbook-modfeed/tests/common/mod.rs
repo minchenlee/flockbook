@@ -107,6 +107,9 @@ impl FakeHc {
     pub fn on_keys(&self, f: Option<OnKeys>) {
         self.state.lock().unwrap().on_keys = f;
     }
+    pub fn on_send(&self, f: OnSend) {
+        self.state.lock().unwrap().on_send = Some(f);
+    }
     pub fn keys(&self) -> Vec<Vec<String>> {
         self.state
             .lock()
