@@ -10,6 +10,7 @@ import * as R from "../mods/flockbook/resources.js";
 import { forgetCommands } from "../mods/flockbook/sidecar.js";
 import { command } from "../mods/flockbook/top.js";
 import { ChatView } from "../mods/flockbook/chat.js";
+import { placeOf, smallScreen } from "./place.mjs";
 
 const jl = (...lines) => ({ code: 0, stdout: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
 const header = (cmd) => ({ type: "header", protocol: 1, sidecar: "0.1.0", cmd });
@@ -126,12 +127,13 @@ test("Show in chat for a row older than what the chat loaded: the chat reads bac
   const cx = fakeCx(); const v = new ChatView(cx); await cx.settle();
   v.screen = "chat"; fake.shared["flockbook.screen"] = "chat";
   v.autoOlder = 5;   // the loads that fill a short chat are used up: only the jump reads back
+  smallScreen(v);
   calls.length = 0;
   fake.shared[R.KEY_JUMP] = { terminal: "t1", row: "r-old", at: 5 };
   await ticks(v, cx);
   assert.deepEqual(asked, [9000, 6000]);
   const i = v.feed().rows.findIndex((r) => r.id === "r-old");
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item").at(-1), ["scroll_to_item", i, "top"]);
+  assert.equal(placeOf(v), v.heightOf(i));
   assert.deepEqual(log.notify, [], "found: no hint");
 });
 
@@ -168,10 +170,10 @@ test("Show in chat waits for the chat's first read before it looks", async () =>
   v.lastPoll = Date.now();   // no poll this tick
   v.tick(cx);
   assert.deepEqual(log.notify, [], "not loaded yet: no hint");
-  chatLog(() => [0, []]);
+  chatLog(() => [0, []]); smallScreen(v);
   v.lastPoll = 0;
   await ticks(v, cx, 3);
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item").at(-1), ["scroll_to_item", 0, "top"]);
+  assert.equal(placeOf(v), 0);
   assert.deepEqual(log.notify, []);
 });
 
@@ -201,12 +203,12 @@ test("Show in chat from Overview: a chat made after the click still shows the ro
   const asked = chatLog((before) => (before === 9000 ? [6000, [feedRow("r-old"), feedRow("a6")]] : [0, []]));
   fake.shared["flockbook.screen"] = "chat";
   fake.shared[R.KEY_JUMP] = { terminal: "t1", row: "r-old", at: Date.now() };   // written just before the chat was made
-  const cx = fakeCx(); const v = new ChatView(cx); v.autoOlder = 5; await cx.settle();
+  const cx = fakeCx(); const v = smallScreen(new ChatView(cx)); v.autoOlder = 5; await cx.settle();
   calls.length = 0;
   await ticks(v, cx);
   assert.deepEqual(asked, [9000], "read back for the row");
   const i = v.feed().rows.findIndex((r) => r.id === "r-old");
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item").at(-1), ["scroll_to_item", i, "top"]);
+  assert.equal(placeOf(v), v.heightOf(i));
 });
 
 test("a jump from long before the chat was made is not done again", async () => {

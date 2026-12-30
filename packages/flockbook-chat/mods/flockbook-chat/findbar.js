@@ -95,7 +95,7 @@ export class FindBar {
     chat.split = null;
     if (f) closeWindow(f);
     const i = o && !o.follow && f ? f.rows.findIndex((r) => r.id === o.row) : -1;
-    if (i >= 0) { chat.follow = false; chat.scroll.scroll_to_item(chat.itemAt(i), "top"); }
+    if (i >= 0) { chat.follow = false; chat.toRow(i); }
     else { chat.follow = true; chat.toNewest(); }
     this.input.blur?.();
     cx.notify();

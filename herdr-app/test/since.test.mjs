@@ -8,6 +8,7 @@ import { ChatView } from "../mods/flockbook/chat.js";
 import { forgetCommands } from "../mods/flockbook/sidecar.js";
 import { KEY_GLANCE, KEY_MARKS, forgetGlance } from "../mods/flockbook/glance.js";
 import { span, words, about, arrive, sinceLeft, countLine, AWAY_MS } from "../mods/flockbook/since.js";
+import { placeOf, smallScreen } from "./place.mjs";
 
 const MIN = 60000;
 const jl = (...lines) => ({ code: 0, stdout: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
@@ -88,8 +89,8 @@ test("chat: back after 47 minutes, the card says what came; Jump shows the owner
   assert.match(card, /You said at \d\d:\d\d: Fix the importer/);
   assert.doesNotMatch(card, /summary/i, "no model wrote anything here");
   assert.equal(fake.shared[KEY_MARKS].seen.t1.id, "a3", "the chat showed this turn");
-  byId(el, "since-jump")._h.on_click({}, cx);
-  assert.deepEqual(calls.at(-1), ["scroll_to_item", 0, "top"]);
+  smallScreen(v); byId(el, "since-jump")._h.on_click({}, cx);
+  assert.equal(placeOf(v), 0);
   assert.equal(v.follow, false);
   // More from the agent while the chat is on screen: the card stays as it was, until Hide.
   line = gline({ id: "a4" });

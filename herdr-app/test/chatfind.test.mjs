@@ -10,6 +10,7 @@ import { forgetCommands } from "../mods/flockbook/sidecar.js";
 import { KEY_FIND, KEY_SCREEN, KEY_WIN_H } from "../mods/flockbook/state.js";
 import { textY } from "../mods/flockbook/estimate.js";
 import { placement, findColumn, KEY_FIND_ON, PANEL_W } from "../mods/flockbook/resources.js";
+import { placeOf } from "./place.mjs";
 
 const jlEnd = (cmd, end, ...lines) => ({ code: 0, stdout: [{ type: "header", protocol: 1, sidecar: "0.1.0", command: cmd }, ...lines, { type: "end", ok: true, ...end }]
   .map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
@@ -183,9 +184,8 @@ test("a match low in a reply taller than the chat: the row is split so the match
   const row1 = v.feed().rows[1], h = v.height(row1);
   const view = v.scroll.viewport_size?.()?.height || (fake.shared[KEY_WIN_H] ?? 800) - 120;
   assert.ok(h > 2 * view, `the reply is taller than the chat (${h} vs ${view})`);
-  // The second part of the split row goes to the top; the match is about half a screen under it.
-  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
-  const y = textY(row1, v.colWidth(), at, 1, 1) - v.split.cut;
+  // The match is about half a screen under the top of the screen.
+  const y = v.heightOf(1) + textY(row1, v.colWidth(), at, 1, 1) - placeOf(v);
   assert.ok(y > 0 && y < view, `the match is on screen (${y} in ${view})`);
   assert.ok(Math.abs(y - view / 2) < 40, `and near the middle (${y})`);
   // Two list items for the row, their heights add up to the row's; other rows keep their index after it.
@@ -223,16 +223,14 @@ test("a tall reply as the last row, two matches in it: each step cuts it again, 
   v.findBar.input.set_value("job-"); v.findBar.typedAt = 0; keyTimer(cx).f(cx); await cx.settle();
   const row1 = v.feed().rows[1];
   const view = (fake.shared[KEY_WIN_H] ?? 800) - 120;
-  const near = (at) => textY(row1, v.colWidth(), at, 1, 1) - v.split.cut;
-  // The newest match is the lower one; item 2 is the second part, past the old item count.
-  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
+  const near = (at) => v.heightOf(1) + textY(row1, v.colWidth(), at, 1, 1) - placeOf(v);
+  // The newest match is the lower one.
   assert.ok(Math.abs(near(at1) - view / 2) < 40);
-  const cut1 = v.split.cut;
+  const first = placeOf(v);
   assert.equal(textOf(v.render(cx)).includes("2 / 2"), true);
   // ↓ (older): the upper match; the same row is cut again, higher up.
   v.findBar.input._h.submit({}, cx); await cx.settle();
-  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
-  assert.ok(v.split.cut < cut1);
+  assert.ok(placeOf(v) < first);
   assert.ok(Math.abs(near(at2) - view / 2) < 40);
   const items = v.items(v.feed().rows);
   assert.equal(items.length, 3); assert.equal(items[1].h + items[2].h, v.height(row1));
@@ -272,8 +270,7 @@ test("a match in inline code deep in one long paragraph: measured to the match, 
   assert.ok(v.height(row1) > 2 * view);
   // The paragraph starts near the row's top: measured from there the match would be off screen, far below.
   assert.ok(textY(row1, v.colWidth(), at, 1, 1) > 1.5 * view, "the match's line is far below the paragraph's start");
-  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
-  const y = textY(row1, v.colWidth(), at, 1, 1) - v.split.cut;
+  const y = v.heightOf(1) + textY(row1, v.colWidth(), at, 1, 1) - placeOf(v);
   assert.ok(Math.abs(y - view / 2) < 40, `near the middle (${y})`);
   // The second part draws the row's text with the mark on the match.
   const md = [];

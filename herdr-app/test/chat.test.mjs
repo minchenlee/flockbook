@@ -11,6 +11,7 @@ import { parseAnswer, forgetCommands } from "../mods/flockbook/sidecar.js";
 import { pictureBox, GUTTER } from "../mods/flockbook/estimate.js";
 import { emptyFeed, applyFeed, applyOlder, olderFrom } from "../mods/flockbook/feedstate.js";
 import { wrapLines, markdownHeight, rowHeight, LH } from "../mods/flockbook/estimate.js";
+import { placeOf, smallScreen } from "./place.mjs";
 
 const jl = (...lines) => ({ code: 0, stdout: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: "" });
 const header = { type: "header", protocol: 1, sidecar: "0.1.0", command: "feed" };
@@ -132,8 +133,8 @@ test("the chat loads the shown agent's feed, opens at the newest row, and passes
   assert.deepEqual(args.slice(0, 3), ["feed", "--terminal", "t1"]);
   v.width = 900;
   v.render(cx);
-  assert.equal(lastList._args.n, 3);
-  assert.deepEqual(calls.at(-1), ["scroll_to_item", 2, "top"]);
+  assert.equal(lastList._args.n, 4, "three rows and the end of the list");
+  assert.equal(placeOf(v), "end");
   const rendered = lastList._args.render({ start: 0, end: 3 });
   assert.match(textOf(rendered[0]), /Fix the login bug/);
   assert.match(textOf(rendered[2]), /Ran 2 commands/);
@@ -141,7 +142,7 @@ test("the chat loads the shown agent's feed, opens at the newest row, and passes
   v.lastPoll = 0; await v.tick(cx); await cx.settle();
   assert.ok(feeds()[1][1].includes("c1"), "the second feed passes the cursor");
   v.render(cx);
-  assert.equal(lastList._args.n, 4);
+  assert.equal(lastList._args.n, 5);
   assert.match(textOf(lastList._args.render({ start: 3, end: 4 })[0]), /Worked 36s/);
 });
 
@@ -228,7 +229,7 @@ test("scrolling up stops following and fades in the ↓ button; reaching the end
   assert.ok(byId(el, "jump").kids.some((k) => k.tag === "svg" && k._a.path.endsWith("arrow-down.svg")));
   byId(el, "jump")._h.on_click({}, cx);
   assert.equal(v.follow, true);
-  assert.deepEqual(calls.at(-1), ["scroll_to_item", 1, "top"]);
+  assert.equal(placeOf(v), "end");
 });
 
 test("a tall row shows in full: its whole guessed height, no Show all", async () => {
@@ -331,12 +332,12 @@ test("every chat opens at its newest row: switching back to a read chat, and com
   calls.length = 0;
   fake.shared["flockbook.agent"] = "t1"; await v.tick(cx); await cx.settle();
   assert.equal(v.follow, true);
-  assert.deepEqual(calls.find((c) => c[0] === "scroll_to_item"), ["scroll_to_item", 1, "top"], "t1 is read and unchanged, still at its end");
+  assert.deepEqual(calls.find((c) => c[0] === "scroll_to_item"), ["scroll_to_item", 2, "top"], "t1 is read and unchanged, still at its end");
   fake.shared["flockbook.screen"] = "overview"; await v.tick(cx);
   v.follow = false; calls.length = 0;
   fake.shared["flockbook.screen"] = "chat"; await v.tick(cx);
   assert.equal(v.follow, true);
-  assert.deepEqual(calls.find((c) => c[0] === "scroll_to_item"), ["scroll_to_item", 1, "top"]);
+  assert.deepEqual(calls.find((c) => c[0] === "scroll_to_item"), ["scroll_to_item", 2, "top"]);
 });
 
 test("applyOlder puts older rows on top; a new tail start drops them; start 0 means the first row is shown", () => {
@@ -372,10 +373,10 @@ test("reaching the top asks for older rows once and keeps the same row in view",
   assert.ok(!v.wantOlder, "scrolling down loads nothing");
   wheel(el)._h.on_scroll_wheel({ delta: { x: 0, y: 40 } }, cx);
   assert.equal(v.wantOlder, true);
-  calls.length = 0;
+  calls.length = 0; smallScreen(v); v.scroll.offset = () => ({ x: 0, y: 7 }); v.scroll.content_size = () => ({ width: 900, height: 130 });
   await v.tick(cx); await cx.settle();
   assert.deepEqual(v.feed().rows.map((r) => r.id), ["u0", "a0", "u1", "a1"]);
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item").at(-1), ["scroll_to_item", 2, "top"]);
+  assert.equal(placeOf(v), v.heightOf(2) + 7, "7 px into the first row, as before");
   const asks = log.exec.filter((e) => e[1]?.includes?.("--before") || JSON.stringify(e).includes("--before"));
   assert.equal(asks.length, 1);
   assert.equal(olderFrom(v.feed()), null);
@@ -425,7 +426,7 @@ test("older rows added while following the end keep the end in view and the ↓ 
   await runTicks(v, cx, 3);
   assert.equal(v.feed().rows.length, 3);
   assert.equal(v.follow, true);
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item").at(-1), ["scroll_to_item", 2, "top"], "the newest row, not the old first one");
+  assert.equal(placeOf(v), "end", "the newest row, not the old first one");
   assert.equal(byId(v.render(cx), "jump")._a.opacity, 0);
 });
 
@@ -548,8 +549,9 @@ test("a feed with a new cursor version drops the rows read with the old ids; Sho
   calls.length = 0;
   fake.shared[KEY_JUMP] = { terminal: "t1", row: "cx@6100", at: 7 };
   chat.screen = "chat"; fake.shared["flockbook.screen"] = "chat";
-  chat.tick(fakeCx());
-  assert.deepEqual(calls.filter((c) => c[0] === "scroll_to_item"), [["scroll_to_item", 1, "top"]]);
+  smallScreen(chat).tick(fakeCx());
+  assert.equal(calls.filter((c) => c[0] === "scroll_to_item").length, 1);
+  assert.equal(placeOf(chat), chat.heightOf(1));
 });
 
 
