@@ -11,6 +11,7 @@ One short line: what this release is about.
 ### 🔒 Security
 
 ### 🐛 Bug Fixes
+- Chat (Mac app and Herdr app, Codex): while Codex shows a menu in its terminal, such as the one near the usage limit, a message is not sent into it and the note says to answer the menu first.
 - Chat (Mac app and Herdr app, Codex): after `/clear` the chat follows the new conversation. Before, it stayed on the old one or went empty. With several Codex agents in one folder each chat finds its own conversation by the terminal's title. Codex agents on another machine are not covered yet.
 - Mac app: a message sent while the one before is still going out, for example right after Codex's `/clear`, waits its turn. Before, it came back unsent with a note about a pull.
 - Chat (Mac app, Herdr app and phone page, Codex 0.180): a message sent right after a session starts is no longer refused because of Codex's moving dots over the empty box; it waits until Codex is ready. `/clear` is no longer shown as failed.

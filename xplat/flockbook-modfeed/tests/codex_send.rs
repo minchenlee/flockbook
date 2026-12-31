@@ -183,6 +183,15 @@ fn a_session_still_starting_gets_the_text_once_it_is_ready() {
 }
 
 #[test]
+fn a_menu_in_place_of_the_box_gets_no_text() {
+    let c = Case::new(|_| json!({"turn": 3, "status": "idle", "started": true}));
+    c.fake.set_screen("t1", "  Switch to gpt-6-luna for lower credit usage?\n\n› 1. Switch\n  2. Keep current model\n\n  enter select · esc back\n");
+    let d = cards::send(&c.pane, &c.hc, TEXT, &[], None, None, None, None);
+    assert_eq!((d.result.as_str(), d.message.as_deref()), ("box_not_empty", Some(cards::MENU_OPEN)));
+    assert!(c.fake.calls("terminal.send").is_empty() && c.fake.keys().is_empty());
+}
+
+#[test]
 fn another_refusal_is_not_tried_again() {
     let c = Case::new(|_| json!({"error": {"code": -32000, "message": "box is not connected", "data": {"kind": "unavailable"}}}));
     assert_eq!(c.send(), ("failed".into(), 1, vec![]));

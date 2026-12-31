@@ -288,7 +288,7 @@ public actor HCClient {
                 guard ContinuousClock.now < until, (try? await Task.sleep(for: .milliseconds(500))) != nil,
                       await passes(gate, paneId: paneId) else { return .failed }
                 if let kind = gate?.agent?.kind, kind != "claude", let s = try? await visibleText(paneId: paneId),
-                   AgentBox.hasText(kind: kind, screen: s) == true { return .failed }
+                   AgentBox.hasText(kind: kind, screen: s) == true || kind == "codex" && AgentBox.codexMenu(s) { return .failed }
             } catch { return .failed }
         }
     }

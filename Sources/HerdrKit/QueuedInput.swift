@@ -647,6 +647,26 @@ public enum AgentBox {
         return rows.contains { !blank($0) }
     }
 
+    /// The note for a send while Codex shows a menu.
+    public static let menuOpen = "Codex shows a menu in the terminal. Answer it there first. Nothing was sent."
+
+    /// Codex shows a menu in place of its box (near the usage limit: "Switch to …?", "enter select · esc back"): a message
+    /// and its Enter would pick from it. The marked row is a numbered option, another option stands near it, and "esc" is
+    /// named below. Rust: `codex_menu`.
+    public static func codexMenu(_ screen: String) -> Bool {
+        let lines = QueuePull.withoutDots(screen).components(separatedBy: "\n")
+        func option(_ s: Substring) -> Bool {
+            let t = s.drop { $0 == " " }
+            let n = t.prefix { $0.isASCII && $0.isNumber }
+            return !n.isEmpty && t.dropFirst(n.count).hasPrefix(". ") && t.count > n.count + 2
+        }
+        func near(_ l: String) -> Bool { l.hasPrefix("  ") && option(l[...]) }
+        guard let i = lines.lastIndex(where: { $0.hasPrefix("› ") }), option(lines[i].dropFirst(2)) else { return false }
+        let under = lines[(i + 1)...]
+        return (lines[max(0, i - 6)..<i].contains(where: near) || under.prefix(6).contains(where: near))
+            && under.contains { l in l.split { !$0.isLetter && !$0.isNumber }.contains("esc") }
+    }
+
     /// Claude Code's box is in shell mode ("! " in place of "❯ "): a message typed there would run as a command. Rust:
     /// `claude_shell`.
     public static func claudeShell(_ screen: String) -> Bool { ruled(screen.components(separatedBy: "\n"), mark: "!") != nil }

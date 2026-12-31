@@ -113,6 +113,14 @@ pub const BOX_NOT_EMPTY: &str = "The agent's box has text in it. Clear it in the
 pub fn box_not_empty() -> Done {
     Done::new("box_not_empty", Some(BOX_NOT_EMPTY))
 }
+pub const MENU_OPEN: &str = "Codex shows a menu in the terminal. Answer it there first. Nothing was sent.";
+/// The note for a box that cannot take the message: Codex's menu, or text.
+fn not_free(client: &HcClient, pane: &Pane, kind: &str) -> Done {
+    if kind == "codex" && client.visible_text(&pane.id).is_ok_and(|s| crate::queue::codex_menu(&s)) {
+        return Done::new("box_not_empty", Some(MENU_OPEN));
+    }
+    box_not_empty()
+}
 /// Claude Code keeps one text set aside: another would replace it (`room`).
 pub const TWO_DRAFTS: &str = "The agent's box has text in it, and it keeps another text set aside. Send or clear the one in the box first. Nothing was sent.";
 /// Why the gate said no: the agent changed, or it has no identity to check, which no retry fixes.
@@ -504,6 +512,7 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
     let kind = pane.agent.as_ref().map(|a| a.kind.as_str()).unwrap_or("");
     let suggests = || kind == "claude" && claude_suggests(std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
     let typed = |screen: &str| match crate::queue::box_has_text(kind, screen) {
+        _ if kind == "codex" && crate::queue::codex_menu(screen) => Some(true),
         None if kind == "claude" && crate::queue::claude_shell(screen) => Some(true),
         Some(true) => Some(!(suggests() && dim_suggestion(client, &pane.id, screen))),
         other => other,
@@ -513,7 +522,7 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
         Err(crate::room::No::Agent) => return refused(pane),
         Err(crate::room::No::Text) => {
             let two = kind == "claude" && client.visible_text(&pane.id).is_ok_and(|s| crate::room::set_aside(&s));
-            return if two { Done::new("box_not_empty", Some(TWO_DRAFTS)) } else { box_not_empty() };
+            return if two { Done::new("box_not_empty", Some(TWO_DRAFTS)) } else { not_free(client, pane, kind) };
         }
     };
     // That took time: another agent may have come in meanwhile. Gate again before typing.
@@ -548,7 +557,7 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
                 return refused(pane);
             }
             if client.visible_text(&pane.id).is_ok_and(|s| typed(&s) == Some(true)) {
-                return box_not_empty();
+                return not_free(client, pane, kind);
             }
         }
     });

@@ -660,6 +660,19 @@ fn codex_box(lines: &[String]) -> Vec<String> {
     box_rows(rows, '›')
 }
 
+/// Codex shows a menu in place of its box (near the usage limit: "Switch to …?", "enter select · esc back"): a message
+/// and its Enter would pick from it. The marked row is a numbered option, another option stands near it, and "esc" is
+/// named below.
+pub fn codex_menu(screen: &str) -> bool {
+    let lines = lines_of(&without_dots(screen));
+    let option = |s: &str| s.trim_start().split_once(". ").is_some_and(|(n, t)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && !t.is_empty());
+    let Some(i) = lines.iter().rposition(|l| l.starts_with("› ")) else { return false };
+    let near = |l: &String| l.starts_with("  ") && option(l);
+    option(&lines[i]["› ".len()..])
+        && (lines[i.saturating_sub(6)..i].iter().any(near) || lines[i + 1..].iter().take(6).any(near))
+        && lines[i + 1..].iter().any(|l| l.split(|c: char| !c.is_alphanumeric()).any(|w| w == "esc"))
+}
+
 /// Codex 0.180.0 draws moving dots (braille) over its empty box, and on the rows beside it, for the first seconds of a
 /// session: each stands in place of a space.
 pub fn without_dots(screen: &str) -> String {
@@ -1163,6 +1176,16 @@ mod box_tests {
         assert_eq!(box_has_text("codex", &editing("› first · half\n\n  second · half")), Some(true));
         assert_eq!(box_has_text("codex", &editing("› Ask Codex to do anything")), Some(false));
         assert_eq!(box_has_text("codex", "› an old message\n\n  a · b\n\n• a long\n  answer\n  under\n  it\n"), Some(false), "history, not the box");
+    }
+
+    #[test]
+    fn codex_menu() {
+        let menu = |a: &str, b: &str| format!("• Done.\n\n  Approaching rate limits\n  Switch to gpt-6-luna for lower credit usage?\n\n{a}\n{b}\n  3. Keep current model (never show again)\n\n  enter select · esc back\n");
+        assert!(super::codex_menu(&menu("› 1. Switch to gpt-6-luna", "  2. Keep current model")));
+        assert!(super::codex_menu(&menu("  1. Switch to gpt-6-luna", "› 2. Keep current model")));
+        for row in ["› Ask Codex to do anything", "› 1. first\n  2. second", "› 1. only"] {
+            assert!(!super::codex_menu(&format!("• Ran ls\n\n{row}\n\n  GPT-6.3 medium · ~/src/app\n  ? for shortcuts\n")), "{row}");
+        }
     }
 
     #[test]

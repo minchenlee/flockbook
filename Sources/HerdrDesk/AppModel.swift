@@ -729,6 +729,7 @@ final class AppModel {
         else if sendHook != nil { shown = nil }   // checks: no real pane is read
         else { shown = try? await screen(paneId: id)?.visibleText(paneId: id) }
         guard let shown else { return nil }
+        if kind == "codex", AgentBox.codexMenu(shown) { return AgentBox.menuOpen }
         return await typedText(shown, pane: id, kind: kind) == true ? AgentBox.notEmpty : nil
     }
 
