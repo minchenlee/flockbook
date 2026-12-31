@@ -651,12 +651,12 @@ final class AppModel {
         }
         noteSent(id)
         let outcome: DeliveryOutcome
+        let seen = store.workspaces.lazy.flatMap(\.tabs).flatMap(\.panes).first { $0.id == id }?.agent
+        let gate = KeyGate.onMac(seen, allowed: { [weak self] in self?.writesEnabled ?? false })
         if let hc = roomClient(pane: id, kind: kind) {
             // Text a person typed in Claude Code's box is set aside first and put back after (`BoxRoom`).
-            let seen = store.workspaces.lazy.flatMap(\.tabs).flatMap(\.panes).first { $0.id == id }?.agent
-            let gate = KeyGate.onMac(seen, allowed: { [weak self] in self?.writesEnabled ?? false })
             let r = await BoxRoom.around(hc: hc, paneId: id, gate: gate, typed: { [weak self] in await self?.typedText($0, pane: id, kind: "claude") }) {
-                await MessageSender.deliverHC(text, to: id, hc: hc)
+                await MessageSender.deliverHC(text, to: id, hc: hc, gate: gate)
             }
             switch r {
             case .went(let o): outcome = o
@@ -664,7 +664,7 @@ final class AppModel {
             case .changed: MessageSender.refuse(text, Self.agentChanged); return .failed
             }
         } else if let sendHook { outcome = await sendHook(id, text) ? .sent : .failed }
-        else if HCMapper.address(fromPaneId: id) != nil { outcome = await MessageSender.deliverHC(text, to: id, hc: store.hcClient) }
+        else if HCMapper.address(fromPaneId: id) != nil { outcome = await MessageSender.deliverHC(text, to: id, hc: store.hcClient, gate: gate) }
         else { outcome = await MessageSender.send(text, to: id, client: store.client, kind: kind) ? .sent : .failed }
         if outcome != .failed { composerSent(pane: id) }
         return outcome

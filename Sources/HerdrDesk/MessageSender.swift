@@ -26,7 +26,7 @@ import Foundation
     @discardableResult
     static func send(_ text: String, to paneId: String, client: HerdrClient, kind: String?, hc: HCClient? = nil,
                      gate: KeyGate? = nil, maxWait: Duration = .seconds(5)) async -> Bool {
-        if HCMapper.address(fromPaneId: paneId) != nil { return await deliverHC(text, to: paneId, hc: hc) != .failed }
+        if HCMapper.address(fromPaneId: paneId) != nil { return await deliverHC(text, to: paneId, hc: hc, gate: gate) != .failed }
         // `session` is an actor `let` of another module: read with await.
         guard let host = await client.session.remote else {
             return await MessageSend.send(text, to: paneId, client: client, kind: kind, directory: PasteImages.directory.path, gate: gate, maxWait: maxWait)
@@ -47,8 +47,8 @@ import Foundation
     /// text and reads the file itself; only a bare path becomes `[Image #1]`. It may answer late: past its timeout the
     /// outcome is `unconfirmed` (the core may still deliver it; the text must not come back to the composer). Pasted
     /// images go beside a terminal on another machine first (`terminal.put`). No hc client: `failed`.
-    static func deliverHC(_ text: String, to paneId: String, hc: HCClient?) async -> DeliveryOutcome {
+    static func deliverHC(_ text: String, to paneId: String, hc: HCClient?, gate: KeyGate? = nil) async -> DeliveryOutcome {
         guard let hc else { return .failed }
-        return await hc.deliver(text: text, to: paneId, files: HCClient.localFiles(in: text, under: PasteImages.directory.path))
+        return await hc.deliver(text: text, to: paneId, files: HCClient.localFiles(in: text, under: PasteImages.directory.path), gate: gate)
     }
 }

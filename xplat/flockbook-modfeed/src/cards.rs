@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
 pub struct Card {
@@ -520,19 +520,53 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
     if !keygate::passes(client, Some(&gate(pane)), &pane.id, None, None) {
         return refused(pane);
     }
-    if kind == "codex" && files.is_empty() {
-        return crate::codex_send::send(client, pane, text);
-    }
-    let r = if files.is_empty() { client.deliver(text, &pane.id) } else { client.deliver_files(text, &pane.id, files) };
+    let failed = || Done::new("failed", Some("herdr-core did not take the text"));
+    let once = |text: &str| {
+        if kind == "codex" && files.is_empty() {
+            return crate::codex_send::send(client, pane, text);
+        }
+        match client.send(text, &pane.id) {
+            Ok(()) => Done::new("sent", None),
+            Err(HerdrError::Timeout(_)) => Done::new("unconfirmed", Some("no answer in time; the text may still arrive")),
+            Err(e) if e.still_starting() => starting(),
+            Err(_) => failed(),
+        }
+    };
+    let done = client.placed(text, &pane.id, files).map_or_else(failed, |text| {
+        let until = Instant::now() + STARTING;
+        loop {
+            let d = once(&text);
+            if d.result != "starting" {
+                return d;
+            }
+            if Instant::now() >= until {
+                return Done::new("failed", Some(STILL_STARTING));
+            }
+            // Nothing was typed. Once more in a moment, when it is still the same agent with an empty box.
+            std::thread::sleep(STARTING_AGAIN);
+            if !keygate::passes(client, Some(&gate(pane)), &pane.id, None, None) {
+                return refused(pane);
+            }
+            if client.visible_text(&pane.id).is_ok_and(|s| typed(&s) == Some(true)) {
+                return box_not_empty();
+            }
+        }
+    });
     // Not after "unconfirmed": the message may still be on its way into the box.
-    if room == crate::room::Room::Kept && r != DeliveryOutcome::Unconfirmed {
+    if room == crate::room::Room::Kept && done.result != "unconfirmed" {
         crate::room::give_back(client, pane);
     }
-    match r {
-        DeliveryOutcome::Sent => Done::new("sent", None),
-        DeliveryOutcome::Unconfirmed => Done::new("unconfirmed", Some("no answer in time; the text may still arrive")),
-        DeliveryOutcome::Failed => Done::new("failed", Some("herdr-core did not take the text")),
-    }
+    done
+}
+
+/// A program that just started (Codex 0.180.0: about 5 s): hc waits some seconds itself, then says so. The send tries
+/// again this long; the caller waits 30 s at most.
+const STARTING: Duration = Duration::from_secs(10);
+const STARTING_AGAIN: Duration = Duration::from_millis(500);
+const STILL_STARTING: &str = "The agent is still starting. Nothing was sent. Try again in a moment.";
+/// `send`'s own word for it, never its answer.
+pub(crate) fn starting() -> Done {
+    Done::new("starting", Some(STILL_STARTING))
 }
 
 #[cfg(test)]

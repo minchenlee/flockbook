@@ -122,6 +122,28 @@ private final class FakeBox: @unchecked Sendable {
     (r, keys) = await send()
     check(r == .went(.sent) && keys.isEmpty, "room: no box found: as before (\(r), \(keys))")
 
+    // A program that just started: hc types nothing and says so. The message waits and goes once.
+    func sends(_ refused: Int, gate: KeyGate?) async -> (DeliveryOutcome, Int) {
+        fake.stillStarting = refused
+        let before = fake.calls.count
+        let o = await hc.deliver(text: "hello", to: "hc:t1", gate: gate)
+        fake.stillStarting = 0
+        return (o, fake.calls.dropFirst(before).filter { $0.method == "terminal.send" }.count)
+    }
+    _ = start("❯", "", nil)
+    var (o, n) = await sends(2, gate: gate)
+    check(o == .sent && n == 3, "send: a program still starting is tried again (\(o), \(n))")
+    (o, n) = await sends(2, gate: nil)
+    check(o == .sent && n == 3, "send: the same with no gate (\(o), \(n))")
+    (o, n) = await sends(9, gate: KeyGate(agent: other, allowed: { true }))
+    check(o == .failed && n == 1, "send: another agent came meanwhile: no second try (\(o), \(n))")
+    fake.terminals = [FakeHC.terminal("t1", argv: ["codex"], status: "idle")]
+    fake.setScreen("t1", "• Ran ls\n\n› mine\n\n  GPT-6.3 · Context 100% left\n")
+    let codex = try await hc.snapshot().flatMap(\.tabs).flatMap(\.panes).first?.agent
+    (o, n) = await sends(9, gate: KeyGate(agent: codex, allowed: { true }))
+    check(codex?.kind == "codex" && o == .failed && n == 1, "send: a text typed meanwhile: no second try (\(o), \(n))")
+    fake.terminals = [FakeHC.terminal("t1", status: "idle")]
+
     // Read at the box only.
     let rule = String(repeating: "─", count: 40)
     func s(_ over: String, _ under: String) -> String { "● The box said draft stashed\n● Done.\n\(over)\n\(rule)\n❯\u{a0}Try \"x\"\n\(rule)\n\(under)\n" }

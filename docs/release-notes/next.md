@@ -11,10 +11,10 @@ One short line: what this release is about.
 ### 🔒 Security
 
 ### 🐛 Bug Fixes
-- Chat (Mac app, Herdr app and phone page, Codex 0.180): a message sent right after a session starts is no longer refused because of Codex's moving dots over the empty box. `/clear` is no longer shown as failed.
+- Chat (Mac app, Herdr app and phone page, Codex 0.180): a message sent right after a session starts is no longer refused because of Codex's moving dots over the empty box; it waits until Codex is ready. `/clear` is no longer shown as failed.
 - Chat (Herdr app and phone page, Claude Code): you can send a message while something is typed in the agent's terminal. The text there is set aside (Claude Code's Ctrl+S), your message goes alone, and the text comes back. Before, the send was refused, or it hung and could go out joined to that text. When Claude Code already keeps one text aside and has another in its box, nothing is sent and the chat says why. This also works in a wide terminal, where Claude Code draws its companion beside the box.
 - In the Herdr app, a chat on another machine that is slow to answer no longer keeps every other chat on the loading screen. Going to another layout and back shows a chat's messages at once.
-- The green check is a notification in the Herdr app and on the phone page: it goes when you open that chat, or when the agent finishes while you look at it, and comes back at the next finish. One look clears it on every machine.
+- The green check is a notification in the Herdr app and on the phone page: it goes when you open that chat, or when the agent finishes while you look at it, and comes back at the next finish. One look clears it on every machine. A window that opens behind another app does not clear it.
 - Chat (Herdr app and phone page, Codex): a long message no longer stays unsent in the terminal while the chat says it was sent, also while Codex works. When Codex takes the Enter as a line break, Flockbook presses Enter once more; if Codex still does not start, the chat says so and keeps your text.
 - On Windows a resumed Codex pane checks which recent log it has open, so it no longer picks a newer conversation just because it shares the folder.
 - Phone page (Herdr app): a chat that cannot be read says why, for example that the helper does not run on that machine. Before, it said "Loading…" for good.

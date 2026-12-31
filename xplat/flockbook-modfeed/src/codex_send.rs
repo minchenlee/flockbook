@@ -27,6 +27,7 @@ pub fn send(client: &HcClient, pane: &Pane, text: &str) -> Done {
     let reply = match client.send_report(text, &pane.id) {
         Ok(r) => r,
         Err(HerdrError::Timeout(_)) => return Done::new("unconfirmed", Some("no answer in time; the text may still arrive")),
+        Err(e) if e.still_starting() => return crate::cards::starting(),
         Err(_) => return Done::new("failed", Some("herdr-core did not take the text")),
     };
     if reply["status"] == "working" {
