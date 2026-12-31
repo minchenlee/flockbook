@@ -600,6 +600,33 @@ final class AppModel {
     func claim(_ id: String) -> Bool { busy.insert(id).inserted }
     func release(_ id: String) { busy.remove(id) }
 
+    /// The sends of each pane, the running one first, then those that wait for it.
+    @ObservationIgnored private var sends: [String: [UUID]] = [:]
+    /// The pane's lock for a send. hc can hold a send for seconds (someone types, or Codex starts a new conversation after
+    /// "/clear"), so the next one waits its turn, in order. A pull or an answer that runs: false at once.
+    func claimForSend(_ id: String) async -> Bool {
+        let mine = UUID()
+        if sends[id] == nil {
+            guard claim(id) else { return false }
+            sends[id] = [mine]
+            return true
+        }
+        sends[id]?.append(mine)
+        let until = ContinuousClock.now + .seconds(30)
+        while ContinuousClock.now < until {
+            if sends[id]?.first == mine, claim(id) { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        sends[id]?.removeAll { $0 == mine }
+        if sends[id]?.isEmpty == true { sends[id] = nil }
+        return false
+    }
+    func releaseSend(_ id: String) {
+        sends[id]?.removeFirst()
+        if sends[id]?.isEmpty == true { sends[id] = nil }
+        release(id)
+    }
+
     static let answerBusy = "Another answer, send or pull of this pane is on its way. Nothing was sent."
     /// Runs `body` holding the pane's lock (the one sends and pulls take), so no other picker keys land in between
     /// (on hc each key may be held a while). Held already: throws, nothing runs.
@@ -640,19 +667,25 @@ final class AppModel {
     /// composer keeps the text out and says so).
     func deliverResult(_ text: String, pane id: String, kind: String?) async -> DeliveryOutcome {
         guard writesEnabled else { return .failed }
-        guard claim(id) else {
-            notice = "A pull of this pane is running. Your message was not sent; it is still in the composer."
+        let seen = store.workspaces.lazy.flatMap(\.tabs).flatMap(\.panes).first { $0.id == id }?.agent
+        let gate = KeyGate.onMac(seen, allowed: { [weak self] in self?.writesEnabled ?? false })
+        let waits = sends[id] != nil
+        guard await claimForSend(id) else {
+            notice = "Another message, answer or pull of this pane is still running. Your message was not sent; it is still in the composer."
             return .failed
         }
-        defer { release(id) }
+        defer { releaseSend(id) }
+        // It waited for another send: the agent it was written for is still there.
+        if waits, HCMapper.address(fromPaneId: id) != nil, let hc = store.hcClient, !(await hc.passes(gate, paneId: id)) {
+            MessageSender.refuse(text, Self.agentChanged)
+            return .failed
+        }
         if let why = await sendRefusal(text, pane: id, kind: kind) {
             MessageSender.refuse(text, why)
             return .failed
         }
         noteSent(id)
         let outcome: DeliveryOutcome
-        let seen = store.workspaces.lazy.flatMap(\.tabs).flatMap(\.panes).first { $0.id == id }?.agent
-        let gate = KeyGate.onMac(seen, allowed: { [weak self] in self?.writesEnabled ?? false })
         if let hc = roomClient(pane: id, kind: kind) {
             // Text a person typed in Claude Code's box is set aside first and put back after (`BoxRoom`).
             let r = await BoxRoom.around(hc: hc, paneId: id, gate: gate, typed: { [weak self] in await self?.typedText($0, pane: id, kind: "claude") }) {

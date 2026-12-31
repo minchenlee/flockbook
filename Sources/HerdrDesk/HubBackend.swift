@@ -38,8 +38,10 @@ import Foundation
         let may: @MainActor @Sendable () -> Bool = { model.writesEnabled && allowed() }
         guard may() else { return .failed }
         // The pane's lock for the whole send: a pull (Mac or phone) never runs in between.
-        guard model.claim(id) else { return .changed }
-        defer { model.release(id) }
+        // Another send that runs: this one waits for it.
+        guard await model.claimForSend(id) else { return .changed }
+        defer { model.releaseSend(id) }
+        guard may() else { return .failed }
         let message = ([text] + images.map(ComposerHandle.quoted)).filter { !$0.isEmpty }.joined(separator: " ")
         // The composer's two checks (`AppModel.sendRefusal`): a screen command alone, and text already in the agent's
         // box. Nothing is sent; the device shows the note and keeps its text.

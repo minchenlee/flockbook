@@ -11,6 +11,7 @@ One short line: what this release is about.
 ### 🔒 Security
 
 ### 🐛 Bug Fixes
+- Mac app: a message sent while the one before is still going out, for example right after Codex's `/clear`, waits its turn. Before, it came back unsent with a note about a pull.
 - Chat (Mac app, Herdr app and phone page, Codex 0.180): a message sent right after a session starts is no longer refused because of Codex's moving dots over the empty box; it waits until Codex is ready. `/clear` is no longer shown as failed.
 - Chat (Herdr app and phone page, Claude Code): you can send a message while something is typed in the agent's terminal. The text there is set aside (Claude Code's Ctrl+S), your message goes alone, and the text comes back. Before, the send was refused, or it hung and could go out joined to that text. When Claude Code already keeps one text aside and has another in its box, nothing is sent and the chat says why. This also works in a wide terminal, where Claude Code draws its companion beside the box.
 - In the Herdr app, a chat on another machine that is slow to answer no longer keeps every other chat on the loading screen. Going to another layout and back shows a chat's messages at once.
