@@ -1545,3 +1545,73 @@ fn codex_resume_requires_the_process_to_hold_the_log() {
     let _second = fs::File::open(other).unwrap();
     assert_eq!(resolve(&me), None, "two held logs are ambiguous");
 }
+
+/// "/clear" in Codex 0.180.0: the same process writes another rollout once the next message is sent. The titles are
+/// hc's, as seen live.
+#[test]
+fn codex_after_clear() {
+    let (_t, home) = tmp();
+    let root = format!("{home}/sessions");
+    let s = Utc::now() - Duration::seconds(600);
+    let write_as = |dt: i64, id: &str, text: &str, by: &str| {
+        let t = s + Duration::seconds(dt);
+        let day = day_folder(&root, local_naive(t).date());
+        fs::create_dir_all(&day).unwrap();
+        let p = format!("{day}/{}", rollout_name(t, id));
+        let msg = |role: &str, text: &str| serde_json::json!({"type":"response_item","payload":{"type":"message","role":role,"content":[{"type":"input_text","text":text}]}});
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":id,"timestamp":iso(t),"cwd":"/w/p","originator":by,"source":"vscode"}});
+        fs::write(&p, format!("{meta}\n{}\n{}\n{}\n", msg("developer", "rules"), msg("user", "<environment_context>"), msg("user", text))).unwrap();
+        p
+    };
+    let write = |dt: i64, id: &str, text: &str| write_as(dt, id, text, "codex-tui");
+    let one = |pid: i32, dt: i64| proc_(pid, 1, s + Duration::seconds(dt), "codex HC_TERMINAL_ID=x");
+    let need = |pid: i32, title: &str| Need { title: title.into(), ..Need::new(&format!("hc:t{pid}"), "codex", "/w/p", vec![pid]) };
+    let new = || resolver(|r| r.codex_dir = root.clone()).with_intervals(0.0, 0.0);
+    let ask = |r: &mut SessionResolver, needs: &[Need], procs: &[Proc]| {
+        let got = r.resolve_with(needs, &set(&[]), &HashMap::new(), Some(procs));
+        needs.iter().map(|n| got.get(&n.pane_id).cloned()).collect::<Vec<_>>()
+    };
+
+    // One Codex: ONE, /clear, TWO. The old chat stays until TWO has a rollout.
+    let (a, mut r) = (vec![one(11, 0)], new());
+    let f1 = write(5, "one", "say ONE");
+    assert_eq!(ask(&mut r, &[need(11, "say ONE | p")], &a), [Some(f1.clone())]);
+    assert_eq!(ask(&mut r, &[need(11, "p")], &a), [Some(f1.clone())], "cleared, nothing sent yet");
+    let f2 = write(100, "two", "say  TWO\nplease");
+    assert_eq!(ask(&mut r, &[need(11, "⠴ say TWO please | p")], &a), [Some(f2.clone())]);
+    assert_eq!(ask(&mut new(), &[need(11, "")], &a), [Some(f2.clone())], "no title: the newest");
+    // The server and a `codex exec` beside it change nothing.
+    write_as(130, "run", "review", "codex_exec");
+    let more = [a.clone(), vec![proc_(70, 1, s, "/x/codex app-server --listen unix://"), proc_(71, 1, s, "codex exec review")]].concat();
+    assert_eq!(ask(&mut new(), &[need(11, "")], &more), [Some(f2.clone())]);
+    // Another Codex, outside Herdr, may have written the newest one: only the title is proof.
+    let out = [a.clone(), vec![one(80, 50)]].concat();
+    assert_eq!(ask(&mut new(), &[need(11, "")], &out), [None]);
+    assert_eq!(ask(&mut new(), &[need(11, "say ONE | p")], &out), [Some(f1.clone())]);
+    let had = Need { had: Some(f1.clone()), ..need(11, "") };
+    assert_eq!(ask(&mut new(), &[had], &out), [Some(f1.clone())], "not sure: the one it had");
+
+    // Two in the folder, and /clear in the older one after the younger one started.
+    let (ab, mut r) = (vec![one(11, 0), one(12, 150)], new());
+    let b1 = write(160, "bee", "hello from B");
+    assert_eq!(ask(&mut r, &[need(11, "say TWO please | p"), need(12, "hello from B | p")], &ab), [Some(f2.clone()), Some(b1.clone())]);
+    let f3 = write(200, "three", "Without tools, explain in about five sentences why the sea is salty");
+    let long = "⠋ Without tools, explain in about five sentence... | p";
+    assert_eq!(ask(&mut r, &[need(11, long), need(12, "hello from B | p")], &ab), [Some(f3.clone()), Some(b1.clone())]);
+    assert_eq!(ask(&mut new(), &[need(11, long), need(12, "hello from B | p")], &ab), [Some(f3.clone()), Some(b1.clone())], "with nothing kept");
+    // Codex renames the thread: its index says so.
+    fs::write(format!("{home}/session_index.jsonl"), "{\"id\":\"three\",\"thread_name\":\"Explain the salty sea\",\"updated_at\":\"x\"}\n").unwrap();
+    assert_eq!(ask(&mut new(), &[need(11, "Explain the salty sea | p"), need(12, "hello from B | p")], &ab), [Some(f3.clone()), Some(b1.clone())]);
+    // Cleared again, nothing sent: it stays, and does not go back to an older one.
+    assert_eq!(ask(&mut r, &[need(11, "p"), need(12, "hello from B | p")], &ab), [Some(f3.clone()), Some(b1.clone())]);
+    // No titles to tell them apart: the younger one's is a doubt, not a guess.
+    assert_eq!(ask(&mut new(), &[need(11, ""), need(12, "")], &ab)[1], None);
+}
+
+#[test]
+fn codex_titles() {
+    let t = |s: &str| codex_thread(s);
+    assert_eq!(t("⠴ Count to sixty | proj").as_deref(), Some("Count to sixty"));
+    assert_eq!(t("a | b | proj").as_deref(), Some("a | b"));
+    assert_eq!((t("proj"), t("⠧ proj"), t("")), (None, None, None));
+}

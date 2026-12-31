@@ -152,6 +152,51 @@ fn a_draft_left_while_codex_works_gets_one_more_enter() {
     assert_eq!(busy("› Is there any way", false).send(), ("failed".into(), 1, vec![]), "another text: no key");
 }
 
+/// hc's answer for a terminal whose program just started: nothing was typed (Codex 0.180.0's first seconds).
+fn starting() -> Value {
+    json!({"error": {"code": -32000, "message": "t1 is still starting: its output has not settled",
+                     "data": {"kind": "unavailable", "hint": "nothing was typed; check hc read t1, then retry"}}})
+}
+
+#[test]
+fn a_session_still_starting_gets_the_text_once_it_is_ready() {
+    // The first `n` tries are refused; `then` changes the terminal at the first one.
+    let run = |n: usize, then: fn(&mut State)| {
+        let tries = std::sync::atomic::AtomicUsize::new(0);
+        let c = Case::new(move |st| {
+            if tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= n {
+                return json!({"turn": 3, "status": "idle", "started": true});
+            }
+            then(st);
+            starting()
+        });
+        c.send()
+    };
+    assert_eq!(run(2, |_| {}), ("sent".into(), 3, vec![]));
+    // While it waits: a text typed in the terminal, or another agent there. Nothing more goes.
+    let typed = |st: &mut State| {
+        st.screens.insert("t1".into(), screen("› mine"));
+    };
+    assert_eq!(run(9, typed), ("box_not_empty".into(), 1, vec![]));
+    let other = |st: &mut State| st.terminals = vec![terminal("t1", &["claude"], Some(1), Some("idle"), None)];
+    assert_eq!(run(9, other), ("changed".into(), 1, vec![]));
+}
+
+#[test]
+fn a_menu_in_place_of_the_box_gets_no_text() {
+    let c = Case::new(|_| json!({"turn": 3, "status": "idle", "started": true}));
+    c.fake.set_screen("t1", "  Switch to gpt-6-luna for lower credit usage?\n\n› 1. Switch\n  2. Keep current model\n\n  enter select · esc back\n");
+    let d = cards::send(&c.pane, &c.hc, TEXT, &[], None, None, None, None);
+    assert_eq!((d.result.as_str(), d.message.as_deref()), ("box_not_empty", Some(cards::MENU_OPEN)));
+    assert!(c.fake.calls("terminal.send").is_empty() && c.fake.keys().is_empty());
+}
+
+#[test]
+fn another_refusal_is_not_tried_again() {
+    let c = Case::new(|_| json!({"error": {"code": -32000, "message": "box is not connected", "data": {"kind": "unavailable"}}}));
+    assert_eq!(c.send(), ("failed".into(), 1, vec![]));
+}
+
 #[test]
 fn a_core_that_does_not_say_is_trusted_as_before() {
     let c = Case::new(|_| json!({"turn": 3, "status": "idle"}));
@@ -177,4 +222,9 @@ fn a_command_that_starts_no_turn_is_sent() {
         st.screens.insert("t1".into(), screen("› /status"));
     };
     assert_eq!(run("/status", left), ("failed".into(), 1, vec![]));
+    // "/clear": a new session, with Codex's moving dots over its empty box.
+    let dots = |st: &mut State| {
+        st.screens.insert("t1".into(), "  ⠈     ⢀     ⠁\n›⠁Ask Codex to do anything⡀   ⠂\n     ⢀    ⠠\n  GPT-6.3 · Context 100% left\n".into());
+    };
+    assert_eq!(run("/clear", dots), ("sent".into(), 1, vec![]));
 }

@@ -20,6 +20,17 @@ pub struct Entry {
     pub path: Option<String>,
     /// Seconds since 1970.
     pub checked: f64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub codex: Option<CodexThread>,
+}
+
+/// The thread a Codex's title named (`None`: no message yet), and since when `path` is not (yet) that thread's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct CodexThread {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub unnamed: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -40,6 +51,8 @@ pub struct Found {
 
 /// A cached path is checked again after this long.
 pub const RECHECK_S: f64 = 30.0;
+/// A new Codex thread (after "/clear") has its log a moment after the message: looked for again after this long.
+const NEW_THREAD_RETRY_S: f64 = 5.0;
 
 #[derive(Debug)]
 pub enum Failure {
@@ -67,10 +80,29 @@ fn pane_process(pane: &Pane) -> Option<&str> {
     pane.agent.as_ref().and_then(|a| a.process.as_deref())
 }
 
+/// The title a Codex pane shows, as the resolver reads it.
+fn thread(pane: &Pane) -> Option<String> {
+    pane.agent.as_ref().and_then(|a| resolver::codex_thread(&a.title))
+}
+
+/// The same agent process, checked lately. A Codex: also the same thread, and its log found (or no longer awaited).
+fn holds(e: &Entry, pane: &Pane, kind: &str, now_s: f64) -> bool {
+    let age = now_s - e.checked;
+    same_process(e, pane, kind)
+        && age < RECHECK_S
+        && e.codex.as_ref().is_none_or(|c| {
+            c.name == thread(pane) && (age < NEW_THREAD_RETRY_S || c.unnamed.is_none_or(|t| now_s - t >= resolver::NEW_THREAD_S))
+        })
+}
+
+fn same_process(e: &Entry, pane: &Pane, kind: &str) -> bool {
+    e.kind == kind && e.pids == pane.process_ids && e.process.as_deref() == pane_process(pane)
+}
+
 /// The cache entry still holds: same agent kind, processes, and resolved child identity, checked lately, and its log is still there.
 pub fn fresh(e: Option<&Entry>, pane: &Pane, kind: &str, now_s: f64) -> bool {
     let Some(e) = e else { return false };
-    if e.kind != kind || e.pids != pane.process_ids || e.process.as_deref() != pane_process(pane) || now_s - e.checked >= RECHECK_S {
+    if !holds(e, pane, kind, now_s) {
         return false;
     }
     e.path.as_ref().is_some_and(|p| Path::new(p).exists())
@@ -190,15 +222,26 @@ fn resolve(ws: &[Workspace], resolver: &mut SessionResolver, cache: &Cache, cach
     let agents = local_agents(ws);
     let needs: Vec<Need> = agents
         .iter()
-        .map(|p| Need::new(&p.id, &p.agent.as_ref().unwrap().kind, &p.cwd, p.process_ids.clone()))
+        .map(|p| {
+            let a = p.agent.as_ref().unwrap();
+            let had = cache.entries.get(&p.terminal_id).filter(|e| !e.pids.is_empty() && same_process(e, p, &a.kind)).and_then(|e| e.path.clone());
+            Need { title: a.title.clone(), had, ..Need::new(&p.id, &a.kind, &p.cwd, p.process_ids.clone()) }
+        })
         .collect();
     let found = resolver.resolve(&needs, &HashSet::new());
     let mut next = Cache { feeds: cache.feeds.clone(), ..Default::default() };
     for p in &agents {
         let k = &p.agent.as_ref().unwrap().kind;
+        let path = latest(absolute(found.get(&p.id), k), k);
+        let codex = (k == "codex").then(|| {
+            let name = thread(p);
+            let was = cache.entries.get(&p.terminal_id).and_then(|e| e.codex.as_ref()).filter(|c| c.name == name);
+            let named = name.as_ref().is_none_or(|t| path.as_ref().is_some_and(|p| resolver.codex_named(p, t)));
+            CodexThread { unnamed: was.map_or(Some(now_s), |c| c.unnamed).filter(|_| !named), name }
+        });
         next.entries.insert(
             p.terminal_id.clone(),
-            Entry { kind: k.clone(), cwd: p.cwd.clone(), pids: p.process_ids.clone(), process: pane_process(p).map(String::from), path: latest(absolute(found.get(&p.id), k), k), checked: now_s },
+            Entry { kind: k.clone(), cwd: p.cwd.clone(), pids: p.process_ids.clone(), process: pane_process(p).map(String::from), path, checked: now_s, codex },
         );
     }
     write_cache(&next, cache_path);
@@ -209,7 +252,7 @@ fn resolve(ws: &[Workspace], resolver: &mut SessionResolver, cache: &Cache, cach
 /// not start a process scan on each call.
 fn settled(e: Option<&Entry>, pane: &Pane, kind: &str, now_s: f64) -> bool {
     let Some(e) = e else { return false };
-    if e.kind != kind || e.pids != pane.process_ids || e.process.as_deref() != pane_process(pane) || now_s - e.checked >= RECHECK_S {
+    if !holds(e, pane, kind, now_s) {
         return false;
     }
     e.path.as_ref().is_none_or(|p| Path::new(p).exists())

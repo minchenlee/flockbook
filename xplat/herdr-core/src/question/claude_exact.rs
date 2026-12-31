@@ -94,7 +94,7 @@ impl Run {
 re!(row_re, r"^(❯ |  )(\d+)\.(?: |$)");
 
 /// Terminal display width of `s`: combining/control scalars = 0, East Asian Wide/Fullwidth/emoji = 2, others = 1.
-pub(crate) fn display_width(s: &str) -> usize {
+pub fn display_width(s: &str) -> usize {
     s.chars().map(char_width).sum()
 }
 

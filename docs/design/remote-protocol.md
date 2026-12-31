@@ -47,6 +47,7 @@ The client sends **intent only**. There is no message that carries raw keys or t
 | `approve` | `pane`, `prompt`, `allow` | Answer the open permission prompt. `prompt` is the id from the last `prompt` push. Needs level `input`. |
 | `answer` | `pane`, `question`, `answers` | Answer the open question. `answers`: one per question, `{picks: [int], other?: string}` (0-based option indexes). Needs level `input`. |
 | `picture` | `pane`, `item`, `index`, `full?` | One picture of a conversation item, sent as `picturePart` pushes. `index`: 0-based in the item's `images`. `full`: the full picture instead of the preview (default false). See 3.4. Any level. |
+| `seen` | `pane` | The chat of this pane's finished agent is on the device's screen: its green check goes, in every window and on every machine (Herdr's own note on the terminal). Only when `welcome` has `seen`. `failed` when it could not be noted. Needs level `input`. |
 | `ping` | – | The hub sends `pong`. |
 | `pushSubscribe` | `endpoint`, `p256dh`, `auth` | Web Push for this device: the browser's `PushSubscription` (keys base64url), made with `pushKey` from `welcome`. One per device: a new one replaces the old. `endpoint` must be https on a known push service (FCM, Apple, Mozilla, Windows); else `badRequest`. `failed` when the hub has no push key. Any level. |
 | `pushUnsubscribe` | `endpoint` | Remove this device's subscription with that endpoint. |
@@ -182,7 +183,7 @@ Rules:
 | `type` | Fields | When |
 |---|---|---|
 | `paired` | `token`, `device` (`{id, name, level}`) | After a good `pair`. The token is shown only here. |
-| `welcome` | `hub` (name), `hubVersion`, `level` (`read` / `input`), `session?` (herdr session name; absent = default), `pushKey?` (the hub's VAPID public key, base64url; absent = no Web Push on this hub), `pushOn?` (with `pushKey`: this device has a subscription; false after the owner removed it on the Mac, so the page drops its own instead of subscribing again) | After a good `hello`. |
+| `welcome` | `hub` (name), `hubVersion`, `level` (`read` / `input`), `session?` (herdr session name; absent = default), `pushKey?` (the hub's VAPID public key, base64url; absent = no Web Push on this hub), `pushOn?` (with `pushKey`: this device has a subscription; false after the owner removed it on the Mac, so the page drops its own instead of subscribing again), `seen?` (true: this hub takes `seen`; absent on an older hub) | After a good `hello`. |
 | `reply` | `re`, `ok`, `error?` {`code`, `message`} | Once per client message. |
 | `snapshot` | `workspaces` | After `welcome`, and on every change of workspaces, tabs, panes or agents. Full list each time (it is small). |
 | `status` | `pane`, `status` | An agent's status changed (cheap update between snapshots). |

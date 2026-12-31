@@ -128,6 +128,21 @@ extension SnapshotRunner {
         let held = await restarted.deliver("N", pane: idle.id, kind: "claude")
         let heldHub = await hub.send(pane: idle.id, text: "O", images: [], agent: idle.agent!, allowed: { true })
         step("r2 P1-3: a send holds the pane's lock while it types, and lets it go after", held && heldHub == .sent && restarted.busy.isEmpty)
+        // A second message while the first is still going out (Codex takes seconds after "/clear"): it waits, in order.
+        typed = []
+        restarted.sendHook = { _, text in
+            if text == "first" { try? await Task.sleep(for: .milliseconds(400)) }
+            typed.append(text)
+            return true
+        }
+        async let one = restarted.deliver("first", pane: idle.id, kind: "claude")
+        try? await Task.sleep(for: .milliseconds(100))
+        async let next = restarted.deliver("second", pane: idle.id, kind: "claude")
+        try? await Task.sleep(for: .milliseconds(100))
+        let phone = await hub.send(pane: idle.id, text: "third", images: [], agent: idle.agent!, allowed: { true })
+        let both = await (one, next)
+        step("a send while another runs waits for it, in order (\(typed), \(phone))",
+             both == (true, true) && phone == .sent && typed == ["first", "second", "third"] && restarted.busy.isEmpty)
         print("snapshot-queued: \(failures == 0 ? "PASS" : "FAIL x\(failures)"), written to \(dir)")
         exit(failures == 0 ? 0 : 1)
     }

@@ -8,7 +8,7 @@
 //! 2. A log file that the agent's process tree holds open. Exactly one, or none.
 //! 3. Grok Build only: the session `active_sessions.json` lists for the agent's pid.
 //! 4. Codex only: the rollout whose `session_meta` cwd is the pane's cwd and that started at or after the agent.
-//!    Exactly one unclaimed match, or none.
+//!    One of them: see [`SessionResolver::codex_pick`] ("/clear" starts another rollout in the same process).
 //!
 //! Steps 2 to 4 (and Claude's `<pid>.json`, pi's session folders, agy's presence lock) need only the agent's pid,
 //! cwd and kind: any host that gives pids resolves the same way, with [`PidsOnly`] as its locator.
@@ -66,13 +66,39 @@ pub struct Need {
     /// Process ids to start from (foreground first), when the host gives them (herdr's hc panes). Empty: the
     /// resolver's [`PaneLocator`] finds the agent (herdr's TUI panes, by `HERDR_PANE_ID`).
     pub pids: Vec<i32>,
+    /// The terminal's title: Codex names its current thread there ([`codex_thread`]). Empty: not known.
+    pub title: String,
+    /// The log this same agent process had before, when the caller kept it. A Codex keeps it while no other is sure.
+    pub had: Option<String>,
 }
 
 impl Need {
     pub fn new(pane_id: &str, kind: &str, cwd: &str, pids: Vec<i32>) -> Need {
-        Need { pane_id: pane_id.into(), kind: kind.into(), cwd: cwd.into(), pids }
+        Need { pane_id: pane_id.into(), kind: kind.into(), cwd: cwd.into(), pids, title: String::new(), had: None }
+    }
+
+    /// Codex: the thread its title names.
+    fn thread(&self) -> Option<String> {
+        if self.kind == "codex" { codex_thread(&self.title) } else { None }
     }
 }
+
+/// Another Codex in the same folder: its start, and the thread its title names.
+struct Rival {
+    start: Date,
+    thread: Option<String>,
+}
+
+/// What tells the logs of agents in one folder apart. `had`: Codex: the rollout this process had before. `strangers`:
+/// whether a Codex that is no need may run in the folder.
+struct Others<'a> {
+    rivals: &'a [Rival],
+    had: Option<&'a str>,
+    strangers: &'a dyn Fn() -> bool,
+}
+
+/// A thread its title names has its rollout a moment after the message: looked for every `retry` seconds this long.
+pub const NEW_THREAD_S: f64 = 60.0;
 
 /// A Claude pane whose herdr session is not shown: `teammate` is herdr's session, `lead` the log shown instead.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -183,6 +209,9 @@ struct Entry {
     stamp_pid: Option<i32>,
     stamp_dir: String,
     need_pids: Vec<i32>,
+    /// Codex: the thread the title named, and since when `path` is not (yet) that thread's.
+    thread: Option<String>,
+    unnamed: Option<Instant>,
 }
 
 /// `mate` None: undecided. `fin`: decided, or undecided after `verdict_cap` bytes; read again only if it shrinks.
@@ -461,8 +490,9 @@ impl SessionResolver {
             .filter(|n| match self.cache.get(&n.pane_id) {
                 None => true,
                 Some(e) => {
-                    let wait = if e.path.is_none() || self.waits_for_log(e) { self.retry } else { self.recheck };
-                    now.duration_since(e.checked).as_secs_f64() >= wait || self.pid_file_changed(e) || e.need_pids != n.pids
+                    let new = e.unnamed.is_some_and(|t| now.duration_since(t).as_secs_f64() < NEW_THREAD_S);
+                    let wait = if e.path.is_none() || new || self.waits_for_log(e) { self.retry } else { self.recheck };
+                    now.duration_since(e.checked).as_secs_f64() >= wait || self.pid_file_changed(e) || e.need_pids != n.pids || e.thread != n.thread()
                 }
             })
             .collect();
@@ -526,6 +556,7 @@ impl SessionResolver {
             for (n, agent) in ordered {
                 // agy: /new or /resume swaps the presence lock in the same process, so every recheck reads it again.
                 // omp swaps the log it keeps open the same way; with none open, its last one stays.
+                // Codex: "/clear" starts another rollout in the same process (`codex_pick`); its last one stays too.
                 if let Some(old) = self.cache.get(&n.pane_id) {
                     if let Some(path) = &old.path {
                         let swapped = || {
@@ -536,6 +567,7 @@ impl SessionResolver {
                             && old.pid == agent.as_ref().map(|a| a.pid)
                             && !self.pid_file_changed(old)
                             && n.kind != "agy"
+                            && n.kind != "codex"
                             && (!pi_like(&n.kind) || Path::new(path).exists())
                             && !self.waits_for_log(old)
                             && !(n.kind == "omp" && swapped())
@@ -561,25 +593,48 @@ impl SessionResolver {
                     }
                 }
                 let mine = pi_starts.iter().find(|(pane, _, _)| pane == &n.pane_id).map(|(_, d, _)| d);
-                let rivals: Vec<Date> = if n.kind == "codex" {
+                let rivals: Vec<Rival> = if n.kind == "codex" {
                     let cwd = standardize_path(&n.cwd);
-                    codex_starts.iter().filter(|(pane, c, _, _)| pane != &n.pane_id && c == &cwd).map(|(_, _, s, _)| *s).collect()
+                    let thread = |pane: &str| needs.iter().find(|n| n.pane_id == pane).and_then(Need::thread);
+                    codex_starts
+                        .iter()
+                        .filter(|(pane, c, _, _)| pane != &n.pane_id && c == &cwd)
+                        .map(|(pane, _, s, _)| Rival { start: *s, thread: thread(pane) })
+                        .collect()
                 } else {
-                    pi_starts.iter().filter(|(pane, d, _)| pane != &n.pane_id && Some(d) == mine).map(|(_, _, s)| *s).collect()
+                    pi_starts
+                        .iter()
+                        .filter(|(pane, d, _)| pane != &n.pane_id && Some(d) == mine)
+                        .map(|(_, _, s)| Rival { start: *s, thread: None })
+                        .collect()
                 };
-                let found = agent.as_ref().map(|a| self.find(n, a, procs, &taken, claimed_cwd, &rivals));
+                // Codex: the rollout this same process had.
+                let pid = agent.as_ref().map(|a| a.pid);
+                let had = self.cache.get(&n.pane_id).filter(|e| pid.is_some() && e.pid == pid).and_then(|e| e.path.clone());
+                let had = had.or_else(|| n.had.clone()).filter(|_| n.kind == "codex");
+                let strangers = || self.codex_strangers(n, needs, procs, &agent_of);
+                let mut found = agent.as_ref().map(|a| self.find(n, a, procs, &taken, claimed_cwd, &Others { rivals: &rivals, had: had.as_deref(), strangers: &strangers }));
+                if let Some(f) = found.as_mut().filter(|f| f.0.is_none()) {
+                    f.0 = had.filter(|p| !is_claimed_in_cwd(p, &taken, &n.cwd, claimed_cwd) && Path::new(p).exists());
+                }
+                let thread = n.thread();
+                let path = found.as_ref().and_then(|f| f.0.clone());
+                let named = thread.as_ref().is_none_or(|t| path.as_ref().is_some_and(|p| self.codex_named(p, t)));
+                let since = self.cache.get(&n.pane_id).filter(|e| e.thread == thread).map_or(Some(now), |e| e.unnamed);
                 let claude_hc = !n.pids.is_empty() && n.kind == "claude";
                 // Unresolved: watch the agent's own file, where a new session id would most likely appear.
                 let stamp_pid = found.as_ref().and_then(|f| f.1).or(agent.as_ref().map(|a| a.pid));
                 let stamp_dir = self.claude_sessions_dir(agent.as_ref());
                 let entry = Entry {
                     pid: agent.as_ref().map(|a| a.pid),
-                    path: found.and_then(|f| f.0),
+                    path,
                     checked: now,
                     stamp: if claude_hc { Some(stamp_pid.and_then(|p| self.pid_file_stamp(p, &stamp_dir))) } else { None },
                     stamp_pid: if claude_hc { stamp_pid } else { None },
                     stamp_dir,
                     need_pids: n.pids.clone(),
+                    unnamed: since.filter(|_| !named),
+                    thread,
                 };
                 self.cache.insert(n.pane_id.clone(), entry);
             }
@@ -637,7 +692,7 @@ impl SessionResolver {
         procs: &[Proc],
         claimed: &HashSet<String>,
         claimed_cwd: &HashMap<String, String>,
-        rivals: &[Date],
+        others: &Others,
     ) -> (Option<String>, Option<i32>) {
         if !n.pids.is_empty() && n.kind == "claude" {
             // hc: Claude's own pid file names the session id
@@ -696,7 +751,8 @@ impl SessionResolver {
                     files.push((path, DateTime::<Utc>::from(m), head));
                 }
             }
-            return (pi_pick(&files, &n.cwd, agent.start, rivals, |p| is_claimed(p, claimed)), None);
+            let rivals: Vec<Date> = others.rivals.iter().map(|r| r.start).collect();
+            return (pi_pick(&files, &n.cwd, agent.start, &rivals, |p| is_claimed(p, claimed)), None);
         }
         if n.kind != "codex" {
             return (None, None);
@@ -709,16 +765,129 @@ impl SessionResolver {
             return (path.filter(|p| !is_claimed_in_cwd(p, claimed, &n.cwd, claimed_cwd)), None);
         }
         // Every candidate's session_meta cwd is `n.cwd`: a claim by a pane elsewhere is a wrong report, not a rival.
-        let c: Vec<String> = codex_before_rivals(codex_candidates(&self.codex_dir, &n.cwd, agent.start, Utc::now()), agent.start, rivals)
+        let exec = words(agent).iter().take(8).any(|w| *w == "exec" || *w == "e");
+        let c: Vec<String> = codex_candidates(&self.codex_dir, &n.cwd, agent.start, Utc::now())
             .into_iter()
-            .filter(|p| !is_claimed_in_cwd(p, claimed, &n.cwd, claimed_cwd))
+            .filter(|p| !is_claimed_in_cwd(p, claimed, &n.cwd, claimed_cwd) && (exec || !codex_exec_rollout(p)))
             .collect();
-        if c.len() == 1 {
-            (c.into_iter().next(), None)
-        } else {
-            (None, None)
-        }
+        (self.codex_pick(c, n.thread(), agent.start, others), None)
     }
+
+    /// The rollout of a Codex among `c`, the ones in its folder since it started. "/clear" starts another in the same
+    /// process, once the next message is sent; nothing in it names the process.
+    /// 1. The one its title names.
+    /// 2. Without those another Codex's title names, or that started after a later one did: the only one; or the newest,
+    ///    when no other Codex in the folder can have written it.
+    ///
+    /// None when it cannot tell: an old chat, or an empty one, is better than another agent's.
+    fn codex_pick(&self, c: Vec<String>, thread: Option<String>, start: Date, others: &Others) -> Option<String> {
+        let Others { rivals, had, strangers } = *others;
+        let newest = |c: Vec<String>| c.into_iter().max_by_key(|p| (codex_meta(p).map(|m| m.1), p.clone()));
+        // Asked once, and only when it matters (it lists open files).
+        let mut other = None;
+        let mut strangers = || *other.get_or_insert_with(strangers);
+        if let Some(t) = thread.as_ref().filter(|t| !rivals.iter().any(|r| r.thread.as_ref() == Some(t))) {
+            let named: Vec<String> = c.iter().filter(|p| self.codex_named(p, t)).cloned().collect();
+            if named.len() == 1 || (!named.is_empty() && rivals.is_empty() && !strangers()) {
+                return newest(named);
+            }
+        }
+        let theirs = |p: &String| rivals.iter().filter_map(|r| r.thread.as_ref()).any(|t| Some(t) != thread.as_ref() && self.codex_named(p, t));
+        let starts: Vec<Date> = rivals.iter().map(|r| r.start).collect();
+        let mine = codex_before_rivals(c.iter().filter(|p| !theirs(p)).cloned().collect(), start, &starts);
+        let first = rivals.iter().all(|r| r.start > start);
+        // One it had from its title, after a later one started, is not given up for an older one.
+        let kept = had.filter(|h| c.iter().any(|p| p == h) && !theirs(&h.to_string())).map(String::from);
+        let pick = match mine.len() {
+            0 => None,
+            1 if had.is_none_or(|h| h == mine[0]) => newest(mine),
+            _ if first && !strangers() => newest(mine),
+            _ => None,
+        };
+        newest(pick.into_iter().chain(kept).collect())
+    }
+
+    /// Whether the rollout is of the thread a title names: its name in Codex's own index, or its first message (Codex
+    /// renames a thread a moment later). A long name ends in "..." in the title.
+    pub fn codex_named(&self, rollout: &str, thread: &str) -> bool {
+        let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let want = flat(thread);
+        let is = |name: &str| match want.strip_suffix("...").or(want.strip_suffix('…')) {
+            Some(head) => flat(name).starts_with(head.trim_end()),
+            None => flat(name) == want,
+        };
+        let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(String::from);
+        let lines = |d: Vec<u8>| -> Vec<Value> { d.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).collect() };
+        // rollout-2026-12-31T07-29-07-<id>.jsonl
+        let id: String = last_path_component(rollout).trim_end_matches(".jsonl").chars().skip(28).collect();
+        let index = Path::new(&self.codex_dir).with_file_name("session_index.jsonl");
+        let names = read_tail(&index, 1 << 20).map(lines).unwrap_or_default();
+        if names.iter().any(|v| text(v, "id").as_deref() == Some(&id) && text(v, "thread_name").is_some_and(|n| is(&n))) {
+            return true;
+        }
+        lines(read_prefix(rollout, 1 << 20).unwrap_or_default())
+            .iter()
+            .filter(|v| text(v, "type").as_deref() == Some("response_item"))
+            .filter_map(|v| v.get("payload"))
+            .filter(|p| text(p, "type").as_deref() == Some("message"))
+            .take_while(|p| text(p, "role").as_deref() != Some("assistant"))
+            .filter(|p| text(p, "role").as_deref() == Some("user"))
+            .filter_map(|p| p.get("content").and_then(Value::as_array))
+            .any(|c| c.iter().any(|c| text(c, "text").is_some_and(|t| is(&t))))
+    }
+
+    /// A Codex terminal that is none of `needs` (outside Herdr, or one with a log already) may run in `n`'s folder:
+    /// its open files name its folder; one that does not say counts.
+    fn codex_strangers(&self, n: &Need, needs: &[Need], procs: &[Proc], agent_of: &dyn Fn(&Need) -> Option<Proc>) -> bool {
+        let mut known: HashSet<i32> = needs.iter().filter(|n| n.kind == "codex").filter_map(agent_of).flat_map(|a| subtree(a.pid, procs)).collect();
+        // And what they run under (`node …/codex`).
+        while let Some(up) = procs.iter().find(|p| known.contains(&p.pid) && p.ppid > 1 && !known.contains(&p.ppid)) {
+            known.insert(up.ppid);
+        }
+        let cwd = standardize_path(&n.cwd);
+        procs.iter().filter(|p| !known.contains(&p.pid) && runs(p, "codex") && !codex_serves(p)).any(|p| {
+            // `node …/codex` waits on the real one below it, in the same folder: one look is enough.
+            let open = (self.open_files)(&[p.pid]);
+            open.is_empty() || open.iter().any(|f| standardize_path(f) == cwd)
+        })
+    }
+}
+
+/// The thread a Codex title names: "⠴ Count to sixty in words | folder". Only the folder: none (no message yet).
+pub fn codex_thread(title: &str) -> Option<String> {
+    let t = title.trim().trim_start_matches(|c: char| ('\u{2800}'..='\u{28ff}').contains(&c));
+    let (thread, _) = t.rsplit_once(" | ")?;
+    Some(thread.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+fn words(p: &Proc) -> Vec<&str> {
+    if p.argv.is_empty() { p.line.split(' ').filter(|w| !w.is_empty()).collect() } else { p.argv.iter().map(String::as_str).collect() }
+}
+
+/// A Codex process that is no terminal of a person: its server, or a run without one.
+fn codex_serves(p: &Proc) -> bool {
+    let w = words(p);
+    let sub = w.iter().take(2).position(|w| last_path_component(w).starts_with("codex")).and_then(|i| w.get(i + 1));
+    sub.is_some_and(|s| ["app-server", "exec", "e", "mcp-server", "mcp"].contains(s))
+}
+
+/// `codex exec` writes its rollout beside the terminals' ones (`originator` "codex_exec", `source` "exec").
+fn codex_exec_rollout(path: &str) -> bool {
+    let Some(data) = read_prefix(path, 1 << 20) else { return false };
+    let Ok(v) = serde_json::from_slice::<Value>(data.split(|b| *b == b'\n').next().unwrap_or(&[])) else { return false };
+    let is = |k: &str, f: &dyn Fn(&str) -> bool| v["payload"][k].as_str().is_some_and(f);
+    is("originator", &|o| o.contains("exec")) || is("source", &|s| s == "exec")
+}
+
+/// The last `n` bytes of a file.
+fn read_tail(path: &Path, n: u64) -> Option<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let size = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(size.saturating_sub(n))).ok()?;
+    let mut out = vec![];
+    f.read_to_end(&mut out).ok()?;
+    Some(out)
 }
 
 // MARK: - Teammate verdicts

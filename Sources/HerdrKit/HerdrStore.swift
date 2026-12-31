@@ -234,7 +234,7 @@ public final class HerdrStore {
         let panes = raw.flatMap(\.tabs).flatMap(\.panes)
         let needs = panes.compactMap { p in
             p.agent.flatMap { $0.sessionId == nil ? SessionResolver.Need(paneId: p.id, kind: $0.kind, cwd: p.cwd, pids: p.processIds,
-                                                              process: $0.process) : nil }
+                                                              process: $0.process, title: $0.title) : nil }
         }
         if needs.isEmpty, resolved.isEmpty, Self.leadAsks(raw, found: [:]).isEmpty, swaps.isEmpty, leads.isEmpty { return }
         let claimed = Set(panes.compactMap { $0.agent?.sessionId })

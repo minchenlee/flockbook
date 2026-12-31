@@ -38,8 +38,10 @@ import Foundation
         let may: @MainActor @Sendable () -> Bool = { model.writesEnabled && allowed() }
         guard may() else { return .failed }
         // The pane's lock for the whole send: a pull (Mac or phone) never runs in between.
-        guard model.claim(id) else { return .changed }
-        defer { model.release(id) }
+        // Another send that runs: this one waits for it.
+        guard await model.claimForSend(id) else { return .changed }
+        defer { model.releaseSend(id) }
+        guard may() else { return .failed }
         let message = ([text] + images.map(ComposerHandle.quoted)).filter { !$0.isEmpty }.joined(separator: " ")
         // The composer's two checks (`AppModel.sendRefusal`): a screen command alone, and text already in the agent's
         // box. Nothing is sent; the device shows the note and keeps its text.
@@ -57,8 +59,22 @@ import Foundation
             // hc types the whole message in one `terminal.send`: files go first (another machine: a call each), then
             // the gate once, right before the text. Unconfirmed (no answer in time) counts as sent: the core may still
             // type it, so a retry could send it twice.
-            return await hc.sendFromDevice(text: message, to: id, files: HCClient.localFiles(in: message, under: PasteImages.directory.path),
-                                           gate: KeyGate(agent: agent, allowed: may))
+            let files = HCClient.localFiles(in: message, under: PasteImages.directory.path), gate = KeyGate(agent: agent, allowed: may)
+            guard model.roomClient(pane: id, kind: agent.kind) != nil else {
+                return await hc.sendFromDevice(text: message, to: id, files: files, gate: gate)
+            }
+            // Text in Claude Code's box is set aside first (`BoxRoom`). That takes a few seconds: a prompt may have
+            // opened meanwhile, so the pane is asked again.
+            let r = await BoxRoom.around(hc: hc, paneId: id, gate: gate, typed: { await model.typedText($0, pane: id, kind: "claude") }) {
+                guard await hc.readyForText(paneId: id, agent: agent) else { return nil }
+                return await hc.deliverFromDevice(text: message, to: id, files: files, gate: gate)
+            }
+            return switch r {
+            case .went(.failed): .failed
+            case .went: .sent
+            case .refused(let why): .refused(why)
+            case .changed: .changed
+            }
         }
         return await MessageSender.send(message, to: id, client: store.client, kind: agent.kind,
                                         gate: KeyGate(agent: agent, allowed: may)) ? .sent : .failed
@@ -80,6 +96,11 @@ import Foundation
         await store.refresh()
         if let p = pane(id) { await model.checkPrompt(for: p) }
         return true
+    }
+
+    func seen(pane id: String) async -> Bool {
+        guard writesEnabled, let hc = store.hcClient, HCMapper.address(fromPaneId: id) != nil else { return false }
+        return (try? await hc.markSeen(paneId: id)) != nil
     }
 
     func queuedLog(session: String) -> ClaudeQueueLog { store.queuedInLog(for: session) }

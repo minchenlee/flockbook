@@ -175,3 +175,80 @@ import Foundation
     check(got["hc:t1"] == nil, "codex open rival: the earlier Codex does not take it (\(got["hc:t1"] ?? "none"))")
     check(got["hc:t3"] == c, "codex open rival: the later Codex gets its own rollout")
 }
+
+/// "/clear" in Codex 0.180.0: the same process writes another rollout once the next message is sent. The titles are
+/// hc's, as seen live. Twin of herdr-core's `codex_after_clear`.
+@MainActor func checksCodexAfterClear() async throws {
+    typealias R = SessionResolver
+    check(R.codexThread("⠴ Count to sixty | proj") == "Count to sixty" && R.codexThread("a | b | proj") == "a | b"
+          && R.codexThread("proj") == nil && R.codexThread("⠧ proj") == nil && R.codexThread("") == nil, "codex title: its thread")
+
+    let home = NSTemporaryDirectory() + "hkcc-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let root = home + "/sessions"
+    let s = Date().addingTimeInterval(-600)
+    let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
+    let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    func write(_ dt: TimeInterval, _ id: String, _ text: String, by: String = "codex-tui") throws -> String {
+        let t = s.addingTimeInterval(dt)
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: t)
+        let day = String(format: "%@/%04d/%02d/%02d", root, c.year!, c.month!, c.day!)
+        try FileManager.default.createDirectory(atPath: day, withIntermediateDirectories: true)
+        let p = "\(day)/rollout-\(f.string(from: t))-\(id).jsonl"
+        func msg(_ role: String, _ text: String) -> [String: Any] {
+            ["type": "response_item", "payload": ["type": "message", "role": role, "content": [["type": "input_text", "text": text]]] as [String: Any]]
+        }
+        let meta: [String: Any] = ["type": "session_meta", "payload": ["id": id, "timestamp": iso.string(from: t), "cwd": "/w/p", "originator": by, "source": "vscode"]]
+        var out = Data()
+        for l in [meta, msg("developer", "rules"), msg("user", "<environment_context>"), msg("user", text)] {
+            out += try JSONSerialization.data(withJSONObject: l) + Data("\n".utf8)
+        }
+        FileManager.default.createFile(atPath: p, contents: out)
+        return p
+    }
+    func one(_ pid: Int32, _ dt: TimeInterval) -> R.Proc { R.Proc(pid: pid, ppid: 1, start: s.addingTimeInterval(dt), line: "codex HC_TERMINAL_ID=x") }
+    func need(_ pid: Int32, _ title: String) -> R.Need { R.Need(paneId: "hc:t\(pid)", kind: "codex", cwd: "/w/p", pids: [pid], title: title) }
+    func new() -> R { R(socketPath: "/nonexistent", codexDir: root, retry: 0, recheck: 0, openFiles: { _ in [] }) }
+    func ask(_ r: R, _ needs: [R.Need], _ procs: [R.Proc]) async -> [String?] {
+        let got = await r.resolve(needs, claimed: [], procs: procs)
+        return needs.map { got[$0.paneId] }
+    }
+
+    let a = [one(11, 0)], r = new()
+    let f1 = try write(5, "one", "say ONE")
+    var got = await ask(r, [need(11, "say ONE | p")], a)
+    check(got == [f1], "codex clear: its first chat")
+    got = await ask(r, [need(11, "p")], a)
+    check(got == [f1], "codex clear: cleared, nothing sent yet: the old chat stays")
+    let f2 = try write(100, "two", "say  TWO\nplease")
+    got = await ask(r, [need(11, "⠴ say TWO please | p")], a)
+    check(got == [f2], "codex clear: the new chat (\(got))")
+    got = await ask(new(), [need(11, "")], a)
+    check(got == [f2], "codex clear: no title: the newest")
+    _ = try write(130, "run", "review", by: "codex_exec")
+    let more = a + [R.Proc(pid: 70, ppid: 1, start: s, line: "/x/codex app-server --listen unix://"), R.Proc(pid: 71, ppid: 1, start: s, line: "codex exec review")]
+    got = await ask(new(), [need(11, "")], more)
+    check(got == [f2], "codex clear: its server and a codex exec change nothing (\(got))")
+    got = await ask(new(), [need(11, "")], a + [one(80, 50)])
+    check(got == [nil], "codex clear: a Codex outside may have written the newest one: none")
+    got = await ask(new(), [need(11, "say ONE | p")], a + [one(80, 50)])
+    check(got == [f1], "codex clear: the title is proof")
+
+    let ab = [one(11, 0), one(12, 150)], r2 = new()
+    let b1 = try write(160, "bee", "hello from B")
+    got = await ask(r2, [need(11, "say TWO please | p"), need(12, "hello from B | p")], ab)
+    check(got == [f2, b1], "codex clear: two in the folder (\(got))")
+    let f3 = try write(200, "three", "Without tools, explain in about five sentences why the sea is salty")
+    let long = "⠋ Without tools, explain in about five sentence... | p"
+    got = await ask(r2, [need(11, long), need(12, "hello from B | p")], ab)
+    check(got == [f3, b1], "codex clear: /clear in the older of two (\(got))")
+    got = await ask(new(), [need(11, long), need(12, "hello from B | p")], ab)
+    check(got == [f3, b1], "codex clear: the same with nothing kept")
+    try Data(#"{"id":"three","thread_name":"Explain the salty sea","updated_at":"x"}"#.utf8).write(to: URL(fileURLWithPath: home + "/session_index.jsonl"))
+    got = await ask(new(), [need(11, "Explain the salty sea | p"), need(12, "hello from B | p")], ab)
+    check(got == [f3, b1], "codex clear: a renamed thread (\(got))")
+    got = await ask(r2, [need(11, "p"), need(12, "hello from B | p")], ab)
+    check(got == [f3, b1], "codex clear: cleared again: not back to an older chat (\(got))")
+    got = await ask(new(), [need(11, ""), need(12, "")], ab)
+    check(got[1] == nil, "codex clear: no titles: a doubt, not a guess")
+}

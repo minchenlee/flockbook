@@ -446,7 +446,7 @@ public enum QueuePull {
     static func shows(_ text: String, screen: String) -> Bool {
         guard !text.isEmpty, let width = textWidth(screen, agent: "claude", paneWidth: nil) else { return false }
         let shown = screen.components(separatedBy: "\n")
-        guard let rule = shown.lastIndex(where: isRule) else { return false }
+        guard let rule = claudeRules(shown).last?.line else { return false }
         // Under the box: the bottom rule and the lines below it; over it: the top rule and one more line.
         let room = min(shown.count, visibleRows) - (shown.count - rule) - 2
         let lines = text.components(separatedBy: "\n")
@@ -483,8 +483,7 @@ public enum QueuePull {
     /// (both seen live: Claude Code 2.1, Codex 0.163).
     static func textWidth(_ screen: String, agent: String, paneWidth: Int?) -> Int? {
         if agent == "claude" {
-            let lines = screen.components(separatedBy: "\n")
-            return lines.last(where: isRule).map { $0.trimmingCharacters(in: .whitespaces).count - 4 }
+            return claudeRules(screen.components(separatedBy: "\n")).last.map { $0.width - 4 }
         }
         return paneWidth.map { $0 - 3 }
     }
@@ -492,6 +491,52 @@ public enum QueuePull {
     static func isRule(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)
         return t.count >= 10 && t.allSatisfy { $0 == "─" }
+    }
+
+    /// The rules of Claude Code's box: line, width, and whether its companion stands beside it. In a wide terminal
+    /// (seen live at 120 and 200 columns, 2.1.358) the rules end before the right edge and the companion is drawn there,
+    /// on up to three rows of the box. Such a rule counts only when another one is as wide (a heading can start the same
+    /// way). Rust: `claude_rules`.
+    static func claudeRules(_ lines: [String]) -> [(line: Int, width: Int, beside: Bool)] {
+        var all: [(line: Int, width: Int, beside: Bool)] = []
+        for (i, l) in lines.enumerated() {
+            if isRule(l) { all.append((i, l.trimmingCharacters(in: .whitespaces).count, false)); continue }
+            let run = l.prefix { $0 == "─" }
+            if run.count >= 10, run.endIndex < l.endIndex, l[run.endIndex] == " " { all.append((i, run.count, true)) }
+        }
+        return all.filter { r in !r.beside || all.contains { $0.line != r.line && $0.width == r.width } }
+    }
+
+    /// Claude Code's box on the screen, without the companion beside it: the rows between its rules, over it and under
+    /// it. Rust: `claude_frame`.
+    static func claudeFrame(_ lines: [String]) -> (inside: [String], over: [String], under: [String])? {
+        let rules = claudeRules(lines)
+        guard rules.count >= 2 else { return nil }
+        let (top, bottom) = (rules[rules.count - 2], rules[rules.count - 1])
+        func part(_ r: Range<Int>) -> [String] {
+            top.beside || bottom.beside ? lines[r].map { cut($0, bottom.width) } : Array(lines[r])
+        }
+        return (part((top.line + 1)..<bottom.line), part(0..<top.line), part((bottom.line + 1)..<lines.count))
+    }
+
+    /// The first `width` columns of a row, without the spaces at the end.
+    private static func cut(_ line: String, _ width: Int) -> String {
+        var out = String.UnicodeScalarView(), at = 0
+        for c in line.unicodeScalars {
+            at += QuestionAdapter.displayWidth(String(c))
+            if at > width { break }
+            out.append(c)
+        }
+        while out.last == " " { out.removeLast() }
+        return String(out)
+    }
+
+    /// Codex 0.180.0 draws moving dots (braille) over its empty box, and on the rows beside it, for the first seconds of
+    /// a session: each stands in place of a space. Rust: `without_dots`.
+    static func withoutDots(_ screen: String) -> String {
+        var out = String.UnicodeScalarView()
+        for c in screen.unicodeScalars { out.append((0x2800...0x28FF).contains(c.value) ? " " : c) }
+        return String(out)
     }
 
     /// The input box's placeholder when the queue is open.
@@ -509,11 +554,9 @@ public enum QueuePull {
     /// Claude Code's input box rows as the screen has them: only the box's two-column margin is taken off (the prompt
     /// mark and its space on the first row, two columns on the others), nothing trimmed or replaced.
     static func rawBox(_ screen: String) -> [String] {
-        let lines = screen.components(separatedBy: "\n")
-        let rules = lines.indices.filter { isRule(lines[$0]) }
-        guard rules.count >= 2 else { return [] }
+        guard let frame = claudeFrame(screen.components(separatedBy: "\n")) else { return [] }
         let margin: Set<Character> = [" ", "\u{a0}"]
-        return lines[(rules[rules.count - 2] + 1)..<rules[rules.count - 1]].enumerated().map { i, l in
+        return frame.inside.enumerated().map { i, l in
             if i == 0 { return l.first == "❯" ? String(l.dropFirst(2)) : l }
             return l.prefix(2).count == 2 && l.prefix(2).allSatisfy(margin.contains) ? String(l.dropFirst(2)) : l
         }
@@ -521,10 +564,7 @@ public enum QueuePull {
 
     /// Claude Code: the rows between the last two rule lines; the first starts with "❯ ".
     static func claudeBox(_ lines: [String]) -> [String] {
-        let rules = lines.indices.filter { isRule(lines[$0]) }
-        guard rules.count >= 2 else { return [] }
-        let (a, b) = (rules[rules.count - 2], rules[rules.count - 1])
-        return rows(Array(lines[(a + 1)..<b]), mark: "❯")
+        claudeFrame(lines).map { rows($0.inside, mark: "❯") } ?? []
     }
 
     /// Codex: the last row that starts with "› ", and the rows under it down to the footer (the line with the model's
@@ -566,7 +606,7 @@ public enum AgentBox {
     /// screen's text has no dim: a suggestion counts as text here, and the terminal's paint tells the two apart
     /// (`suggestionInPaint`).
     public static func hasText(kind: String, screen: String) -> Bool? {
-        let lines = screen.components(separatedBy: "\n")
+        let lines = (kind == "codex" ? QueuePull.withoutDots(screen) : screen).components(separatedBy: "\n")
         func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).isEmpty }
         var rows: [String]
         switch kind {
@@ -607,12 +647,42 @@ public enum AgentBox {
         return rows.contains { !blank($0) }
     }
 
+    /// The note for a send while Codex shows a menu.
+    public static let menuOpen = "Codex shows a menu in the terminal. Answer it there first. Nothing was sent."
+
+    /// Codex shows a menu in place of its box (near the usage limit: "Switch to …?", "enter select · esc back"): a message
+    /// and its Enter would pick from it. The marked row is a numbered option, another option stands near it, and "esc" is
+    /// named below. Rust: `codex_menu`.
+    public static func codexMenu(_ screen: String) -> Bool {
+        let lines = QueuePull.withoutDots(screen).components(separatedBy: "\n")
+        func option(_ s: Substring) -> Bool {
+            let t = s.drop { $0 == " " }
+            let n = t.prefix { $0.isASCII && $0.isNumber }
+            return !n.isEmpty && t.dropFirst(n.count).hasPrefix(". ") && t.count > n.count + 2
+        }
+        func near(_ l: String) -> Bool { l.hasPrefix("  ") && option(l[...]) }
+        guard let i = lines.lastIndex(where: { $0.hasPrefix("› ") }), option(lines[i].dropFirst(2)) else { return false }
+        let under = lines[(i + 1)...]
+        return (lines[max(0, i - 6)..<i].contains(where: near) || under.prefix(6).contains(where: near))
+            && under.contains { l in l.split { !$0.isLetter && !$0.isNumber }.contains("esc") }
+    }
+
+    /// Claude Code's box is in shell mode ("! " in place of "❯ "): a message typed there would run as a command. Rust:
+    /// `claude_shell`.
+    public static func claudeShell(_ screen: String) -> Bool { ruled(screen.components(separatedBy: "\n"), mark: "!") != nil }
+
     /// The rows between the last two rule lines, the first starting with `mark` (taken off with its space); another
     /// first row (a dialog, a menu): nil.
     private static func ruled(_ lines: [String], mark: Character?) -> [String]? {
-        let rules = lines.indices.filter { QueuePull.isRule(lines[$0]) }
-        guard rules.count >= 2 else { return nil }
-        let inside = Array(lines[(rules[rules.count - 2] + 1)..<rules[rules.count - 1]])
+        let inside: [String]
+        if mark == "❯" || mark == "!" {
+            guard let frame = QueuePull.claudeFrame(lines) else { return nil }
+            inside = frame.inside
+        } else {
+            let rules = lines.indices.filter { QueuePull.isRule(lines[$0]) }
+            guard rules.count >= 2 else { return nil }
+            inside = Array(lines[(rules[rules.count - 2] + 1)..<rules[rules.count - 1]])
+        }
         guard let mark else { return inside.map(QueuedInput.trailing) }
         guard let first = inside.first, first.replacingOccurrences(of: "\u{a0}", with: " ").first == mark else { return nil }
         return QueuePull.rows(inside, mark: mark)
@@ -648,10 +718,15 @@ public enum AgentBox {
             if line[first]!.c == "❯" { box = (r, first); break }
         }
         guard let box, cursor.row == box.row, cursor.col == box.mark + 2 else { return false }
+        // As wide as the rule over it: the companion can stand beside the box.
+        let over = cells[box.row - 1] ?? [:]
+        var rule = 0
+        while over[rule + 1]?.c == "─" { rule += 1 }
+        let end = rule >= 10 ? rule : maxCoord
         return text.enumerated().allSatisfy { i, want in
             let line = cells[box.row + i] ?? [:]
             let from = i == 0 ? box.mark + 2 : 0
-            let shown = line.keys.sorted().filter { $0 >= from }.map { line[$0]! }.filter { !$0.c.properties.isWhitespace }
+            let shown = line.keys.sorted().filter { $0 >= from && $0 <= end }.map { line[$0]! }.filter { !$0.c.properties.isWhitespace }
             return shown.allSatisfy(\.dim) && shown.map(\.c) == visible(want)
         }
     }
@@ -661,8 +736,7 @@ public enum AgentBox {
     static let maxCoord = 10_000
 
     /// A small VT reading of a paint: each written cell (row, col, 1-based) with its character and whether it is dim
-    /// (SGR 2, off with 22 or 0), and the cursor at the end. Wide characters count one column: a paint with them gets a
-    /// cursor that does not match, which reads as doubt. Nil when the paint ends inside a control sequence (its rest
+    /// (SGR 2, off with 22 or 0), and the cursor at the end. Wide characters take two columns. Nil when the paint ends inside a control sequence (its rest
     /// still coming in a later frame): the cut sequence may move the cursor or clear the row, so nothing can be told.
     /// Rust: `paint_cells`.
     static func paintCells(_ s: String) -> (cells: [Int: [Int: PaintCell]], cursor: (row: Int, col: Int))? {
@@ -748,7 +822,7 @@ public enum AgentBox {
             default:
                 if c.value < 0x20 || c.value == 0x7F { continue }
                 cells[row, default: [:]][col] = PaintCell(c: c, dim: dim)
-                col += 1
+                col += QuestionAdapter.displayWidth(String(c)) == 2 ? 2 : 1
             }
             if row > maxCoord || col > maxCoord { return nil }
         }

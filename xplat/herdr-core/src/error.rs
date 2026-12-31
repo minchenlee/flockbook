@@ -20,6 +20,14 @@ pub enum HerdrError {
     Question(QuestionFailure),
 }
 
+impl HerdrError {
+    /// hc's answer to a send while the terminal's program still starts (its output has not settled): nothing was typed,
+    /// and the same text can go in a moment. Swift: `HCClient.deliver`.
+    pub fn still_starting(&self) -> bool {
+        matches!(self, HerdrError::Server { code, message } if code == "unavailable" && message.contains("still starting"))
+    }
+}
+
 /// Why a question could not be answered with keys (Swift `QuestionAdapter.Failure`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuestionFailure {

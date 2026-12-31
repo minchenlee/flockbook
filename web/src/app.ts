@@ -61,6 +61,7 @@ const state = {
   progress: null as number | null,
   /** The hub's Web Push key (from `welcome`); null: the hub sends no notifications. */
   pushKey: null as string | null,
+  takesSeen: false,   // the Mac hub takes `seen` (its welcome says so)
   /** This device gets notifications; `busy` while turning them on or off. */
   notify: "off" as "off" | "on" | "busy",
   /** Texts the hub pulled back from agents' queues, per pane, oldest first, for that pane's composer. */
@@ -214,6 +215,7 @@ function receive(m: HubMessage): void {
       state.hub = m.hub;
       state.level = m.level;
       state.pushKey = m.pushKey ?? null;
+      state.takesSeen = m.seen === true;
       syncPush(m.pushOn === true);
       break;
     case "snapshot": {
@@ -641,7 +643,7 @@ let noted = { pane: "", at: 0 };
 function noteSeen(): void {
   const pane = shown() ? state.watching! : "";
   if (!pane || find(pane)?.p.agent?.status !== "done") { noted = { pane: "", at: 0 }; return; }
-  if (!helper?.post.includes("seen") || !canInput() || (noted.pane === pane && Date.now() - noted.at < 10000)) return;
+  if (!(helper ? helper.post.includes("seen") : state.takesSeen) || !canInput() || (noted.pane === pane && Date.now() - noted.at < 10000)) return;
   noted = { pane, at: Date.now() };
   void request({ type: "seen", pane });
 }

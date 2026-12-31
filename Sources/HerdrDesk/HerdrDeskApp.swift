@@ -399,9 +399,13 @@ struct RootView: View {
                 if !flat { Notifier.shared.start() }
             }
             .onChange(of: model.store.snapshots) { _, _ in model.prunePulled() }
+            // Another tab or screen shows, or a pane comes back from behind a zoomed one.
+            .onChange(of: model.finishedOnScreen()) { _, _ in model.keepSeen() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.keepSeen() }
             .onChange(of: model.store.workspaces) { _, ws in
                 model.prune()
                 model.noteFinished(ws)
+                model.keepSeen()
                 if !flat { Notifier.shared.update(ws) }
             }
     }

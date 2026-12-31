@@ -46,6 +46,9 @@ test("not from behind another window or app, nor from another screen", () => {
   fake.shared["flockbook.screen"] = "chat";
   fake.window = { ...front, active: false }; assert.equal(looking(), null);
   fake.window = { ...front, visible: false }; assert.equal(looking(), null);
+  // A window that just opened (in the background): Herdr does not say yet.
+  fake.window = null; assert.equal(looking(), null, "no window yet");
+  fake.window = { platform: "macos", visible: true }; assert.equal(looking(), null, "not known yet");
 });
 
 test("a layout that does not show the chat: not looked at, whatever screen was picked last", () => {

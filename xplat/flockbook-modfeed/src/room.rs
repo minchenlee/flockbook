@@ -16,7 +16,7 @@
 //! Keys wait until the person has been quiet for about 3 s, so the box is read again after each.
 
 use crate::cards;
-use crate::queue::{box_has_text, claude_shell};
+use crate::queue::{box_has_text, claude_frame, claude_shell};
 use herdr_core::hc::HcClient;
 use herdr_core::{keygate, Pane, PaneScreen};
 use std::time::{Duration, Instant};
@@ -46,12 +46,10 @@ pub enum No {
 /// Whether Claude Code says that a text is set aside: at the end of the row over its box, or of one under it (a low
 /// terminal). Only there: the conversation can hold the same words.
 pub fn set_aside(screen: &str) -> bool {
-    let lines: Vec<&str> = screen.lines().map(str::trim).collect();
-    let rule = |l: &&str| l.chars().count() >= 10 && l.chars().all(|c| c == '─');
-    let at: Vec<usize> = (0..lines.len()).filter(|&i| rule(&lines[i])).collect();
-    let [.., top, bottom] = at[..] else { return false };
-    let says = |l: &&str| l.ends_with("draft stashed") || l.contains("Stashed (auto-restores");
-    lines[..top].iter().rev().find(|l| !l.is_empty()).is_some_and(says) || lines[bottom..].iter().any(says)
+    let lines: Vec<String> = screen.lines().map(String::from).collect();
+    let Some(frame) = claude_frame(&lines) else { return false };
+    let says = |l: &str| l.ends_with("draft stashed") || l.contains("Stashed (auto-restores");
+    frame.over.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()).is_some_and(says) || frame.under.iter().any(|l| says(l.trim()))
 }
 
 /// `typed(screen)`: whether text a person typed is in the box (`None`: the box is not found).
@@ -155,5 +153,10 @@ mod tests {
         assert!(!set_aside(&s("", "  Haiku")), "only the conversation says it");
         assert!(!set_aside(&s("             draft restored", "  Haiku")));
         assert!(!set_aside("draft stashed"), "no box");
+        // The companion of a wide terminal beside all of it.
+        let art = |over: &str| format!("{over}\n{rule}    [___]\n{:<42}n  ____  n\n{rule}  | |✦  ✦| |\n", "❯\u{a0}Try \"x\"");
+        assert!(set_aside(&art(&format!("{:>38}", "draft stashed"))));
+        assert!(set_aside(&art(&format!("{:>38}    \\o/", "draft stashed"))), "it stands higher");
+        assert!(!set_aside(&art("")));
     }
 }

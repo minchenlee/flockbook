@@ -399,16 +399,41 @@ func checksAgentBox() {
     check(box("claude", claude("❯\u{a0}/")) == true && box("claude", claude("❯\u{a0}hi there")) == true, "box claude: a half-typed command; text")
     check(box("claude", claude("❯ \n  second line")) == true, "box claude: text on a later row")
     check(box("claude", claude(" Do you want to proceed?\n ❯ 1. Yes")) == nil && box("claude", "no box here") == nil, "box claude: a dialog, or no box: a doubt")
-
+    // A wide terminal (Claude Code 2.1.358): the rules end before the edge and the companion stands there, on the box's
+    // rows too. It keeps its place from the bottom: over two rows of text the top rule is clean.
+    func beside(_ rows: [String]) -> String {
+        var all = [rule] + rows + [rule]
+        for (i, a) in ["    [___]", "  n  ____  n", "  | |✦  ✦| |"].enumerated() {
+            let k = all.count - 3 + i
+            all[k] += String(repeating: " ", count: rule.count - QuestionAdapter.displayWidth(all[k])) + a
+        }
+        return "● Done.\n\n\(all.joined(separator: "\n"))\n  ~/proj\(String(repeating: " ", count: 36))|_|    |_|\n"
+    }
+    check(box("claude", beside(["❯\u{a0}Try \"fix it\""])) == false && box("claude", beside(["❯\u{a0}"])) == false, "box claude, companion: empty")
+    check(AgentBox.claudeText(beside(["❯\u{a0}my draft"])) == ["my draft"], "box claude, companion: only the draft")
+    check(AgentBox.claudeText(beside(["❯\u{a0}跑測試"])) == ["跑測試"], "box claude, companion: wide characters")
+    check(AgentBox.claudeText(beside(["❯\u{a0}my long", "  draft"])) == ["my long", "draft"], "box claude, companion: two rows")
+    check(QueuePull.rawBox(beside(["❯\u{a0}my long", "  draft"])) == ["my long", "draft"], "box claude, companion: raw rows")
+    check(AgentBox.claudeShell(beside(["!\u{a0}ls"])), "box claude, companion: shell mode")
+    check(box("claude", "\(rule)\n❯ text\n\(String(repeating: "─", count: 12)) Title\n") == nil, "box claude: a heading is no rule")
 
     func codex(_ row: String) -> String { "• Ran ls\n\n\(row)\n\n  GPT-6.1-Sol high · Context 100% left · 0 in\n  ← for agents · ? for shortcuts\n" }
     check(box("codex", codex("› Ask Codex to do anything")) == false && box("codex", codex("› hi there")) == true && box("codex", codex("› /")) == true
           && box("codex", "nothing") == nil, "box codex")
+    // Codex 0.180.0 draws moving dots over an empty box for the first seconds of a session.
+    for row in ["›⠁Ask Codex to do anything    ⠈   ⠁", "› Ask Codex to do anything⡀   ⠂"] {
+        check(box("codex", codex(row)) == false, "box codex: moving dots are no text: \(row)")
+    }
+    check(box("codex", codex("›⠁my draft   ⠂")) == true, "box codex: a draft under the dots")
     // A newer Codex footer: a blank line, then model · folder · thread title (no "% left"), then the shortcuts.
     func titled(_ row: String) -> String { "• Ran ls\n\n\(row)\n\n  GPT-6.1-Sol high · ~/src/app · Fix the login form · Main [default]\n  ← for agents · ? for shortcuts\n" }
     check(box("codex", titled("› Ask Codex to do anything")) == false, "box codex, footer with no \"% left\": the empty box is empty")
     check(box("codex", titled("› hi there")) == true, "box codex, footer with no \"% left\": one line of text")
     check(box("codex", titled("› first line\n  second line")) == true, "box codex, footer with no \"% left\": two lines of text")
+
+    let menu = "  Switch to gpt-6-luna for lower credit usage?\n\n› 1. Switch\n  2. Keep current model\n\n  enter select · esc back\n"
+    check(AgentBox.codexMenu(menu) && AgentBox.codexMenu(menu.replacingOccurrences(of: "› 1", with: "  1").replacingOccurrences(of: "  2", with: "› 2")), "box codex: a menu")
+    check(!["› Ask Codex to do anything", "› 1. first\n  2. second", "› 1. only"].contains { AgentBox.codexMenu(codex($0)) }, "box codex: a box is no menu")
 
     func pi(_ row: String) -> String { "\(rule)\n\(rule)\n\(row)\n\(rule)\n~/proj  ⎇main\n" }
     check(box("pi", pi("")) == false && box("pi", pi("hi there")) == true && box("pi", pi("\nsecond")) == true && box("pi", "no rules") == nil, "box pi")

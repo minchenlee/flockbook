@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
 pub struct Card {
@@ -112,6 +112,14 @@ fn dim_suggestion(client: &HcClient, pane_id: &str, screen: &str) -> bool {
 pub const BOX_NOT_EMPTY: &str = "The agent's box has text in it. Clear it in the terminal first. Nothing was sent.";
 pub fn box_not_empty() -> Done {
     Done::new("box_not_empty", Some(BOX_NOT_EMPTY))
+}
+pub const MENU_OPEN: &str = "Codex shows a menu in the terminal. Answer it there first. Nothing was sent.";
+/// The note for a box that cannot take the message: Codex's menu, or text.
+fn not_free(client: &HcClient, pane: &Pane, kind: &str) -> Done {
+    if kind == "codex" && client.visible_text(&pane.id).is_ok_and(|s| crate::queue::codex_menu(&s)) {
+        return Done::new("box_not_empty", Some(MENU_OPEN));
+    }
+    box_not_empty()
 }
 /// Claude Code keeps one text set aside: another would replace it (`room`).
 pub const TWO_DRAFTS: &str = "The agent's box has text in it, and it keeps another text set aside. Send or clear the one in the box first. Nothing was sent.";
@@ -504,6 +512,7 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
     let kind = pane.agent.as_ref().map(|a| a.kind.as_str()).unwrap_or("");
     let suggests = || kind == "claude" && claude_suggests(std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
     let typed = |screen: &str| match crate::queue::box_has_text(kind, screen) {
+        _ if kind == "codex" && crate::queue::codex_menu(screen) => Some(true),
         None if kind == "claude" && crate::queue::claude_shell(screen) => Some(true),
         Some(true) => Some(!(suggests() && dim_suggestion(client, &pane.id, screen))),
         other => other,
@@ -513,26 +522,60 @@ pub fn send(pane: &Pane, client: &HcClient, text: &str, files: &[String], log: O
         Err(crate::room::No::Agent) => return refused(pane),
         Err(crate::room::No::Text) => {
             let two = kind == "claude" && client.visible_text(&pane.id).is_ok_and(|s| crate::room::set_aside(&s));
-            return if two { Done::new("box_not_empty", Some(TWO_DRAFTS)) } else { box_not_empty() };
+            return if two { Done::new("box_not_empty", Some(TWO_DRAFTS)) } else { not_free(client, pane, kind) };
         }
     };
     // That took time: another agent may have come in meanwhile. Gate again before typing.
     if !keygate::passes(client, Some(&gate(pane)), &pane.id, None, None) {
         return refused(pane);
     }
-    if kind == "codex" && files.is_empty() {
-        return crate::codex_send::send(client, pane, text);
-    }
-    let r = if files.is_empty() { client.deliver(text, &pane.id) } else { client.deliver_files(text, &pane.id, files) };
+    let failed = || Done::new("failed", Some("herdr-core did not take the text"));
+    let once = |text: &str| {
+        if kind == "codex" && files.is_empty() {
+            return crate::codex_send::send(client, pane, text);
+        }
+        match client.send(text, &pane.id) {
+            Ok(()) => Done::new("sent", None),
+            Err(HerdrError::Timeout(_)) => Done::new("unconfirmed", Some("no answer in time; the text may still arrive")),
+            Err(e) if e.still_starting() => starting(),
+            Err(_) => failed(),
+        }
+    };
+    let done = client.placed(text, &pane.id, files).map_or_else(failed, |text| {
+        let until = Instant::now() + STARTING;
+        loop {
+            let d = once(&text);
+            if d.result != "starting" {
+                return d;
+            }
+            if Instant::now() >= until {
+                return Done::new("failed", Some(STILL_STARTING));
+            }
+            // Nothing was typed. Once more in a moment, when it is still the same agent with an empty box.
+            std::thread::sleep(STARTING_AGAIN);
+            if !keygate::passes(client, Some(&gate(pane)), &pane.id, None, None) {
+                return refused(pane);
+            }
+            if client.visible_text(&pane.id).is_ok_and(|s| typed(&s) == Some(true)) {
+                return not_free(client, pane, kind);
+            }
+        }
+    });
     // Not after "unconfirmed": the message may still be on its way into the box.
-    if room == crate::room::Room::Kept && r != DeliveryOutcome::Unconfirmed {
+    if room == crate::room::Room::Kept && done.result != "unconfirmed" {
         crate::room::give_back(client, pane);
     }
-    match r {
-        DeliveryOutcome::Sent => Done::new("sent", None),
-        DeliveryOutcome::Unconfirmed => Done::new("unconfirmed", Some("no answer in time; the text may still arrive")),
-        DeliveryOutcome::Failed => Done::new("failed", Some("herdr-core did not take the text")),
-    }
+    done
+}
+
+/// A program that just started (Codex 0.180.0: about 5 s): hc waits some seconds itself, then says so. The send tries
+/// again this long; the caller waits 30 s at most.
+const STARTING: Duration = Duration::from_secs(10);
+const STARTING_AGAIN: Duration = Duration::from_millis(500);
+const STILL_STARTING: &str = "The agent is still starting. Nothing was sent. Try again in a moment.";
+/// `send`'s own word for it, never its answer.
+pub(crate) fn starting() -> Done {
+    Done::new("starting", Some(STILL_STARTING))
 }
 
 #[cfg(test)]

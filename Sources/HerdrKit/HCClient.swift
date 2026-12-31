@@ -275,26 +275,60 @@ public actor HCClient {
 
     /// `send`, as the composer needs it: a timeout is `unconfirmed` (do not give the text back), anything else that
     /// throws is `failed`.
-    public func deliver(text: String, to paneId: String) async -> DeliveryOutcome {
-        do { try await send(text: text, to: paneId); return .sent }
-        catch HerdrError.timeout { return .unconfirmed }
-        catch { return .failed }
+    ///
+    /// A program that just started (Codex 0.180.0: about 5 s): hc waits some seconds, then says so and types nothing. The
+    /// text goes again for up to `starting`, each time only when `gate` still passes and nothing was typed in the
+    /// agent's box meanwhile (Claude Code: `BoxRoom` set that aside). Rust: `cards::send`.
+    public func deliver(text: String, to paneId: String, gate: KeyGate? = nil) async -> DeliveryOutcome {
+        let until = ContinuousClock.now + Self.starting
+        while true {
+            do { try await send(text: text, to: paneId); return .sent }
+            catch HerdrError.timeout { return .unconfirmed }
+            catch HerdrError.server("unavailable", let why) where why.contains("still starting") {
+                guard ContinuousClock.now < until, (try? await Task.sleep(for: .milliseconds(500))) != nil,
+                      await passes(gate, paneId: paneId) else { return .failed }
+                if let kind = gate?.agent?.kind, kind != "claude", let s = try? await visibleText(paneId: paneId),
+                   AgentBox.hasText(kind: kind, screen: s) == true || kind == "codex" && AgentBox.codexMenu(s) { return .failed }
+            } catch { return .failed }
+        }
     }
+    static let starting: Duration = .seconds(10)
 
     /// `deliver` with pasted files named in `text` (local paths). A terminal on another machine cannot read them:
     /// each is first put beside it (`terminal.put`, on its machine) and the text names that copy. A file that cannot
     /// be read or put fails before anything is sent.
-    public func deliver(text: String, to paneId: String, files: [String]) async -> DeliveryOutcome {
+    public func deliver(text: String, to paneId: String, files: [String], gate: KeyGate? = nil) async -> DeliveryOutcome {
         guard let typed = await placed(text: text, to: paneId, files: files) else { return .failed }
-        return await deliver(text: typed, to: paneId)
+        return await deliver(text: typed, to: paneId, gate: gate)
     }
 
     /// A paired device's send: the files first (on another machine each is a call there), then the key gate on a
     /// fresh read, then the text in one `terminal.send`. Unconfirmed counts as sent: the core may still type it.
     public func sendFromDevice(text: String, to paneId: String, files: [String], gate: KeyGate) async -> HubSendResult {
+        switch await deliverFromDevice(text: text, to: paneId, files: files, gate: gate) {
+        case nil: .changed
+        case .failed?: .failed
+        case .sent?, .unconfirmed?: .sent
+        }
+    }
+
+    /// The same with the outcome as it is; nil: the gate said no, nothing was sent.
+    public func deliverFromDevice(text: String, to paneId: String, files: [String], gate: KeyGate) async -> DeliveryOutcome? {
         guard let typed = await placed(text: text, to: paneId, files: files) else { return .failed }
-        guard await passes(gate, paneId: paneId) else { return .changed }
-        return await deliver(text: typed, to: paneId) == .failed ? .failed : .sent
+        guard await passes(gate, paneId: paneId) else { return nil }
+        return await deliver(text: typed, to: paneId, gate: gate)
+    }
+
+    /// Notes that someone looked at a finished agent (`HCMapper.seen`): the green check goes in every window, on every
+    /// machine and on the phone page. Whether there was something to note: an agent that works again keeps its next
+    /// check. Rust: `mark_seen`.
+    @discardableResult
+    public func markSeen(paneId: String) async throws -> Bool {
+        let a = try address(paneId)
+        let record = try await call("terminal.get", ["terminal": a])
+        guard let t = HCMapper.Term(record.object), HCMapper.finished(t), !HCMapper.lookedAt(t), let turn = t.turn else { return false }
+        _ = try await call("terminal.label", ["terminal": a, "labels": [HCMapper.seen: String(turn)]])
+        return true
     }
 
     /// `text` with each pasted file put beside a terminal on another machine and named by that copy; as it is for
