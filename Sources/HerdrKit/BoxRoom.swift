@@ -35,12 +35,11 @@ public enum BoxRoom {
     /// Whether Claude Code says that a text is set aside: at the end of the row over its box, or of one under it (a low
     /// terminal). Only there: the conversation can hold the same words.
     static func setAside(_ screen: String) -> Bool {
-        let lines = screen.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let rules = lines.indices.filter { QueuePull.isRule(lines[$0]) }
-        guard rules.count >= 2 else { return false }
+        guard let frame = QueuePull.claudeFrame(screen.components(separatedBy: "\n")) else { return false }
+        func trim(_ l: String) -> String { l.trimmingCharacters(in: .whitespacesAndNewlines) }
         func says(_ l: String) -> Bool { l.hasSuffix("draft stashed") || l.contains("Stashed (auto-restores") }
-        if let over = lines[..<rules[rules.count - 2]].last(where: { !$0.isEmpty }), says(over) { return true }
-        return lines[rules[rules.count - 1]...].contains(where: says)
+        if let over = frame.over.map(trim).last(where: { !$0.isEmpty }), says(over) { return true }
+        return frame.under.map(trim).contains(where: says)
     }
 
     /// Makes room, runs `send`, and puts the person's text back. `typed(screen)`: whether text a person typed is in the

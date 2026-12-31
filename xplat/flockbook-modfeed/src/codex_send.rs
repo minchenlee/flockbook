@@ -116,10 +116,17 @@ fn busy(client: &HcClient, pane: &Pane, text: &str, before: usize) -> Done {
 
 /// Rows of Codex's history that begin as `text` does. The last "› " row is the box.
 fn in_history(screen: &str, text: &str) -> usize {
+    let screen = &still(screen, text);
     let head: String = text.trim_start().lines().next().unwrap_or("").chars().take(20).collect();
     let rows: Vec<&str> = screen.lines().filter_map(|l| l.strip_prefix("› ")).collect();
     let old = rows.split_last().map_or(&[][..], |(_, old)| old);
     if head.trim().is_empty() { 0 } else { old.iter().filter(|r| r.starts_with(head.trim_end())).count() }
+}
+
+/// The screen without Codex's moving dots, unless the message has such characters itself.
+fn still(screen: &str, text: &str) -> String {
+    let clean = crate::queue::without_dots(text);
+    if clean == text { crate::queue::without_dots(screen) } else { screen.to_string() }
 }
 
 /// Not "unconfirmed": the clients take that as sent and drop the text.
@@ -148,6 +155,7 @@ fn left_in_box(screen: &str, text: &str) -> bool {
     if text.trim().is_empty() || text.starts_with('/') || text == crate::queue::CODEX_PLACEHOLDER {
         return false;
     }
+    let screen = still(screen, text);
     let lines: Vec<&str> = screen.lines().map(str::trim_end).collect();
     let Some(top) = lines.iter().rposition(|l| l.starts_with("› ")) else { return false };
     // A long paste is one short row. Its count has the lost Enter too (CRLF or LF).
@@ -210,5 +218,6 @@ mod tests {
         assert!(!left_in_box(&format!("{screen}  1. Yes\n  2. No"), "Could we fix it?"), "a dialog under it");
         assert!(!left_in_box(&screen.replace("Could we", "/model"), "/model fix it?"));
         assert!(!left_in_box("no box", "Could we fix it?"));
+        assert!(left_in_box("  ⠈  ⢀\n›⠁Could we fix it?   ⠂\n  ⠁\n\n  gpt-5 · project\n", "Could we fix it?"), "Codex's moving dots");
     }
 }

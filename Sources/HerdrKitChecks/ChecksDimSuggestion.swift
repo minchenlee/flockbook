@@ -53,6 +53,12 @@ import Foundation
     check(!s(paint("❯\u{a0}run" + d(" the tests"), 6), "run the tests"), "dim: typed, with a dim completion after it")
     check(s(paint("❯\u{a0}" + d("run\u{1b}[1Cthe\u{1b}[1Ctests"), 3), "run the tests"), "dim: spaces jumped over")
     check(s(paint("❯\u{a0}" + d("跑測試\u{1b}[4;10H再說"), 3), "跑測試 再說"), "dim: wide characters")
+    // A wide terminal: the companion stands beside the box, not dim.
+    func beside(_ row: String) -> Data {
+        Data("\u{1b}[2J\u{1b}[3;1H\(rule)    [___]\u{1b}[4;1H❯\u{a0}\(row)\u{1b}[0m\u{1b}[4;43Hn  ____  n\u{1b}[5;1H\(rule)  | |\u{1b}[4;3H".utf8)
+    }
+    check(s(beside(d("run the tests")), "run the tests") && s(beside(d("跑測試")), "跑測試"), "dim: beside a companion")
+    check(!s(beside("run the tests"), "run the tests"), "dim: typed, beside a companion")
     // Wrapped: the box's second row stands where `paint` has the lower rule.
     func two(_ a: String, _ b: String, _ at: String) -> Data { paint(a, 3) + Data("\u{1b}[5;1H\u{1b}[2K  \(b)\u{1b}[6;1H\(rule)\u{1b}[\(at)H".utf8) }
     let first = "❯\u{a0}" + d("run the"), wrapped = "run the\ntests"

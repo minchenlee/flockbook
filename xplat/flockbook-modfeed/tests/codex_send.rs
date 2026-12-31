@@ -177,4 +177,9 @@ fn a_command_that_starts_no_turn_is_sent() {
         st.screens.insert("t1".into(), screen("› /status"));
     };
     assert_eq!(run("/status", left), ("failed".into(), 1, vec![]));
+    // "/clear": a new session, with Codex's moving dots over its empty box.
+    let dots = |st: &mut State| {
+        st.screens.insert("t1".into(), "  ⠈     ⢀     ⠁\n›⠁Ask Codex to do anything⡀   ⠂\n     ⢀    ⠠\n  GPT-6.3 · Context 100% left\n".into());
+    };
+    assert_eq!(run("/clear", dots), ("sent".into(), 1, vec![]));
 }

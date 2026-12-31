@@ -130,6 +130,13 @@ private final class FakeBox: @unchecked Sendable {
     check(!BoxRoom.setAside(s("", "  Haiku")), "room: only the conversation says it")
     check(!BoxRoom.setAside(s("             draft restored", "  Haiku")), "room: restored")
     check(!BoxRoom.setAside("draft stashed"), "room: no box")
+    // The companion of a wide terminal beside all of it (Claude Code 2.1.358 at 120 columns).
+    func pad(_ s: String, _ n: Int) -> String { s + String(repeating: " ", count: n - s.count) }
+    func art(_ over: String) -> String { "\(over)\n\(rule)    [___]\n\(pad("❯\u{a0}Try \"x\"", rule.count + 2))n  ____  n\n\(rule)  | |✦  ✦| |\n" }
+    let note = "      ◐ medium · draft stashed"
+    check(BoxRoom.setAside(art(note)), "room: set aside, a companion beside the box")
+    check(BoxRoom.setAside(art(pad(note, rule.count + 3) + "\\o/")), "room: set aside, a companion as high as the note")
+    check(!BoxRoom.setAside(art("")), "room: a companion, nothing set aside")
 }
 
 /// The green check goes when someone looks at the chat: Herdr's own label, one look for every window.

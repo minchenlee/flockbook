@@ -521,7 +521,7 @@ pub fn shows(text: &str, screen: &str) -> bool {
         return false;
     }
     let shown = lines_of(screen);
-    let Some(rule) = shown.iter().rposition(|l| is_rule(l)) else { return false };
+    let Some(&(rule, _, _)) = claude_rules(&shown).last() else { return false };
     let n = shown.len() as i64;
     let room = n.min(VISIBLE_ROWS) - (n - rule as i64) - 2;
     let lines: Vec<&str> = text.split('\n').collect();
@@ -557,7 +557,7 @@ pub fn known_columns(s: &str) -> Option<usize> {
 
 /// The columns a row of Claude Code's input may fill: its rule's width less 4 (seen live: Claude Code 2.1).
 fn claude_width(screen: &str) -> Option<i64> {
-    screen.split('\n').rfind(|l| is_rule(l)).map(|l| trim(l).chars().count() as i64 - 4)
+    claude_rules(&lines_of(screen)).last().map(|&(_, width, _)| width as i64 - 4)
 }
 
 fn is_rule(line: &str) -> bool {
@@ -565,16 +565,60 @@ fn is_rule(line: &str) -> bool {
     t.chars().count() >= 10 && t.chars().all(|c| c == '─')
 }
 
+/// The rules of Claude Code's box: line, width, and whether its companion stands beside it. In a wide terminal (seen
+/// live at 120 and 200 columns, 2.1.358) the rules end before the right edge and the companion is drawn there, on up to
+/// three rows of the box. Such a rule counts only when another one is as wide (a heading can start the same way).
+fn claude_rules(lines: &[String]) -> Vec<(usize, usize, bool)> {
+    let all: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            if is_rule(l) {
+                return Some((i, trim(l).chars().count(), false));
+            }
+            let width = l.chars().take_while(|&c| c == '─').count();
+            (width >= 10 && l.chars().nth(width) == Some(' ')).then_some((i, width, true))
+        })
+        .collect();
+    all.iter().copied().filter(|&(i, w, beside)| !beside || all.iter().any(|&(j, v, _)| j != i && v == w)).collect()
+}
+
+/// Claude Code's box on the screen, without the companion beside it.
+pub struct ClaudeBox {
+    /// The rows between its rules.
+    pub inside: Vec<String>,
+    /// The rows over and under it.
+    pub over: Vec<String>,
+    pub under: Vec<String>,
+}
+
+pub fn claude_frame(lines: &[String]) -> Option<ClaudeBox> {
+    let rules = claude_rules(lines);
+    let [.., (a, _, top), (b, width, bottom)] = rules[..] else { return None };
+    let cut = |l: &String| if top || bottom { cut(l, width) } else { l.clone() };
+    let part = |r: std::ops::Range<usize>| lines[r].iter().map(cut).collect();
+    Some(ClaudeBox { inside: part(a + 1..b), over: part(0..a), under: part(b + 1..lines.len()) })
+}
+
+/// The first `width` columns of a row, without the spaces at the end.
+fn cut(line: &str, width: usize) -> String {
+    let mut at = 0;
+    let row: String = line
+        .chars()
+        .take_while(|c| {
+            at += herdr_core::question::display_width(c.encode_utf8(&mut [0; 4]));
+            at <= width
+        })
+        .collect();
+    row.trim_end_matches(' ').to_string()
+}
+
 /// Claude Code's input box rows as the screen has them: only the box's two-column margin is taken off (the prompt
 /// mark and its space on the first row, two columns on the others), nothing trimmed or replaced.
 pub fn raw_box(screen: &str) -> Vec<String> {
-    let lines = lines_of(screen);
-    let rules: Vec<usize> = (0..lines.len()).filter(|&i| is_rule(&lines[i])).collect();
-    if rules.len() < 2 {
-        return vec![];
-    }
-    let (a, b) = (rules[rules.len() - 2], rules[rules.len() - 1]);
-    lines[a + 1..b]
+    let Some(frame) = claude_frame(&lines_of(screen)) else { return vec![] };
+    frame
+        .inside
         .iter()
         .enumerate()
         .map(|(i, l)| {
@@ -593,12 +637,7 @@ pub fn raw_box(screen: &str) -> Vec<String> {
 
 /// Claude Code: the rows between the last two rule lines; the first starts with "❯ ".
 fn claude_box(lines: &[String]) -> Vec<String> {
-    let rules: Vec<usize> = (0..lines.len()).filter(|&i| is_rule(&lines[i])).collect();
-    if rules.len() < 2 {
-        return vec![];
-    }
-    let (a, b) = (rules[rules.len() - 2], rules[rules.len() - 1]);
-    box_rows(&lines[a + 1..b], '❯')
+    claude_frame(lines).map_or(vec![], |f| box_rows(&f.inside, '❯'))
 }
 
 /// Codex: the last row that starts with "› ", and the rows under it down to the footer. A newer footer has a
@@ -619,6 +658,12 @@ fn codex_box(lines: &[String]) -> Vec<String> {
         }
     }
     box_rows(rows, '›')
+}
+
+/// Codex 0.180.0 draws moving dots (braille) over its empty box, and on the rows beside it, for the first seconds of a
+/// session: each stands in place of a space.
+pub fn without_dots(screen: &str) -> String {
+    screen.replace(|c| ('\u{2800}'..='\u{28ff}').contains(&c), " ")
 }
 
 fn box_rows(lines: &[String], mark: char) -> Vec<String> {
@@ -650,7 +695,7 @@ fn box_rows(lines: &[String], mark: char) -> Vec<String> {
 /// screen's text has no dim: a suggestion counts as text here, and the terminal's paint tells the two apart
 /// (`claude_suggestion_in_paint`).
 pub fn box_has_text(kind: &str, screen: &str) -> Option<bool> {
-    let lines = lines_of(screen);
+    let lines = lines_of(&if kind == "codex" { without_dots(screen) } else { screen.to_string() });
     let rows = match kind {
         // "❯ " and its rows between the last two rules; its placeholder: "Try \"…\"", or the queue's.
         "claude" => {
@@ -726,9 +771,13 @@ pub fn claude_suggestion_in_paint(paint: &[u8], text: &[String]) -> bool {
     if cursor != (row, mark + 2) {
         return false;
     }
+    // As wide as the rule over it: the companion can stand beside the box.
+    let over = row.saturating_sub(1);
+    let rule = cells.range((over, 0)..(row, 0)).take_while(|(_, &(c, _))| c == '─').last().map_or(0, |(&(_, c), _)| c);
+    let end = if rule >= 10 { rule + 1 } else { MAX_COORD + 1 };
     text.iter().zip(row..).all(|(want, r)| {
         let from = if r == row { mark + 2 } else { 0 };
-        let shown: Vec<(char, bool)> = cells.range((r, from)..(r + 1, 0)).map(|(_, &v)| v).filter(|(c, _)| !c.is_whitespace()).collect();
+        let shown: Vec<(char, bool)> = cells.range((r, from)..(r, end.max(from))).map(|(_, &v)| v).filter(|(c, _)| !c.is_whitespace()).collect();
         shown.iter().all(|&(_, dim)| dim) && shown.iter().map(|&(c, _)| c).eq(want.chars().filter(|c| !c.is_whitespace()))
     })
 }
@@ -740,8 +789,7 @@ const MAX_COORD: u32 = 10_000;
 type Cells = std::collections::BTreeMap<(u32, u32), (char, bool)>;
 
 /// A small VT reading of a paint: each written cell (row, col, 1-based) with its character and whether it is dim
-/// (SGR 2, off with 22 or 0), and the cursor at the end. Wide characters count one column: a paint with them gets a
-/// cursor that does not match, which reads as doubt. `None` when the paint ends inside a control sequence (its rest
+/// (SGR 2, off with 22 or 0), and the cursor at the end. Wide characters take two columns. `None` when the paint ends inside a control sequence (its rest
 /// still coming in a later frame): the cut sequence may move the cursor or clear the row, so nothing can be told.
 fn paint_cells(s: &str) -> Option<(Cells, (u32, u32))> {
     let mut cells = std::collections::BTreeMap::new();
@@ -844,7 +892,7 @@ fn paint_cells(s: &str) -> Option<(Cells, (u32, u32))> {
             c if (c as u32) < 0x20 || c == '\x7f' => {}
             c => {
                 cells.insert((row, col), (c, dim));
-                col += 1;
+                col += if herdr_core::question::display_width(c.encode_utf8(&mut [0; 4])) == 2 { 2 } else { 1 };
             }
         }
         if row > MAX_COORD || col > MAX_COORD {
@@ -857,16 +905,20 @@ fn paint_cells(s: &str) -> Option<(Cells, (u32, u32))> {
 /// The rows between the last two rule lines, the first starting with `mark` (taken off with its space); another
 /// first row (a dialog, a menu): `None`.
 fn ruled(lines: &[String], mark: Option<char>) -> Option<Vec<String>> {
-    let rules: Vec<usize> = (0..lines.len()).filter(|&i| is_rule(&lines[i])).collect();
-    let [.., a, b] = rules[..] else { return None };
-    let inside = &lines[a + 1..b];
+    let inside = if matches!(mark, Some('❯' | '!')) {
+        claude_frame(lines)?.inside
+    } else {
+        let rules: Vec<usize> = (0..lines.len()).filter(|&i| is_rule(&lines[i])).collect();
+        let [.., a, b] = rules[..] else { return None };
+        lines[a + 1..b].to_vec()
+    };
     match mark {
         Some(m) => {
             let first = inside.first()?.replace('\u{a0}', " ");
             if !first.starts_with(m) {
                 return None;
             }
-            Some(box_rows(inside, m))
+            Some(box_rows(&inside, m))
         }
         None => Some(inside.iter().map(|l| trailing(&l.replace('\u{a0}', " "))).collect()),
     }
