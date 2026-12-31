@@ -142,3 +142,29 @@ fn a_send_that_fails_gives_the_draft_back() {
     send(&fake);
     assert_eq!(end(&fake).1, holds("❯", "my own draft", None));
 }
+
+/// A wide terminal: Claude Code's companion stands beside the box, on its rules and its row.
+#[test]
+fn a_companion_beside_the_box() {
+    fn beside(g: &mut State) {
+        let (mark, text, aside) = now(g);
+        let (rule, note) = ("─".repeat(60), if aside.is_some() { "draft stashed" } else { "" });
+        let row = format!("{mark}\u{a0}{}", if text.is_empty() { "Try \"fix it\"" } else { &text });
+        g.screens.insert("t1".into(), format!("● Done.\n\n{note:>58}\n{rule}    [___]\n{row:<62}n  ____  n\n{rule}  | |✦  ✦| |\n{:<62}|_|    |_|\n", "  Haiku 5.5"));
+    }
+    for text in ["my own draft", ""] {
+        let fake = start("❯", text, None);
+        {
+            let mut g = fake.state.lock().unwrap();
+            beside(&mut g);
+            let old = g.on_keys.clone().unwrap();
+            g.on_keys = Some(Arc::new(move |a, k, g| {
+                old(a, k, g);
+                beside(g);
+            }));
+        }
+        assert_eq!(send(&fake)["result"], "sent");
+        assert_eq!(end(&fake), (json!("hello"), holds("❯", text, None)));
+        assert_eq!(keys(&fake).last().unwrap(), "ctrl+u", "the box was found");
+    }
+}

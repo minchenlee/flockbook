@@ -941,6 +941,57 @@ mod box_tests {
         assert_eq!(box_has_text_c("no box here"), None);
     }
 
+    /// A wide terminal (Claude Code 2.1.358 at 120 columns): the rules end 14 columns before the edge and the companion
+    /// stands there, on the box's rows too. It keeps its place from the bottom: over two rows of text the top rule is clean.
+    fn beside(rows: &[&str]) -> String {
+        let rule = "─".repeat(106);
+        let art = ["    [___]", "  n  ____  n", "  | |✦  ✦| |"];
+        let mut all = vec![rule.clone()];
+        all.extend(rows.iter().map(|r| r.to_string()));
+        all.push(rule);
+        let n = all.len();
+        for (i, a) in art.iter().enumerate() {
+            let l = &mut all[n - 3 + i];
+            let pad = 106 - super::known_columns(&l.replace(['❯', '!', '─', '\u{a0}'], " ")).unwrap();
+            *l += &format!("{}{a}", " ".repeat(pad));
+        }
+        format!("● Done.\n\n{}\n  ~/proj{}|_|    |_|\n  Haiku{}cactus\n", all.join("\n"), " ".repeat(100), " ".repeat(103))
+    }
+
+    #[test]
+    fn a_companion_beside_the_box() {
+        let text = |s: &str| super::claude_box_text(s);
+        assert_eq!(box_has_text_c(&beside(&["❯\u{a0}Try \"fix it\""])), Some(false), "its placeholder");
+        assert_eq!(box_has_text_c(&beside(&["❯\u{a0}"])), Some(false), "empty");
+        assert_eq!(text(&beside(&["❯\u{a0}my draft"])), Some(vec!["my draft".into()]), "only the draft");
+        assert_eq!(text(&beside(&["❯\u{a0}跑測試"])), Some(vec!["跑測試".into()]), "wide characters");
+        assert_eq!(text(&beside(&["❯\u{a0}my long", "  draft"])), Some(vec!["my long".into(), "draft".into()]), "two rows");
+        assert_eq!(super::raw_box(&beside(&["❯\u{a0}my long", "  draft"])), ["my long", "draft"]);
+        assert!(super::claude_shell(&beside(&["!\u{a0}ls"])));
+        // Not the box: a heading drawn with the same character, with no rule as long.
+        let odd = format!("{}\n❯ text\n{} Title\n", "─".repeat(40), "─".repeat(12));
+        assert_eq!(box_has_text_c(&odd), None);
+    }
+
+    #[test]
+    fn a_dim_suggestion_beside_a_companion() {
+        let rule = "─".repeat(40);
+        let p = |row: &str| format!("\x1b[2J\x1b[3;1H{rule}    [___]\x1b[4;1H❯\u{a0}{row}\x1b[0m\x1b[4;43Hn  ____  n\x1b[5;1H{rule}  | |\x1b[4;3H").into_bytes();
+        assert!(suggestion(&p("\x1b[2mrun the tests"), "run the tests"));
+        assert!(suggestion(&p("\x1b[2m跑測試"), "跑測試"));
+        assert!(!suggestion(&p("run the tests"), "run the tests"), "typed");
+    }
+
+    /// Codex 0.180.0 draws moving dots over an empty box for the first seconds of a session.
+    #[test]
+    fn codex_dots_are_no_text() {
+        let s = |row: &str| format!("  ⠈     ⢀     ⠁\n{row}\n     ⢀      ⠠\n  GPT-6.3 medium · Context 100% left · 0 in\n  ← for agents · ? for shortcuts\n");
+        for row in ["›⠁Ask Codex to do anything    ⠈   ⠁", "› Ask Codex to do anything⡀   ⠂", "› Ask Codex to do anything"] {
+            assert_eq!(box_has_text("codex", &s(row)), Some(false), "{row}");
+        }
+        assert_eq!(box_has_text("codex", &s("›⠁my draft   ⠂")), Some(true));
+    }
+
     #[test]
     fn claude_box_text() {
         let c = |row: &str| super::claude_box_text(&claude(row));

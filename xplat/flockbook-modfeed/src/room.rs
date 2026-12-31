@@ -155,5 +155,10 @@ mod tests {
         assert!(!set_aside(&s("", "  Haiku")), "only the conversation says it");
         assert!(!set_aside(&s("             draft restored", "  Haiku")));
         assert!(!set_aside("draft stashed"), "no box");
+        // The companion of a wide terminal beside all of it.
+        let art = |over: &str| format!("{over}\n{rule}    [___]\n{:<42}n  ____  n\n{rule}  | |✦  ✦| |\n", "❯\u{a0}Try \"x\"");
+        assert!(set_aside(&art(&format!("{:>38}", "draft stashed"))));
+        assert!(set_aside(&art(&format!("{:>38}    \\o/", "draft stashed"))), "it stands higher");
+        assert!(!set_aside(&art("")));
     }
 }
