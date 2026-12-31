@@ -208,7 +208,7 @@ import Foundation
     }
     func one(_ pid: Int32, _ dt: TimeInterval) -> R.Proc { R.Proc(pid: pid, ppid: 1, start: s.addingTimeInterval(dt), line: "codex HC_TERMINAL_ID=x") }
     func need(_ pid: Int32, _ title: String) -> R.Need { R.Need(paneId: "hc:t\(pid)", kind: "codex", cwd: "/w/p", pids: [pid], title: title) }
-    func new() -> R { R(socketPath: "/nonexistent", codexDir: root, openFiles: { _ in [] }, retry: 0, recheck: 0) }
+    func new() -> R { R(socketPath: "/nonexistent", codexDir: root, retry: 0, recheck: 0, openFiles: { _ in [] }) }
     func ask(_ r: R, _ needs: [R.Need], _ procs: [R.Proc]) async -> [String?] {
         let got = await r.resolve(needs, claimed: [], procs: procs)
         return needs.map { got[$0.paneId] }

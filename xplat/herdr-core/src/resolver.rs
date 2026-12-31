@@ -89,6 +89,14 @@ struct Rival {
     thread: Option<String>,
 }
 
+/// What tells the logs of agents in one folder apart. `had`: Codex: the rollout this process had before. `strangers`:
+/// whether a Codex that is no need may run in the folder.
+struct Others<'a> {
+    rivals: &'a [Rival],
+    had: Option<&'a str>,
+    strangers: &'a dyn Fn() -> bool,
+}
+
 /// A thread its title names has its rollout a moment after the message: looked for every `retry` seconds this long.
 pub const NEW_THREAD_S: f64 = 60.0;
 
@@ -605,7 +613,7 @@ impl SessionResolver {
                 let had = self.cache.get(&n.pane_id).filter(|e| pid.is_some() && e.pid == pid).and_then(|e| e.path.clone());
                 let had = had.or_else(|| n.had.clone()).filter(|_| n.kind == "codex");
                 let strangers = || self.codex_strangers(n, needs, procs, &agent_of);
-                let mut found = agent.as_ref().map(|a| self.find(n, a, procs, &taken, claimed_cwd, &rivals, had.as_deref(), &strangers));
+                let mut found = agent.as_ref().map(|a| self.find(n, a, procs, &taken, claimed_cwd, &Others { rivals: &rivals, had: had.as_deref(), strangers: &strangers }));
                 if let Some(f) = found.as_mut().filter(|f| f.0.is_none()) {
                     f.0 = had.filter(|p| !is_claimed_in_cwd(p, &taken, &n.cwd, claimed_cwd) && Path::new(p).exists());
                 }
@@ -684,9 +692,7 @@ impl SessionResolver {
         procs: &[Proc],
         claimed: &HashSet<String>,
         claimed_cwd: &HashMap<String, String>,
-        rivals: &[Rival],
-        had: Option<&str>,
-        strangers: &dyn Fn() -> bool,
+        others: &Others,
     ) -> (Option<String>, Option<i32>) {
         if !n.pids.is_empty() && n.kind == "claude" {
             // hc: Claude's own pid file names the session id
@@ -745,7 +751,7 @@ impl SessionResolver {
                     files.push((path, DateTime::<Utc>::from(m), head));
                 }
             }
-            let rivals: Vec<Date> = rivals.iter().map(|r| r.start).collect();
+            let rivals: Vec<Date> = others.rivals.iter().map(|r| r.start).collect();
             return (pi_pick(&files, &n.cwd, agent.start, &rivals, |p| is_claimed(p, claimed)), None);
         }
         if n.kind != "codex" {
@@ -764,7 +770,7 @@ impl SessionResolver {
             .into_iter()
             .filter(|p| !is_claimed_in_cwd(p, claimed, &n.cwd, claimed_cwd) && (exec || !codex_exec_rollout(p)))
             .collect();
-        (self.codex_pick(c, n.thread(), agent.start, rivals, had, strangers), None)
+        (self.codex_pick(c, n.thread(), agent.start, others), None)
     }
 
     /// The rollout of a Codex among `c`, the ones in its folder since it started. "/clear" starts another in the same
@@ -772,9 +778,10 @@ impl SessionResolver {
     /// 1. The one its title names.
     /// 2. Without those another Codex's title names, or that started after a later one did: the only one; or the newest,
     ///    when no other Codex in the folder can have written it.
+    ///
     /// None when it cannot tell: an old chat, or an empty one, is better than another agent's.
-    /// `had`: the one it had before. `strangers`: a Codex that is no need may run in the folder.
-    fn codex_pick(&self, c: Vec<String>, thread: Option<String>, start: Date, rivals: &[Rival], had: Option<&str>, strangers: &dyn Fn() -> bool) -> Option<String> {
+    fn codex_pick(&self, c: Vec<String>, thread: Option<String>, start: Date, others: &Others) -> Option<String> {
+        let Others { rivals, had, strangers } = *others;
         let newest = |c: Vec<String>| c.into_iter().max_by_key(|p| (codex_meta(p).map(|m| m.1), p.clone()));
         // Asked once, and only when it matters (it lists open files).
         let mut other = None;
