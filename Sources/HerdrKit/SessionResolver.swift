@@ -17,12 +17,12 @@ public struct LeadSwap: Sendable, Hashable {
 /// 2. A log file that the agent's process tree holds open (`lsof`). Exactly one, or none.
 /// 3. Grok Build only: the session `active_sessions.json` lists for the agent's pid.
 /// 4. Codex only: the rollout whose `session_meta` cwd is the pane's cwd and that started at or after the agent.
-///    Exactly one unclaimed match, or none. It never guesses between two.
+///    One of them: see `codexPick` ("/clear" starts another rollout in the same process).
 ///
 /// Steps 2 to 4 (and Claude's `<pid>.json`, pi's session folders, agy's presence lock) need only the agent's pid, cwd
 /// and kind: any host that gives pids resolves the same way, with `PidsOnlyLocator`.
 ///
-/// The result is cached per pane and kept while the agent pid stays the same.
+/// The result is cached per pane and kept while the agent pid stays the same (Codex: while no other rollout is sure).
 ///
 /// For a session on a `RemoteHost` it is off: `ps` and `lsof` here cannot see the host's processes, and the relay
 /// socket path matches no pane. Panes show herdr's `agent_session` as it is: `resolve` finds nothing, and `leads`
@@ -50,17 +50,24 @@ public actor SessionResolver {
         public var pids: [Int32]
         /// hc panes: the agent's key identity (`Agent.process`).
         public var process: String?
-        public init(paneId: String, kind: String, cwd: String, pids: [Int32] = [], process: String? = nil) {
-            self.paneId = paneId; self.kind = kind; self.cwd = cwd; self.pids = pids; self.process = process
+        /// The terminal's title: Codex names its current thread there (`codexThread`). Empty: not known.
+        public var title: String
+        public init(paneId: String, kind: String, cwd: String, pids: [Int32] = [], process: String? = nil, title: String = "") {
+            self.paneId = paneId; self.kind = kind; self.cwd = cwd; self.pids = pids; self.process = process; self.title = title
         }
+        /// Codex: the thread its title names.
+        var thread: String? { kind == "codex" ? SessionResolver.codexThread(title) : nil }
     }
 
     /// `stamp`: mtime of the Claude pid file the entry came from (hc Claude panes only); `stampPid` names that file.
     /// It may be a child of the agent process, so it is kept apart from `pid`. `needPids`: the hc pane's pids then; a
     /// change (another program in the terminal) makes the entry due at once. `needProcess`: the pane's key identity
     /// then (`Agent.process`); a wrapper restarting its agent keeps the pids but changes it, so the entry is due too.
+    /// `thread`: Codex: the thread the title named; `unnamed`: since when `path` is not (yet) that thread's.
     private struct Entry { var pid: Int32?; var path: String?; var checked: Date; var stamp: Date? = nil; var stampPid: Int32? = nil
-                           var needPids: [Int32] = []; var needProcess: String? = nil }
+                           var needPids: [Int32] = []; var needProcess: String? = nil; var thread: String? = nil; var unnamed: Date? = nil }
+    /// A thread its title names has its rollout a moment after the message: looked for every `retry` seconds this long.
+    private static let newThread: TimeInterval = 60
     private var cache: [String: Entry] = [:]
     /// Step 1 for needs without pids (herdr's TUI panes: `HerdrEnvLocator`).
     private let locator: any PaneLocator
@@ -272,7 +279,8 @@ public actor SessionResolver {
         }
         let due = needs.filter { n in
             guard let e = cache[n.paneId] else { return true }
-            return now.timeIntervalSince(e.checked) >= (e.path == nil ? retry : recheck) || pidFileChanged(n, e) || e.needPids != n.pids
+            let new = e.unnamed.map { now.timeIntervalSince($0) < Self.newThread } ?? false
+            return now.timeIntervalSince(e.checked) >= (e.path == nil || new ? retry : recheck) || e.thread != n.thread || pidFileChanged(n, e) || e.needPids != n.pids
                 || e.needProcess != n.process
         }
         if !due.isEmpty {
@@ -306,9 +314,10 @@ public actor SessionResolver {
             for (n, agent) in ordered {
                 // agy: /new or /resume swaps the presence lock in the same process, so every recheck reads it again.
                 // omp swaps the log it keeps open the same way; with none open, its last one stays.
+                // Codex: "/clear" starts another rollout in the same process (`codexPick`); its last one stays too.
                 if let old = cache[n.paneId], let path = old.path, old.pid != nil, old.pid == agent?.pid, old.needProcess == n.process,
                    !pidFileChanged(n, old),
-                   n.kind != "agy", !Self.piLike(n.kind) || FileManager.default.fileExists(atPath: path),
+                   n.kind != "agy", n.kind != "codex", !Self.piLike(n.kind) || FileManager.default.fileExists(atPath: path),
                    n.kind != "omp" || agent.flatMap({ Self.logPath(openFiles: lsof(Self.subtree($0.pid, procs: procs)), kind: "omp", home: home) }) ?? path == path {
                     cache[n.paneId]?.checked = now
                     cache[n.paneId]?.needPids = n.pids
@@ -320,16 +329,37 @@ public actor SessionResolver {
                 for o in codexOpen where o.pane != n.paneId { taken.insert(o.path) }
                 let mine = piStarts.first { $0.pane == n.paneId }
                 let cwd = (n.cwd as NSString).standardizingPath
-                let rivals = n.kind == "codex"
-                    ? codexStarts.filter { $0.pane != n.paneId && $0.cwd == cwd }.map(\.start)
-                    : piStarts.filter { $0.pane != n.paneId && $0.dir == mine?.dir && $0.cwd == mine?.cwd }.map(\.start)
-                let found = agent.map { find(n, agent: $0, procs: procs, claimed: taken, claimedCwd: claimedCwd, rivals: rivals) }
+                let rivals: [Rival] = n.kind == "codex"
+                    ? codexStarts.filter { $0.pane != n.paneId && $0.cwd == cwd }.map { r in
+                        Rival(start: r.start, thread: needs.first { $0.paneId == r.pane }?.thread)
+                    }
+                    : piStarts.filter { $0.pane != n.paneId && $0.dir == mine?.dir && $0.cwd == mine?.cwd }.map { Rival(start: $0.start, thread: nil) }
+                // Codex: the rollout this same process had, and whether a Codex that is no need may run in the folder: its
+                // open files name its folder; one that does not say counts.
+                let old = cache[n.paneId]
+                let had = n.kind == "codex" && agent != nil && old?.pid == agent?.pid && old?.needProcess == n.process ? old?.path : nil
+                let strangers = { () -> Bool in
+                    let known = needs.filter { $0.kind == "codex" }.compactMap { agentOf($0)?.pid }
+                    return Self.codexStrangers(known: known, procs: procs).contains { pid in
+                        let open = self.lsof([pid])
+                        return open.isEmpty || open.contains { ($0 as NSString).standardizingPath == cwd }
+                    }
+                }
+                var found = agent.map { find(n, agent: $0, procs: procs, claimed: taken, claimedCwd: claimedCwd, rivals: rivals, had: had, strangers: strangers) }
+                if found != nil, found?.path == nil, let had, !Self.isClaimed(had, taken, cwd: n.cwd, claimedCwd: claimedCwd),
+                   FileManager.default.fileExists(atPath: had) {
+                    found?.path = had
+                }
+                let thread = n.thread
+                let named = thread.map { t in found?.path.map { Self.codexNamed($0, thread: t, codexDir: codexDir) } ?? false } ?? true
+                let since = old.map { $0.thread == thread ? $0.unnamed : now } ?? now
                 let claudeHC = !n.pids.isEmpty && n.kind == "claude"
                 // Unresolved: watch the agent's own file, where a new session id would most likely appear.
                 let stampPid = found?.source ?? agent?.pid
                 cache[n.paneId] = Entry(pid: agent?.pid, path: found?.path, checked: now,
                                         stamp: claudeHC ? stampPid.flatMap { pidFileStamp($0) } ?? .distantPast : nil,
-                                        stampPid: claudeHC ? stampPid : nil, needPids: n.pids, needProcess: n.process)
+                                        stampPid: claudeHC ? stampPid : nil, needPids: n.pids, needProcess: n.process,
+                                        thread: thread, unnamed: named ? nil : since)
             }
         }
         var out: [String: String] = [:]
@@ -353,7 +383,7 @@ public actor SessionResolver {
 
     /// The log path (or Claude session id) and, for hc Claude, the pid whose `<pid>.json` named it.
     private func find(_ n: Need, agent: Proc, procs: [Proc], claimed: Set<String>,
-                      claimedCwd: [String: String], rivals: [Date]) -> (path: String?, source: Int32?) {
+                      claimedCwd: [String: String], rivals: [Rival], had: String?, strangers: () -> Bool) -> (path: String?, source: Int32?) {
         if !n.pids.isEmpty, n.kind == "claude" {   // hc: Claude's own pid file names the session id
             guard let hit = Self.claudeSessionSource(pids: [agent.pid] + n.pids, procs: procs, dir: claudeDir) else { return (nil, nil) }
             return Self.isClaimed(hit.sid, claimed) ? (nil, hit.pid) : (hit.sid, hit.pid)
@@ -386,13 +416,17 @@ public actor SessionResolver {
                 defer { try? fh.close() }
                 return (path, m, (try? fh.read(upToCount: 1 << 16)) ?? Data())
             }
-            return (Self.piPick(files, cwd: n.cwd, after: agent.start, rivals: rivals) { Self.isClaimed($0, claimed) }, nil)
+            return (Self.piPick(files, cwd: n.cwd, after: agent.start, rivals: rivals.map(\.start)) { Self.isClaimed($0, claimed) }, nil)
         }
         guard n.kind == "codex" else { return (nil, nil) }
         // Every candidate's session_meta cwd is `n.cwd`: a claim by a pane elsewhere is a wrong report, not a rival.
-        let c = Self.codexBeforeRivals(Self.codexCandidates(dir: codexDir, cwd: n.cwd, after: agent.start), after: agent.start, rivals: rivals)
-            .filter { !Self.isClaimed($0, claimed, cwd: n.cwd, claimedCwd: claimedCwd) }
-        return (c.count == 1 ? c[0] : nil, nil)
+        let exec = Self.codexExecs(agent)
+        let c = Self.codexCandidates(dir: codexDir, cwd: n.cwd, after: agent.start)
+            .filter { !Self.isClaimed($0, claimed, cwd: n.cwd, claimedCwd: claimedCwd) && (exec || !Self.codexExecRollout($0)) }
+        let pick = Self.codexPick(c, thread: n.thread, start: agent.start, rivals: rivals, had: had, strangers: strangers) {
+            Self.codexNamed($0, thread: $1, codexDir: codexDir)
+        }
+        return (pick, nil)
     }
 
     // MARK: - Pure parts (checked in HerdrKitChecks)
