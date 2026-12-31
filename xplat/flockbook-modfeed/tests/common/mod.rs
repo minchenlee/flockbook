@@ -306,7 +306,8 @@ fn serve(mut s: std::os::unix::net::UnixStream, st: Arc<Mutex<State>>) {
                         if d > 0.0 {
                             std::thread::sleep(std::time::Duration::from_secs_f64(d));
                         }
-                        Some(reply(r))
+                        // {"error": …}: hc refused.
+                        Some(if r.get("error").is_some() { json!({"jsonrpc": "2.0", "id": id, "error": r["error"]}) } else { reply(r) })
                     }
                 }
                 _ => Some(err(format!("unknown method {m}"))),
